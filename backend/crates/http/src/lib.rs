@@ -434,6 +434,10 @@ pub fn router(state: AppState) -> Router {
             post(attachments::reserve),
         )
         .route(
+            "/attachments/{attachment_id}/preview",
+            get(attachments::preview),
+        )
+        .route(
             "/attachments/{attachment_id}/complete",
             post(attachments::complete),
         )

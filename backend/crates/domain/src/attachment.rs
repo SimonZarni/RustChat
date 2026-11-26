@@ -57,6 +57,15 @@ pub fn requested_media_type(raw: &str) -> Result<&'static str, AttachmentError> 
     }
 }
 
+/// Only raster images whose content signature was verified on completion are
+/// eligible for an inline preview. SVG, PDF and text are never previewed inline.
+pub fn is_previewable_image(media_type: &str) -> bool {
+    matches!(
+        media_type,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    )
+}
+
 pub fn sniff_media_type(prefix: &[u8]) -> Option<&'static str> {
     if prefix.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
@@ -119,5 +128,20 @@ mod tests {
         assert_eq!(sniff_media_type(b"%PDF-1.7"), Some("application/pdf"));
         assert_eq!(sniff_media_type(b"<script>"), Some("text/plain"));
         assert_eq!(sniff_media_type(b"\0not text"), None);
+    }
+
+    #[test]
+    fn only_raster_images_are_previewable() {
+        for allowed in ["image/png", "image/jpeg", "image/gif", "image/webp"] {
+            assert!(is_previewable_image(allowed));
+        }
+        for denied in [
+            "image/svg+xml",
+            "application/pdf",
+            "text/plain",
+            "text/html",
+        ] {
+            assert!(!is_previewable_image(denied));
+        }
     }
 }

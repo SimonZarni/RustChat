@@ -6,6 +6,7 @@ import type { Message, MessageReaction, User } from '../../types'
 import { renderMessageContent } from './markdown'
 import { MessageActions } from './MessageActions'
 import { ReactionChips } from './ReactionControls'
+import { AttachmentPreview, isPreviewable } from './AttachmentPreview'
 import { useDialogs } from '../../components/dialogs-context'
 
 const GROUPING_WINDOW_MS = 5 * 60 * 1000
@@ -117,6 +118,7 @@ export function MessageList({
                   <div className="message-body">{renderMessageContent(message, profiles)}</div>
                   {!message.deleted_at && Boolean(message.attachments?.length) && <ul className="message-attachments" aria-label="Message attachments">
                     {message.attachments?.map((attachment) => <li key={attachment.id}>
+                      {isPreviewable(attachment) && <AttachmentPreview attachment={attachment} />}
                       <span className="attachment-file-mark" aria-hidden="true">↗</span>
                       <span><strong>{attachment.file_name}</strong><small>{attachment.media_type} · {(attachment.byte_size / 1024 / 1024).toFixed(1)} MB</small></span>
                       <button type="button" onClick={() => void downloadAttachment(attachment.id)} aria-label={`Download ${attachment.file_name}`}>Download</button>

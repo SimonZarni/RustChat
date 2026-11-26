@@ -24,6 +24,7 @@ use rustchat_infrastructure::{
         PgSessionRepository, PgSocialRepository, PgUserRepository,
     },
     ratelimit::{InMemoryRateLimiter, PgRateLimiter},
+    scanner::ClamAvScanner,
     security::{Argon2Hasher, OsTokenService, SystemClock},
     web_push::VapidWebPush,
 };
@@ -192,7 +193,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         None => state,
     };
     let attachment_service = config.object_storage.as_ref().map(|storage| {
-        Arc::new(AttachmentService::new(
+        let service = AttachmentService::new(
             Arc::new(PgAttachmentRepository::new(pool.clone())),
             Arc::new(S3AttachmentStorage::new(
                 &storage.endpoint,
@@ -205,7 +206,22 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 max_file_bytes: config.attachment_max_file_bytes,
                 quota_bytes: config.attachment_quota_bytes,
             },
-        ))
+        );
+        match config.malware_scanner.as_ref() {
+            Some(scanner) => {
+                tracing::info!(address = %scanner.address, "attachment malware scanning enabled");
+                Arc::new(service.with_scanner(Arc::new(ClamAvScanner::new(
+                    scanner.address.clone(),
+                    scanner.timeout,
+                ))))
+            }
+            None => {
+                tracing::warn!(
+                    "attachment malware scanning is not configured; uploads are not scanned"
+                );
+                Arc::new(service)
+            }
+        }
     });
     let state = match attachment_service.as_ref() {
         Some(service) => state.with_attachments(service.clone()),

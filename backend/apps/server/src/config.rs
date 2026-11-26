@@ -74,6 +74,10 @@ pub enum ConfigError {
     InvalidAttachmentMax,
     #[error("RUSTCHAT_ATTACHMENT_QUOTA_GIB must be between 1 and 100000")]
     InvalidAttachmentQuota,
+    #[error(
+        "RUSTCHAT_CLAMAV_ADDR must be host:port, RUSTCHAT_CLAMAV_TIMEOUT_SECS must be 1-600, and scanning requires object storage"
+    )]
+    InvalidMalwareScanner,
     #[error("Web Push VAPID public key, private key PEM, and subject must be configured together")]
     IncompleteWebPushConfig,
     #[error("Web Push VAPID key or subject is invalid")]
@@ -135,6 +139,14 @@ pub struct Config {
     pub livekit: Option<LiveKitConfig>,
     pub attachment_max_file_bytes: i64,
     pub attachment_quota_bytes: i64,
+    /// When set, every completed upload is streamed to clamd and refused unless clean.
+    pub malware_scanner: Option<MalwareScannerConfig>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MalwareScannerConfig {
+    pub address: String,
+    pub timeout: std::time::Duration,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -587,6 +599,35 @@ impl Config {
             .transpose()?
             .unwrap_or(DEFAULT_ATTACHMENT_QUOTA_GIB);
 
+        let malware_scanner = match lookup("RUSTCHAT_CLAMAV_ADDR").filter(|v| !v.trim().is_empty())
+        {
+            None => None,
+            Some(address) => {
+                let address = address.trim().to_owned();
+                let valid_address = address.rsplit_once(':').is_some_and(|(host, port)| {
+                    !host.is_empty()
+                        && !host.contains(['/', '?', '#', '@', ' '])
+                        && port.parse::<u16>().is_ok_and(|port| port != 0)
+                });
+                let timeout_secs = lookup("RUSTCHAT_CLAMAV_TIMEOUT_SECS")
+                    .map(|raw| {
+                        raw.parse::<u64>()
+                            .ok()
+                            .filter(|n| (1..=600).contains(n))
+                            .ok_or(ConfigError::InvalidMalwareScanner)
+                    })
+                    .transpose()?
+                    .unwrap_or(60);
+                if !valid_address || object_storage.is_none() {
+                    return Err(ConfigError::InvalidMalwareScanner);
+                }
+                Some(MalwareScannerConfig {
+                    address,
+                    timeout: std::time::Duration::from_secs(timeout_secs),
+                })
+            }
+        };
+
         Ok(Self {
             bind_addr,
             database_url,
@@ -609,6 +650,7 @@ impl Config {
                 .map_err(|_| ConfigError::InvalidAttachmentMax)?,
             attachment_quota_bytes: i64::try_from(attachment_quota_gib * 1024 * 1024 * 1024)
                 .map_err(|_| ConfigError::InvalidAttachmentQuota)?,
+            malware_scanner,
         })
     }
 
@@ -670,6 +712,48 @@ mod tests {
         assert_eq!(
             with(&[("RUSTCHAT_S3_BUCKET", "rustchat")]).unwrap_err(),
             ConfigError::IncompleteObjectStorageConfig
+        );
+    }
+
+    #[test]
+    fn malware_scanner_is_optional_validated_and_needs_object_storage() {
+        const S3: [(&str, &str); 5] = [
+            ("RUSTCHAT_S3_ENDPOINT", "https://objects.example.test"),
+            ("RUSTCHAT_S3_REGION", "garage"),
+            ("RUSTCHAT_S3_BUCKET", "rustchat"),
+            ("RUSTCHAT_S3_ACCESS_KEY_ID", "key"),
+            ("RUSTCHAT_S3_SECRET_ACCESS_KEY", "secret"),
+        ];
+        assert!(with(&[]).unwrap().malware_scanner.is_none());
+        let with_s3 = |extra: &[(&str, &str)]| {
+            let mut pairs = S3.to_vec();
+            pairs.extend_from_slice(extra);
+            with(&pairs)
+        };
+        let scanner = with_s3(&[("RUSTCHAT_CLAMAV_ADDR", "clamav:3310")])
+            .unwrap()
+            .malware_scanner
+            .unwrap();
+        assert_eq!(scanner.address, "clamav:3310");
+        assert_eq!(scanner.timeout, std::time::Duration::from_secs(60));
+        for bad in ["clamav", "clamav:0", "clamav:abc", ":3310", "a/b:3310"] {
+            assert_eq!(
+                with_s3(&[("RUSTCHAT_CLAMAV_ADDR", bad)]).unwrap_err(),
+                ConfigError::InvalidMalwareScanner,
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            with_s3(&[
+                ("RUSTCHAT_CLAMAV_ADDR", "clamav:3310"),
+                ("RUSTCHAT_CLAMAV_TIMEOUT_SECS", "0"),
+            ])
+            .unwrap_err(),
+            ConfigError::InvalidMalwareScanner
+        );
+        assert_eq!(
+            with(&[("RUSTCHAT_CLAMAV_ADDR", "clamav:3310")]).unwrap_err(),
+            ConfigError::InvalidMalwareScanner
         );
     }
 

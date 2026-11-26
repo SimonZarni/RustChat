@@ -50,7 +50,7 @@ The PRD's core communication exit criterion is implemented. Backend API/WebSocke
 
 Implemented so far:
 
-- Attachments with optional S3-compatible storage, signed operations, staging cleanup, and paired database/object-store snapshots. Local Garage object transfer and restore have been validated; production-provider recovery still needs an operator rehearsal. Malware scanning and safe previews are not implemented.
+- Attachments with optional S3-compatible storage, signed operations, staging cleanup, and paired database/object-store snapshots. Local Garage object transfer and restore have been validated; production-provider recovery still needs an operator rehearsal. Optional ClamAV scanning (fail closed, scan-before-publish) and signed inline previews for verified raster images are implemented; scanning has been unit-tested with a protocol fake but not yet exercised against a live clamd, and PDF/text previews are not implemented.
 - Friend requests, relationship management, blocks, and privacy enforcement.
 - Persistent in-app notifications, community event preferences, per-conversation/channel preferences and mutes, DND schedules, in-tab notifications, and optional Web Push.
 - Initial LiveKit voice: text/voice channel types, channel `CONNECT_VOICE` permission, short-lived room-scoped audio-only tokens, direct/group conversation room tokens, browser join/mute/device/volume/participant controls, push-to-talk, reconnect state, and connection-quality display. The LiveKit service must be deployed separately and has not been rehearsed on a production network.

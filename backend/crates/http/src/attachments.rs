@@ -146,6 +146,22 @@ pub async fn download(
     }))
 }
 
+pub async fn preview(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+) -> Result<Json<DownloadEnvelope>, ApiError> {
+    let id = AttachmentId::from_uuid(
+        Uuid::parse_str(&raw).map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?,
+    );
+    let preview = service(&state)?.preview(auth.user.id, id).await?;
+    Ok(Json(DownloadEnvelope {
+        attachment: preview.attachment.into(),
+        download_url: preview.download_url,
+        expires_at: preview.expires_at,
+    }))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkBody {

@@ -6,6 +6,7 @@ pub mod email;
 pub mod mfa;
 pub mod postgres;
 pub mod ratelimit;
+pub mod scanner;
 pub mod security;
 pub mod web_push;
 

@@ -8,7 +8,10 @@ use aws_sdk_s3::{
     config::{Credentials, Region},
     presigning::PresigningConfig,
 };
-use rustchat_application::{error::AppError, ports::AttachmentStorage};
+use rustchat_application::{
+    error::AppError,
+    ports::{AttachmentReader, AttachmentStorage},
+};
 use tokio::io::AsyncReadExt;
 
 #[derive(Clone)]
@@ -137,6 +140,38 @@ impl AttachmentStorage for S3AttachmentStorage {
             .await
             .map_err(AppError::internal)?;
         Ok(request.uri().to_string())
+    }
+
+    async fn presign_preview(
+        &self,
+        storage_key: &str,
+        media_type: &str,
+        expires_in: Duration,
+    ) -> Result<String, AppError> {
+        let request = self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(storage_key)
+            .response_content_type(media_type)
+            .response_content_disposition("inline")
+            .response_cache_control("private, max-age=300")
+            .presigned(Self::presigning(expires_in)?)
+            .await
+            .map_err(AppError::internal)?;
+        Ok(request.uri().to_string())
+    }
+
+    async fn open_object(&self, storage_key: &str) -> Result<AttachmentReader, AppError> {
+        let object = self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(storage_key)
+            .send()
+            .await
+            .map_err(AppError::internal)?;
+        Ok(Box::new(object.body.into_async_read()))
     }
 
     async fn delete(&self, storage_key: &str) -> Result<(), AppError> {

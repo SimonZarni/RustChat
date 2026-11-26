@@ -684,6 +684,18 @@ html[data-theme='dark'] .primary-button { background: var(--accent); border-colo
   border-radius: 8px;
   background: var(--subtle);
 }
+.message-attachments li { flex-wrap: wrap; }
+.attachment-preview {
+  flex: 1 0 100%;
+  max-width: 320px;
+  height: 180px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--surface);
+}
+.attachment-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .attachment-file-mark { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; background: var(--accent-soft); color: var(--accent); }
 .attachment-file-copy { min-width: 0; display: grid; flex: 1; gap: 3px; }
 .attachment-staging strong, .message-attachments strong { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }

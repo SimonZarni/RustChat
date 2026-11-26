@@ -700,7 +700,32 @@ pub trait AttachmentStorage: Send + Sync {
         file_name: &str,
         expires_in: std::time::Duration,
     ) -> Result<String, AppError>;
+    /// Short-lived inline URL for an already verified image. The response type
+    /// is the caller-supplied, sniffed raster image type.
+    async fn presign_preview(
+        &self,
+        storage_key: &str,
+        media_type: &str,
+        expires_in: std::time::Duration,
+    ) -> Result<String, AppError>;
+    /// Stream an object's bytes without loading it into memory.
+    async fn open_object(&self, storage_key: &str) -> Result<AttachmentReader, AppError>;
     async fn delete(&self, storage_key: &str) -> Result<(), AppError>;
+}
+
+pub type AttachmentReader = Box<dyn tokio::io::AsyncRead + Send + Unpin>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanVerdict {
+    Clean,
+    Infected,
+}
+
+/// Malware scanner for uploaded bytes. An `Err` means the scan could not be
+/// completed; callers must treat that as "not safe", never as clean.
+#[async_trait]
+pub trait AttachmentScanner: Send + Sync {
+    async fn scan(&self, object: AttachmentReader) -> Result<ScanVerdict, AppError>;
 }
 
 #[async_trait]

@@ -294,6 +294,16 @@ impl IntoResponse for ApiError {
                     "UNSUPPORTED_ATTACHMENT_TYPE",
                     error.to_string(),
                 ),
+                AppError::AttachmentRejected => body(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "ATTACHMENT_REJECTED",
+                    "The file was rejected by the safety scan and was not stored.",
+                ),
+                AppError::AttachmentScanUnavailable => body(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "ATTACHMENT_SCAN_UNAVAILABLE",
+                    "The file could not be scanned right now. Try completing the upload again shortly.",
+                ),
                 AppError::AttachmentStorageUnavailable => body(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "ATTACHMENT_STORAGE_UNAVAILABLE",

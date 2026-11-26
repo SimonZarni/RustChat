@@ -95,6 +95,10 @@ pub enum AppError {
     AttachmentLimitExceeded,
     #[error("uploaded attachment content is not allowed")]
     InvalidAttachmentContent(#[from] AttachmentError),
+    #[error("attachment was rejected by the malware scanner")]
+    AttachmentRejected,
+    #[error("attachment could not be scanned")]
+    AttachmentScanUnavailable,
     #[error("attachment storage is not configured")]
     AttachmentStorageUnavailable,
     #[error("internal error: {0}")]

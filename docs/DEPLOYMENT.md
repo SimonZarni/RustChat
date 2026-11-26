@@ -27,6 +27,7 @@ The Compose stack builds the Rust API and web client, serves HTTPS through Caddy
 | `RUSTCHAT_ADMIN_USER_IDS` | empty | Instance administrator account UUIDs (see below) |
 | `RUSTCHAT_ATTACHMENT_MAX_MIB`, `RUSTCHAT_ATTACHMENT_QUOTA_GIB` | `25`, `2` | Maximum size per file (1–100 MiB) and ready-file quota per user (1–100000 GiB) |
 | `RUSTCHAT_S3_ENDPOINT`, `RUSTCHAT_S3_REGION`, `RUSTCHAT_S3_BUCKET`, `RUSTCHAT_S3_ACCESS_KEY_ID`, `RUSTCHAT_S3_SECRET_ACCESS_KEY` | empty | Configure all five to enable attachments; Garage is selected but must be provisioned separately |
+| `RUSTCHAT_CLAMAV_ADDR`, `RUSTCHAT_CLAMAV_TIMEOUT_SECS` | empty, `60` | Optional ClamAV `clamd` TCP address (`host:port`) and per-file scan time limit (1–600 s). When set, every upload is streamed to clamd and refused unless clean; if clamd is unreachable, errors or times out, completion fails closed. Requires object storage. Keep clamd `StreamMaxLength` at or above `RUSTCHAT_ATTACHMENT_MAX_MIB`, keep its signatures updated (`freshclam`), and do not publish its port: clamd has no authentication |
 | `RUSTCHAT_WEB_PUSH_VAPID_PUBLIC_KEY`, `RUSTCHAT_WEB_PUSH_VAPID_PRIVATE_KEY_PEM`, `RUSTCHAT_WEB_PUSH_SUBJECT` | empty | Configure all three to enable background browser notifications |
 | `RUSTCHAT_LIVEKIT_URL`, `RUSTCHAT_LIVEKIT_API_KEY`, `RUSTCHAT_LIVEKIT_API_SECRET` | empty | Configure all three to enable voice rooms; LiveKit is operated separately from the Compose stack |
 | `RUSTCHAT_SERVER_IMAGE`, `RUSTCHAT_WEB_IMAGE` | local build tags | Release image tags |
