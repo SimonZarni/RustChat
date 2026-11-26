@@ -3982,10 +3982,8 @@ impl AttachmentRepository for PgAttachmentRepository {
         caller: UserId,
         attachment: AttachmentId,
     ) -> Result<(Attachment, String), AppError> {
-        let query = format!(
-            "SELECT a.id, a.conversation_id, a.owner_id, a.message_id, a.file_name, a.media_type, a.byte_size, a.created_at, a.storage_key FROM message_attachments a JOIN conversation_members cm ON cm.conversation_id = a.conversation_id AND cm.user_id = $2 JOIN messages m ON m.id = a.message_id AND m.conversation_id = a.conversation_id AND m.deleted_at IS NULL WHERE a.id = $1 AND a.state = 'ready' AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = a.conversation_id AND NOT channel_has_permission($2, ch.id, 129))"
-        );
-        let row = sqlx::query(&query)
+        let query = "SELECT a.id, a.conversation_id, a.owner_id, a.message_id, a.file_name, a.media_type, a.byte_size, a.created_at, a.storage_key FROM message_attachments a JOIN conversation_members cm ON cm.conversation_id = a.conversation_id AND cm.user_id = $2 JOIN messages m ON m.id = a.message_id AND m.conversation_id = a.conversation_id AND m.deleted_at IS NULL WHERE a.id = $1 AND a.state = 'ready' AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = a.conversation_id AND NOT channel_has_permission($2, ch.id, 129))";
+        let row = sqlx::query(query)
             .bind(attachment.as_uuid())
             .bind(caller.as_uuid())
             .fetch_optional(&self.pool)

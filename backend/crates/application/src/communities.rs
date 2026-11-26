@@ -370,6 +370,7 @@ impl CommunityService {
         self.repo.list_invites(caller, community).await
     }
 
+    #[allow(clippy::too_many_arguments)] // Mirrors the channel creation request fields.
     pub async fn create_channel(
         &self,
         caller: UserId,

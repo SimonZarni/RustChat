@@ -615,6 +615,7 @@ pub trait MessageRepository: Send + Sync {
 
 #[async_trait]
 pub trait AttachmentRepository: Send + Sync {
+    #[allow(clippy::too_many_arguments)] // One atomic reservation: authorization, quota and insert.
     async fn reserve(
         &self,
         caller: UserId,

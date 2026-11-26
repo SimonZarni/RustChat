@@ -29,17 +29,12 @@ pub struct Channel {
     pub created_at: OffsetDateTime,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelType {
+    #[default]
     Text,
     Voice,
-}
-
-impl Default for ChannelType {
-    fn default() -> Self {
-        Self::Text
-    }
 }
 
 impl ChannelType {
