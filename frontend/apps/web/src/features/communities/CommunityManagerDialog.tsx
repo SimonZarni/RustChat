@@ -6,6 +6,9 @@ import type { Category, Channel, Community, CommunityInvite, CommunityRole, User
 import { AuditLogPanel } from '../audit/AuditLogPanel'
 import { CategoriesSection, ChannelsSection, InvitesSection, MembersSection } from './ManagerSections'
 import { RolesSection } from './RolesSection'
+import { ReportsPanel } from './Reports'
+import { BansPanel } from './BansPanel'
+import { TimeoutsPanel } from './TimeoutsPanel'
 
 type Props = {
   community: Community
@@ -103,12 +106,15 @@ export function CommunityManagerDialog({
       <CategoriesSection communityId={communityId} categories={categories} setCategories={setCategories} setChannels={setChannels} onError={onError} />
       <ChannelsSection communityId={communityId} channels={channels} categories={categories} setChannels={setChannels} onChannelDeleted={onChannelDeleted} onError={onError} />
       <MembersSection communityId={communityId} ownerId={community.owner_id} currentUserId={user.id} members={members} setMembers={setMembers} selectedMemberId={selectedMemberId} onMemberRemoved={() => setSelectedMemberId('')} onError={onError} />
+      <BansPanel communityId={communityId} onError={onError} />
+      <TimeoutsPanel communityId={communityId} onError={onError} />
       <RolesSection
         communityId={communityId} currentUserId={user.id} roles={roles} setRoles={setRoles} members={members} channels={channels}
         selectedRoleId={selectedRoleId} setSelectedRoleId={setSelectedRoleId} selectedMemberId={selectedMemberId} setSelectedMemberId={setSelectedMemberId}
         overrideChannelId={overrideChannelId} setOverrideChannelId={setOverrideChannelId} onError={onError}
       />
       <AuditLogPanel path={`/api/v1/communities/${communityId}/audit`} title="Audit history" onError={onError} />
+      <ReportsPanel communityId={communityId} onError={onError} />
       {isOwner && (
         <section className="manager-section">
           <h3>Ownership</h3>

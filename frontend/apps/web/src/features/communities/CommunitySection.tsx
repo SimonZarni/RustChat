@@ -6,8 +6,9 @@ import type { Community, User } from '../../types'
 const CommunityManagerDialog = lazy(() => import('./CommunityManagerDialog').then((module) => ({ default: module.CommunityManagerDialog })))
 import { CreateChannelDialog, CreateCommunityDialog, JoinCommunityDialog } from './CommunityDialogs'
 import type { CommunityState } from './useCommunities'
+import { ReportMemberDialog } from './Reports'
 
-type Dialogs = 'create' | 'join' | 'channel' | 'manage' | null
+type Dialogs = 'create' | 'join' | 'channel' | 'manage' | 'report' | null
 
 type Props = {
   state: CommunityState
@@ -28,6 +29,7 @@ export function CommunitySection({ state, user, activeId, onOpenConversation, on
   const [dialog, setDialog] = useState<Dialogs>(null)
   const [createdInviteCode, setCreatedInviteCode] = useState('')
   const [inviteCopied, setInviteCopied] = useState(false)
+  const [reportStatus, setReportStatus] = useState('')
   const selected = communities.find((item) => item.id === selectedCommunityId)
   const selectedChannels = channels.filter((channel) => channel.community_id === selectedCommunityId)
   const channelGroups = [
@@ -92,6 +94,7 @@ export function CommunitySection({ state, user, activeId, onOpenConversation, on
         <div className="community-actions">
           <button onClick={() => void createInvite()}>Create invite</button>
           <button onClick={() => setDialog('manage')}>Manage</button>
+          <button onClick={() => { setReportStatus(''); setDialog('report') }}>Report member</button>
           <button onClick={() => void leave()}>Leave</button>
         </div>
       )}
@@ -103,6 +106,8 @@ export function CommunitySection({ state, user, activeId, onOpenConversation, on
           <button onClick={() => void revokeCreatedInvite()}>Revoke</button>
         </div>
       )}
+      {reportStatus && <p role="status">{reportStatus}</p>}
+      {dialog === 'report' && selectedCommunityId && <ReportMemberDialog communityId={selectedCommunityId} userId={user.id} onClose={() => setDialog(null)} onError={onError} onSubmitted={() => setReportStatus('Report submitted to community moderators.')} />}
       {selectedCommunityId && (
         <>
           <div className="section-heading channels-heading">

@@ -493,6 +493,14 @@ pub fn router(state: AppState) -> Router {
             get(communities::audit_log),
         )
         .route(
+            "/communities/{community_id}/reports",
+            post(communities::create_report).get(communities::list_reports),
+        )
+        .route(
+            "/communities/{community_id}/reports/{report_id}/resolve",
+            post(communities::resolve_report),
+        )
+        .route(
             "/communities/{community_id}/ownership",
             post(communities::transfer_ownership),
         )
@@ -504,6 +512,22 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/communities/{community_id}/members/{user_id}",
             delete(communities::remove_member),
+        )
+        .route(
+            "/communities/{community_id}/bans",
+            get(communities::list_bans),
+        )
+        .route(
+            "/communities/{community_id}/timeouts",
+            get(communities::list_timeouts),
+        )
+        .route(
+            "/communities/{community_id}/timeouts/{user_id}",
+            put(communities::set_timeout).delete(communities::clear_timeout),
+        )
+        .route(
+            "/communities/{community_id}/bans/{user_id}",
+            post(communities::ban_member).delete(communities::unban_member),
         )
         .route(
             "/communities/{community_id}/invites",
@@ -530,6 +554,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/communities/{community_id}/channels/{channel_id}",
             patch(communities::update_channel).delete(communities::delete_channel),
+        )
+        .route(
+            "/communities/{community_id}/channels/{channel_id}/slow-mode",
+            get(communities::get_slow_mode).put(communities::set_slow_mode),
         )
         .route(
             "/communities/{community_id}/roles",

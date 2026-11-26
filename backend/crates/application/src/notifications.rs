@@ -94,7 +94,8 @@ impl NotificationService {
             "community_event" => "There is a community update.",
             _ => "You have a new notification.",
         };
-        let payload = serde_json::json!({"title":"RustChat","body":body,"url":"/"}).to_string();
+        let url = push_target(kind, source);
+        let payload = serde_json::json!({"title":"RustChat","body":body,"url":url}).to_string();
         for subscription in subscriptions {
             match push.send(&subscription, &payload).await {
                 Ok(false) => {
@@ -242,5 +243,32 @@ impl NotificationService {
                 channel_events_enabled,
             )
             .await
+    }
+}
+
+fn push_target(kind: &str, source: Uuid) -> String {
+    match kind {
+        "direct_message" | "mention" => format!("/?message_notification={source}"),
+        _ => "/?notifications=1".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::push_target;
+    use uuid::Uuid;
+
+    #[test]
+    fn push_targets_point_to_the_message_or_inbox() {
+        let id = Uuid::nil();
+        assert_eq!(
+            push_target("direct_message", id),
+            format!("/?message_notification={id}")
+        );
+        assert_eq!(
+            push_target("mention", id),
+            format!("/?message_notification={id}")
+        );
+        assert_eq!(push_target("friend_request", id), "/?notifications=1");
     }
 }

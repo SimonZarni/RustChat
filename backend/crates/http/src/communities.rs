@@ -25,6 +25,102 @@ fn publish_community_event(state: &AppState, community_id: CommunityId, kind: &'
     });
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateReport {
+    target_user_id: Option<Uuid>,
+    target_message_id: Option<Uuid>,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveReport {
+    resolution: String,
+}
+
+#[derive(Serialize)]
+pub struct ReportDto {
+    id: Uuid,
+    reporter_id: Option<Uuid>,
+    target_user_id: Option<Uuid>,
+    target_message_id: Option<Uuid>,
+    target_kind: String,
+    target_username: Option<String>,
+    channel_name: Option<String>,
+    message_content: Option<String>,
+    reason: String,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: time::OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    resolved_at: Option<time::OffsetDateTime>,
+    resolved_by: Option<Uuid>,
+    resolution: Option<String>,
+}
+
+pub async fn create_report(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    ApiJson(body): ApiJson<CreateReport>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .communities
+        .create_report(
+            auth.user.id,
+            community_id(&raw)?,
+            body.target_user_id.map(UserId::from_uuid),
+            body.target_message_id
+                .map(rustchat_domain::identity::MessageId::from_uuid),
+            &body.reason,
+        )
+        .await?;
+    Ok(StatusCode::CREATED)
+}
+
+pub async fn list_reports(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let reports: Vec<ReportDto> = state
+        .communities
+        .list_reports(auth.user.id, community_id(&raw)?)
+        .await?
+        .into_iter()
+        .map(|r| ReportDto {
+            id: r.id,
+            reporter_id: r.reporter_id,
+            target_user_id: r.target_user_id,
+            target_message_id: r.target_message_id,
+            target_kind: r.target_kind,
+            target_username: r.target_username,
+            channel_name: r.channel_name,
+            message_content: r.message_content,
+            reason: r.reason,
+            created_at: r.created_at,
+            resolved_at: r.resolved_at,
+            resolved_by: r.resolved_by,
+            resolution: r.resolution,
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "reports": reports })))
+}
+
+pub async fn resolve_report(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((raw, report)): Path<(String, String)>,
+    ApiJson(body): ApiJson<ResolveReport>,
+) -> Result<StatusCode, ApiError> {
+    let id = Uuid::parse_str(&report).map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    state
+        .communities
+        .resolve_report(auth.user.id, community_id(&raw)?, id, &body.resolution)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn publish_community_notification(
     state: &AppState,
     community_id: CommunityId,
@@ -111,6 +207,50 @@ pub struct UpdateChannel {
     position: i32,
     #[serde(default)]
     category_id: Option<Option<Uuid>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlowModeRequest {
+    seconds: i32,
+}
+
+#[derive(Serialize)]
+pub struct SlowModeDto {
+    seconds: i32,
+}
+
+pub async fn get_slow_mode(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((raw_community, raw_channel)): Path<(String, String)>,
+) -> Result<Json<SlowModeDto>, ApiError> {
+    let channel = Uuid::parse_str(&raw_channel)
+        .map(ChannelId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    let seconds = state
+        .communities
+        .get_slow_mode(auth.user.id, community_id(&raw_community)?, channel)
+        .await?;
+    Ok(Json(SlowModeDto { seconds }))
+}
+
+pub async fn set_slow_mode(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((raw_community, raw_channel)): Path<(String, String)>,
+    ApiJson(body): ApiJson<SlowModeRequest>,
+) -> Result<StatusCode, ApiError> {
+    let channel = Uuid::parse_str(&raw_channel)
+        .map(ChannelId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    let community = community_id(&raw_community)?;
+    state
+        .communities
+        .set_slow_mode(auth.user.id, community, channel, body.seconds)
+        .await?;
+    publish_community_event(&state, community, "channels.updated");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -436,6 +576,144 @@ pub async fn remove_member(
         .await?;
     publish_community_notification(&state, community, auth.user.id, "member_removed").await?;
     publish_community_event(&state, community, "members.updated");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BanMember {
+    duration_seconds: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetTimeout {
+    duration_seconds: i64,
+}
+
+#[derive(Serialize)]
+pub struct TimeoutDto {
+    user_id: Uuid,
+    username: String,
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: time::OffsetDateTime,
+}
+
+pub async fn set_timeout(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((raw_community, raw_user)): Path<(String, String)>,
+    ApiJson(body): ApiJson<SetTimeout>,
+) -> Result<StatusCode, ApiError> {
+    let user = Uuid::parse_str(&raw_user)
+        .map(UserId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    state
+        .communities
+        .set_timeout(
+            auth.user.id,
+            community_id(&raw_community)?,
+            user,
+            body.duration_seconds,
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn clear_timeout(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((raw_community, raw_user)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let user = Uuid::parse_str(&raw_user)
+        .map(UserId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    state
+        .communities
+        .clear_timeout(auth.user.id, community_id(&raw_community)?, user)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn list_timeouts(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let timeouts: Vec<TimeoutDto> = state
+        .communities
+        .list_timeouts(auth.user.id, community_id(&raw)?)
+        .await?
+        .into_iter()
+        .map(|t| TimeoutDto {
+            user_id: t.user_id,
+            username: t.username,
+            expires_at: t.expires_at,
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "timeouts":timeouts })))
+}
+
+#[derive(Serialize)]
+pub struct BanDto {
+    user_id: Uuid,
+    username: String,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: time::OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    expires_at: Option<time::OffsetDateTime>,
+}
+
+pub async fn ban_member(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((raw_community, raw_user)): Path<(String, String)>,
+    ApiJson(body): ApiJson<BanMember>,
+) -> Result<StatusCode, ApiError> {
+    let community = community_id(&raw_community)?;
+    let user = Uuid::parse_str(&raw_user)
+        .map(UserId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    state
+        .communities
+        .ban_member(auth.user.id, community, user, body.duration_seconds)
+        .await?;
+    publish_community_event(&state, community, "members.updated");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn list_bans(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let bans: Vec<BanDto> = state
+        .communities
+        .list_bans(auth.user.id, community_id(&raw)?)
+        .await?
+        .into_iter()
+        .map(|b| BanDto {
+            user_id: b.user_id,
+            username: b.username,
+            created_at: b.created_at,
+            expires_at: b.expires_at,
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "bans": bans })))
+}
+
+pub async fn unban_member(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((raw_community, raw_user)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let user = Uuid::parse_str(&raw_user)
+        .map(UserId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    state
+        .communities
+        .unban_member(auth.user.id, community_id(&raw_community)?, user)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

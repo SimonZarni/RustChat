@@ -100,6 +100,7 @@ export function ChannelsSection({ communityId, channels, categories, setChannels
   onChannelDeleted: (conversationId: string) => void
 }) {
   const dialogs = useDialogs()
+  const [slowModeStatus, setSlowModeStatus] = useState('')
   async function update(channel: Channel, changes: Partial<Pick<Channel, 'name' | 'category_id'>>, failure: string) {
     try {
       const updated = await api<{ channel: Channel }>(`/api/v1/communities/${communityId}/channels/${channel.id}`, {
@@ -116,6 +117,18 @@ export function ChannelsSection({ communityId, channels, categories, setChannels
     await update(channel, { name }, 'Could not rename channel')
   }
 
+  async function slowMode(channel: Channel) {
+    try {
+      const current = await api<{ seconds: number }>(`/api/v1/communities/${communityId}/channels/${channel.id}/slow-mode`)
+      const input = await dialogs.prompt({ title: `Slow mode for #${channel.name}`, label: 'Seconds between messages for each member (0 disables; maximum 21600)', initialValue: String(current.seconds), confirmLabel: 'Save slow mode' })
+      if (input === null) return
+      const seconds = Number(input.trim())
+      if (!input.trim() || !Number.isInteger(seconds) || seconds < 0 || seconds > 21600) { onError('Enter a whole number of seconds between 0 and 21600.'); return }
+      await api(`/api/v1/communities/${communityId}/channels/${channel.id}/slow-mode`, { method: 'PUT', body: JSON.stringify({ seconds }) })
+      setSlowModeStatus(seconds ? `Slow mode set to ${seconds} seconds for #${channel.name}.` : `Slow mode disabled for #${channel.name}.`)
+    } catch (cause) { onError(errorMessage(cause, 'Could not update slow mode')) }
+  }
+
   async function remove(channel: Channel) {
     if (!await dialogs.confirm({ title: `Delete #${channel.name}?`, detail: 'Its message history is deleted for everyone.', confirmLabel: 'Delete', danger: true })) return
     try {
@@ -128,6 +141,7 @@ export function ChannelsSection({ communityId, channels, categories, setChannels
   return (
     <section className="manager-section">
       <h3>Channels</h3>
+      {slowModeStatus && <p role="status">{slowModeStatus}</p>}
       {channels.length === 0 ? <p className="muted">No channels yet.</p> : channels.map((channel) => (
         <div className="manager-row" key={channel.id}>
           <span>#{channel.name}</span>
@@ -136,6 +150,7 @@ export function ChannelsSection({ communityId, channels, categories, setChannels
             {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
           </select>
           <button type="button" onClick={() => void rename(channel)}>Rename</button>
+          {channel.channel_type !== 'voice' && <button type="button" onClick={() => void slowMode(channel)} aria-label={`Slow mode for ${channel.name}`}>Slow mode</button>}
           <button type="button" onClick={() => void remove(channel)}>Delete</button>
         </div>
       ))}
@@ -153,6 +168,7 @@ export function MembersSection({ communityId, ownerId, currentUserId, members, s
   onMemberRemoved: (memberId: string) => void
 }) {
   const dialogs = useDialogs()
+  const [status, setStatus] = useState('')
   async function remove(member: User) {
     if (!await dialogs.confirm({ title: `Remove ${member.username} from this community?`, confirmLabel: 'Remove', danger: true })) return
     try {
@@ -162,13 +178,35 @@ export function MembersSection({ communityId, ownerId, currentUserId, members, s
     } catch (cause) { onError(errorMessage(cause, 'Could not remove member')) }
   }
 
+  async function ban(member: User) {
+    const input = await dialogs.prompt({ title: `Ban ${member.username}`, label: 'Duration in hours (0 for permanent, maximum 8760)', initialValue: '24', confirmLabel: 'Ban member' })
+    if (input === null) return
+    const hours = Number(input.trim())
+    if (!input.trim() || !Number.isInteger(hours) || hours < 0 || hours > 8760) { onError('Enter a whole number of hours between 0 and 8760.'); return }
+    try {
+      await api(`/api/v1/communities/${communityId}/bans/${member.id}`, { method: 'POST', body: JSON.stringify({ duration_seconds: hours === 0 ? null : hours * 3600 }) })
+      setMembers((current) => current.filter((item) => item.id !== member.id))
+      if (selectedMemberId === member.id) onMemberRemoved(member.id)
+    } catch (cause) { onError(errorMessage(cause, 'Could not ban member')) }
+  }
+
+  async function timeout(member: User) {
+    const input = await dialogs.prompt({ title: `Timeout ${member.username}`, label: 'Duration in hours (1–672)', initialValue: '1', confirmLabel: 'Apply timeout' })
+    if (input === null) return
+    const hours = Number(input.trim())
+    if (!input.trim() || !Number.isInteger(hours) || hours < 1 || hours > 672) { onError('Enter a whole number of hours between 1 and 672.'); return }
+    try { await api(`/api/v1/communities/${communityId}/timeouts/${member.id}`, { method: 'PUT', body: JSON.stringify({ duration_seconds: hours * 3600 }) }); setStatus(`Timeout applied to ${member.username}.`) }
+    catch (cause) { onError(errorMessage(cause, 'Could not apply timeout')) }
+  }
+
   return (
     <section className="manager-section">
       <h3>Members</h3>
+      {status && <p role="status">{status}</p>}
       {members.map((member) => (
         <div className="manager-row" key={member.id}>
           <span>{member.username}{member.id === ownerId ? ' · owner' : ''}</span>
-          {member.id !== currentUserId && member.id !== ownerId && <button type="button" onClick={() => void remove(member)}>Remove</button>}
+          {member.id !== currentUserId && member.id !== ownerId && <><button type="button" onClick={() => void remove(member)}>Remove</button><button type="button" onClick={() => void ban(member)} aria-label={`Ban ${member.username}`}>Ban</button><button type="button" onClick={() => void timeout(member)} aria-label={`Timeout ${member.username}`}>Timeout</button></>}
         </div>
       ))}
     </section>

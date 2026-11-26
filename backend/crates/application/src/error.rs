@@ -57,6 +57,10 @@ pub enum AppError {
     InvalidMfaCode,
     #[error("conversation request is invalid")]
     InvalidConversationRequest,
+    #[error("you are temporarily unable to send messages in this community")]
+    MemberTimedOut,
+    #[error("slow mode is active; retry in {retry_after_secs} seconds")]
+    SlowMode { retry_after_secs: u64 },
     #[error("social operation conflicts with the current relationship state")]
     SocialConflict,
     #[error("conversation member limit reached")]

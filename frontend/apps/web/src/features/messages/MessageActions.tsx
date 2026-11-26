@@ -18,6 +18,7 @@ type Props = {
   onReply: (message: Message) => void
   onEdit: (message: Message) => void
   onDelete: (message: Message) => void
+  onReport?: () => void
 }
 
 /**
@@ -25,11 +26,12 @@ type Props = {
  * The group stays in the DOM (so keyboard and screen-reader users always reach it) and is only
  * made visible while the message is hovered, focused or last touched.
  */
-export function MessageActions({ message, own, reactions, pendingReactions, onToggleReaction, onReply, onEdit, onDelete }: Props) {
+export function MessageActions({ message, own, reactions, pendingReactions, onToggleReaction, onReply, onEdit, onDelete, onReport }: Props) {
   return (
     <div className="message-toolbar" role="group" aria-label="Message actions">
       <ReactButton className="toolbar-button" message={message} reactions={reactions} pending={pendingReactions} onToggle={onToggleReaction}><SmileIcon /></ReactButton>
       <button type="button" className="toolbar-button" aria-label="Reply" title="Reply" onClick={() => onReply(message)}><ReplyIcon /></button>
+      {onReport && <button type="button" className="toolbar-button" onClick={onReport} aria-label="Report message" title="Report message">Report</button>}
       {own && <MoreMenu onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} />}
     </div>
   )

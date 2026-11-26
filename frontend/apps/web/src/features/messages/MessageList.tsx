@@ -6,6 +6,7 @@ import type { Message, MessageReaction, User } from '../../types'
 import { renderMessageContent } from './markdown'
 import { MessageActions } from './MessageActions'
 import { ReactionChips } from './ReactionControls'
+import { useDialogs } from '../../components/dialogs-context'
 
 const GROUPING_WINDOW_MS = 5 * 60 * 1000
 
@@ -27,6 +28,7 @@ type Props = {
   onReply: (message: Message) => void
   onEdit: (message: Message) => void
   onDelete: (message: Message) => void
+  communityId?: string
 }
 
 /** One quiet word for the newest message you sent; counts only matter once more than one person is involved. */
@@ -38,8 +40,18 @@ const countReached = (cursors: Record<string, number>, userId: string, sequence:
 
 export function MessageList({
   user, title, messages, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
-  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete,
+  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, communityId,
 }: Props) {
+  const dialogs = useDialogs()
+  const [reportStatus, setReportStatus] = useState('')
+  async function report(message: Message) {
+    const reason = await dialogs.prompt({ title: 'Report message', label: 'Why are you reporting this message?', multiline: true, maxLength: 1000, confirmLabel: 'Submit report' })
+    if (!reason?.trim() || !communityId) return
+    try {
+      await api(`/api/v1/communities/${communityId}/reports`, { method: 'POST', body: JSON.stringify({ target_message_id: message.id, reason }) })
+      setReportStatus('Report submitted to community moderators.')
+    } catch { setReportStatus('Could not submit report. Please try again.') }
+  }
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
   const heightBeforePrepend = useRef<number | null>(null)
@@ -77,6 +89,7 @@ export function MessageList({
 
   return (
     <div className="message-scroll" ref={scrollRef} role="log" aria-label={`Messages in ${title}`} aria-live="polite" aria-relevant="additions" aria-busy={loading}>
+      {reportStatus && <p role="status">{reportStatus}</p>}
       {olderCursor !== null && <button className="load-older-button" onClick={() => void loadOlder()} disabled={loadingOlder}>{loadingOlder ? 'Loading older messages…' : 'Load older messages'}</button>}
       {olderCursor === null && <div className="history-start"><span className="history-line" /><span>THIS IS THE BEGINNING</span><span className="history-line" /></div>}
       {loading
@@ -120,6 +133,7 @@ export function MessageList({
                     <MessageActions
                       message={message} own={own} reactions={reactions[message.id]} pendingReactions={pendingReactions}
                       onToggleReaction={onToggleReaction} onReply={onReply} onEdit={onEdit} onDelete={onDelete}
+                      onReport={communityId && !own ? () => void report(message) : undefined}
                     />
                   )}
                 </div>

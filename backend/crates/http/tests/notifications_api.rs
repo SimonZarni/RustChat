@@ -320,4 +320,57 @@ async fn community_member_join_creates_owner_notification(pool: PgPool) {
         second_inbox.json["notifications"][0]["event_type"],
         "channel_created"
     );
+    let conversation = channel.json["channel"]["conversation_id"].as_str().unwrap();
+    let sent = call(
+        &api,
+        Method::POST,
+        &format!("/api/v1/conversations/{conversation}/messages"),
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"hello @communitymember"})),
+        Some(&owner),
+    )
+    .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{:?}", sent.json);
+    let inbox = call(
+        &api,
+        Method::GET,
+        "/api/v1/notifications",
+        None,
+        Some(&member),
+    )
+    .await;
+    let mention = inbox.json["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "mention")
+        .expect("channel mention");
+    assert_eq!(mention["conversation_id"], conversation);
+    assert_eq!(mention["community_id"], community_id);
+    assert_eq!(
+        call(
+            &api,
+            Method::DELETE,
+            &format!("/api/v1/communities/{community_id}/members"),
+            None,
+            Some(&member)
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    let inbox = call(
+        &api,
+        Method::GET,
+        "/api/v1/notifications",
+        None,
+        Some(&member),
+    )
+    .await;
+    let mention = inbox.json["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "mention")
+        .expect("prior mention");
+    assert!(mention["community_id"].is_null());
 }

@@ -213,6 +213,22 @@ impl IntoResponse for ApiError {
                     "INVALID_CONVERSATION",
                     "The conversation request is invalid.",
                 ),
+                AppError::MemberTimedOut => body(
+                    StatusCode::FORBIDDEN,
+                    "MEMBER_TIMED_OUT",
+                    "You are temporarily unable to send messages in this community.",
+                ),
+                AppError::SlowMode { retry_after_secs } => {
+                    let mut response = body(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "SLOW_MODE",
+                        format!("Slow mode is active. Try again in {retry_after_secs} seconds."),
+                    );
+                    response
+                        .headers_mut()
+                        .insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs));
+                    response
+                }
                 AppError::SocialConflict => body(
                     StatusCode::CONFLICT,
                     "SOCIAL_CONFLICT",

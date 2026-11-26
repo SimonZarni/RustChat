@@ -705,6 +705,79 @@ pub trait AttachmentStorage: Send + Sync {
 
 #[async_trait]
 pub trait CommunityRepository: Send + Sync {
+    async fn get_slow_mode(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+    ) -> Result<i32, AppError>;
+    async fn set_slow_mode(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        seconds: i32,
+    ) -> Result<(), AppError>;
+    async fn set_timeout(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+        now: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> Result<(), AppError>;
+    async fn clear_timeout(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+    ) -> Result<(), AppError>;
+    async fn list_timeouts(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<CommunityTimeout>, AppError>;
+    async fn ban_member(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+        now: OffsetDateTime,
+        expires_at: Option<OffsetDateTime>,
+    ) -> Result<(), AppError>;
+    async fn list_bans(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<CommunityBan>, AppError>;
+    async fn unban_member(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+    ) -> Result<(), AppError>;
+    async fn create_report(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        target_user: Option<UserId>,
+        target_message: Option<MessageId>,
+        reason: &str,
+    ) -> Result<(), AppError>;
+    async fn list_reports(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<Vec<CommunityReport>, AppError>;
+    async fn resolve_report(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        report: uuid::Uuid,
+        resolution: &str,
+    ) -> Result<(), AppError>;
     /// Community audit events, newest first. Requires the community-management
     /// permission; callers without it get `NotFound`.
     async fn list_audit(
@@ -878,6 +951,35 @@ pub trait CommunityRepository: Send + Sync {
         allow: u64,
         deny: u64,
     ) -> Result<CommunityId, AppError>;
+}
+
+pub struct CommunityReport {
+    pub id: uuid::Uuid,
+    pub reporter_id: Option<uuid::Uuid>,
+    pub target_user_id: Option<uuid::Uuid>,
+    pub target_message_id: Option<uuid::Uuid>,
+    pub target_kind: String,
+    pub target_username: Option<String>,
+    pub channel_name: Option<String>,
+    pub message_content: Option<String>,
+    pub reason: String,
+    pub created_at: OffsetDateTime,
+    pub resolved_at: Option<OffsetDateTime>,
+    pub resolved_by: Option<uuid::Uuid>,
+    pub resolution: Option<String>,
+}
+
+pub struct CommunityBan {
+    pub user_id: uuid::Uuid,
+    pub username: String,
+    pub created_at: OffsetDateTime,
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+pub struct CommunityTimeout {
+    pub user_id: uuid::Uuid,
+    pub username: String,
+    pub expires_at: OffsetDateTime,
 }
 
 #[async_trait]

@@ -15,10 +15,12 @@ export type Notification = {
   read_at: string | null
 }
 
-export function useNotifications(user: User | null, onError: (message: string) => void) {
+export function useNotifications(user: User | null, onError: (message: string) => void, onBrowserClick: (item: Notification | undefined) => void) {
   const [items, setItems] = useState<Notification[]>([])
   const [unreadCount, setUnreadCount] = useState(0)
+  const [loadedForUser, setLoadedForUser] = useState<string | null>(null)
   const priorUnread = useRef<number | null>(null)
+  const refreshRequest = useRef(0)
   const dndSchedule = useRef<{ enabled: boolean; start_time: string; end_time: string; timezone: string; weekdays: number[] } | null>(null)
   const inQuietHours = () => {
     const schedule = dndSchedule.current
@@ -35,15 +37,20 @@ export function useNotifications(user: User | null, onError: (message: string) =
     } catch { return false }
   }
   const refresh = useCallback(async () => {
-    if (!user) { setItems([]); setUnreadCount(0); return }
+    if (!user) { setItems([]); setUnreadCount(0); setLoadedForUser(null); return }
+    const request = ++refreshRequest.current
     const result = await api<{ notifications: Notification[]; unread_count: number }>('/api/v1/notifications?limit=50')
+    if (request !== refreshRequest.current) return
     if (priorUnread.current !== null && result.unread_count > priorUnread.current && document.visibilityState === 'hidden' && localStorage.getItem('rustchat.browserNotifications') === 'true' && 'Notification' in window && Notification.permission === 'granted' && !inQuietHours()) {
-      new Notification('RustChat', { body: 'You have a new notification.', icon: '/favicon.ico', tag: 'rustchat-unread' })
+      const target = result.notifications?.find((item) => !item.read_at)
+      const alert = new Notification('RustChat', { body: 'You have a new notification.', icon: '/favicon.svg', tag: 'rustchat-unread' })
+      alert.onclick = () => { window.focus(); alert.close(); onBrowserClick(target) }
     }
     priorUnread.current = result.unread_count
-    setItems(result.notifications)
-    setUnreadCount(result.unread_count)
-  }, [user?.id])
+    setItems(result.notifications ?? [])
+    setUnreadCount(result.unread_count ?? 0)
+    setLoadedForUser(user.id)
+  }, [user?.id, onBrowserClick])
 
   useEffect(() => {
     if (!user) { priorUnread.current = null; dndSchedule.current = null; return }
@@ -55,7 +62,7 @@ export function useNotifications(user: User | null, onError: (message: string) =
     void refresh().catch((cause: unknown) => onError(errorMessage(cause, 'Could not load notifications')))
     const onFocus = () => { void refresh().catch(() => {}) }
     window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
+    return () => { refreshRequest.current += 1; window.removeEventListener('focus', onFocus) }
   }, [user?.id, refresh, onError])
 
   const markRead = useCallback(async (id: string) => {
@@ -66,5 +73,13 @@ export function useNotifications(user: User | null, onError: (message: string) =
     await api('/api/v1/notifications/read-all', { method: 'PUT' })
     await refresh()
   }, [refresh])
-  return { items, unreadCount, refresh, markRead, markAllRead }
+  const reset = useCallback(() => {
+    refreshRequest.current += 1
+    priorUnread.current = null
+    dndSchedule.current = null
+    setItems([])
+    setUnreadCount(0)
+    setLoadedForUser(null)
+  }, [])
+  return { items, unreadCount, loadedForUser, refresh, markRead, markAllRead, reset }
 }

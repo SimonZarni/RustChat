@@ -18,8 +18,9 @@ import { api, errorMessage } from './lib/api'
 import { conversationShortcut, displayName } from './lib/format'
 import { readVerifyEmailToken } from './lib/links'
 import { useTheme } from './lib/useTheme'
-import type { Conversation, User } from './types'
+import type { Category, Channel, Conversation, User } from './types'
 import type { VoiceTarget } from './features/voice/VoiceRoomDialog'
+import type { Notification as InboxNotification } from './features/notifications/useNotifications'
 const VoiceRoomDialog = lazy(() => import('./features/voice/VoiceRoomDialog').then((module) => ({ default: module.VoiceRoomDialog })))
 
 export default function App() {
@@ -40,25 +41,103 @@ function Shell() {
   const [showPeople, setShowPeople] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
   const [showNotificationPreferences, setShowNotificationPreferences] = useState(false)
+  const [pendingPush, setPendingPush] = useState(() => {
+    const query = new URLSearchParams(window.location.search)
+    const messageId = query.get('message_notification')
+    return messageId || query.get('notifications') === '1' ? { messageId } : null
+  })
   const [voiceTarget, setVoiceTarget] = useState<VoiceTarget | null>(null)
   const [mobileList, setMobileList] = useState(true)
   const socketRef = useRef<WebSocket | null>(null)
+  const conversationRequestRef = useRef(0)
+  const navigationRequestRef = useRef(0)
+  const receivedActivityRef = useRef(false)
+  const browserClickRef = useRef<(item: InboxNotification | undefined) => void>(() => {})
+  const onBrowserClick = useCallback((item: InboxNotification | undefined) => browserClickRef.current(item), [])
 
   const communities = useCommunities(user, setError)
-  const notifications = useNotifications(user, setError)
+  const notifications = useNotifications(user, setError, onBrowserClick)
   const refreshNotifications = useCallback(() => { void notifications.refresh().catch(() => {}) }, [notifications.refresh])
   const conversation = useConversation(activeId, socketRef, setError, refreshNotifications)
-  const realtime = useRealtime({ user, activeId, socketRef, conversation, communities, onNotification: refreshNotifications })
+  const userId = user?.id
+  const refreshConversations = useCallback(async (selectFirst = false) => {
+    if (!userId) return
+    const request = ++conversationRequestRef.current
+    const result = await api<{ conversations: Conversation[] }>('/api/v1/conversations?limit=100')
+    if (request !== conversationRequestRef.current) return
+    setConversations(result.conversations)
+    if (selectFirst && !receivedActivityRef.current) setActiveId((current) => current ?? result.conversations[0]?.id ?? null)
+  }, [userId])
+  const handleNotification = useCallback(() => {
+    receivedActivityRef.current = true
+    refreshNotifications()
+    void refreshConversations().catch((cause: unknown) => setError(errorMessage(cause, 'Could not refresh conversations')))
+  }, [refreshNotifications, refreshConversations])
+  const realtime = useRealtime({ user, activeId, socketRef, conversation, communities, onNotification: handleNotification })
 
   const notificationTargets = useMemo(() => [
     ...conversations.map((item) => ({ id: item.id, label: item.kind === 'direct' ? item.members.filter((memberId) => memberId !== user?.id).map((memberId) => conversation.profiles[memberId]?.username).find(Boolean) ?? 'Direct message' : item.name ?? 'Group conversation' })),
   ], [conversations, user?.id, conversation.profiles])
   const notificationCommunities = useMemo(() => communities.communities.map(({ id, name }) => ({ id, name })), [communities.communities])
+  const notificationNames = useMemo(() => Object.fromEntries(notifications.items.filter((item) => item.actor_id && item.actor_username).reverse().map((item) => [item.actor_id!, item.actor_username!])), [notifications.items])
 
   const openConversation = useCallback((conversationId: string) => {
+    navigationRequestRef.current += 1
     setActiveId(conversationId)
     setMobileList(false)
   }, [])
+
+  const openNotifiedConversation = useCallback(async (conversationId: string, communityId: string | null) => {
+    const request = ++navigationRequestRef.current
+    // Discard any older list request so it cannot overwrite the newly loaded conversation.
+    conversationRequestRef.current += 1
+    try {
+      if (communityId) {
+        const [channels, categories] = await Promise.all([
+          api<{ channels: Channel[] }>(`/api/v1/communities/${communityId}/channels`),
+          api<{ categories: Category[] }>(`/api/v1/communities/${communityId}/categories`),
+        ])
+        if (request !== navigationRequestRef.current) return
+        if (!channels.channels.some((channel) => channel.conversation_id === conversationId)) throw new Error('This channel is no longer available.')
+        communities.setSelectedCommunityId(communityId)
+        communities.setChannels(channels.channels)
+        communities.setCategories(categories.categories)
+        setError('')
+        openConversation(conversationId)
+        return
+      }
+      const result = await api<{ conversation: Conversation }>(`/api/v1/conversations/${conversationId}`)
+      if (request !== navigationRequestRef.current) return
+      conversationRequestRef.current += 1
+      setConversations((current) => [result.conversation, ...current.filter((item) => item.id !== result.conversation.id)])
+      setError('')
+      openConversation(conversationId)
+    } catch (cause) {
+      if (request === navigationRequestRef.current) setError(errorMessage(cause, 'Could not open conversation'))
+    }
+  }, [communities.setSelectedCommunityId, communities.setChannels, communities.setCategories, openConversation])
+
+  useEffect(() => {
+    browserClickRef.current = (item) => {
+      if (!item) { setShowNotifications(true); return }
+      void notifications.markRead(item.id).catch((cause: unknown) => setError(errorMessage(cause, 'Could not update notification')))
+      if (item.conversation_id) void openNotifiedConversation(item.conversation_id, item.community_id)
+      else if (item.community_id) { navigationRequestRef.current += 1; communities.setSelectedCommunityId(item.community_id); setActiveId(null); setMobileList(true) }
+      else setShowPeople(true)
+    }
+    return () => { browserClickRef.current = () => {} }
+  }, [notifications.markRead, openNotifiedConversation, communities.setSelectedCommunityId])
+
+  useEffect(() => {
+    if (!pendingPush || !userId || notifications.loadedForUser !== userId) return
+    const item = pendingPush.messageId ? notifications.items.find((candidate) => candidate.message_id === pendingPush.messageId) : undefined
+    const url = new URL(window.location.href)
+    url.searchParams.delete('message_notification')
+    url.searchParams.delete('notifications')
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+    setPendingPush(null)
+    browserClickRef.current(item)
+  }, [pendingPush, userId, notifications.items, notifications.loadedForUser])
 
   useEffect(() => {
     let alive = true
@@ -69,16 +148,13 @@ function Shell() {
     return () => { alive = false }
   }, [])
 
-  const userId = user?.id
   useEffect(() => {
     if (!userId) return
-    api<{ conversations: Conversation[] }>('/api/v1/conversations?limit=100')
-      .then((result) => {
-        setConversations(result.conversations)
-        setActiveId((current) => current && result.conversations.some((item) => item.id === current) ? current : result.conversations[0]?.id ?? null)
-      })
-      .catch((cause: unknown) => setError(errorMessage(cause, 'Could not load conversations')))
-  }, [userId])
+    void refreshConversations(true).catch((cause: unknown) => setError(errorMessage(cause, 'Could not load conversations')))
+    const onFocus = () => { void refreshConversations().catch(() => {}) }
+    window.addEventListener('focus', onFocus)
+    return () => { conversationRequestRef.current += 1; window.removeEventListener('focus', onFocus) }
+  }, [userId, refreshConversations])
 
   // Ctrl/⌘ + K opens the new-conversation dialog unless the user is typing.
   useEffect(() => {
@@ -95,10 +171,13 @@ function Shell() {
   }, [])
 
   function endSession(notice: string) {
+    conversationRequestRef.current += 1; navigationRequestRef.current += 1
+    receivedActivityRef.current = false
     setUser(null); setError(''); setSignedOutNotice(notice)
     setConversations([]); setActiveId(null)
     conversation.reset()
     communities.reset()
+    notifications.reset()
   }
 
   async function signOut() {
@@ -130,6 +209,7 @@ function Shell() {
     placeholder: activeChannel ? `Message #${activeChannel.name}` : `Message ${title}`,
     readOnly: activeChannel?.read_only ?? false,
     voiceCapable: Boolean(activeConversation && !activeChannel),
+    communityId: activeChannel?.community_id,
   } : null
 
   return (
@@ -152,14 +232,14 @@ function Shell() {
         <button className="people-entry" onClick={() => setShowPeople(true)}><span aria-hidden="true">◎</span> Friends &amp; blocked</button>
         <CommunitySection
           state={communities} user={user} activeId={activeId} onOpenConversation={openConversation}
-          onClearActive={() => setActiveId(null)} onChannelDeleted={(id) => setActiveId((current) => current === id ? null : current)} onJoinVoice={(channel) => setVoiceTarget({ title: channel.name, tokenPath: `/api/v1/channels/${channel.id}/voice-token` })} onError={setError}
+          onClearActive={() => { navigationRequestRef.current += 1; setActiveId(null) }} onChannelDeleted={(id) => setActiveId((current) => current === id ? null : current)} onJoinVoice={(channel) => setVoiceTarget({ title: channel.name, tokenPath: `/api/v1/channels/${channel.id}/voice-token` })} onError={setError}
         />
         <div className="section-heading dm-heading">
           <span>DIRECT MESSAGES</span>
           <button onClick={() => setShowNewConversation(true)} aria-label="New direct message">+</button>
         </div>
         <ConversationList
-          conversations={conversations} activeId={activeId} userId={user.id} profiles={conversation.profiles} presence={realtime.presence}
+          conversations={conversations} activeId={activeId} userId={user.id} profiles={conversation.profiles} notificationNames={notificationNames} presence={realtime.presence}
           onSelect={(id) => { openConversation(id); setError('') }} onStart={() => setShowNewConversation(true)}
         />
         <AccountFooter
@@ -184,8 +264,8 @@ function Shell() {
         items={notifications.items} unreadCount={notifications.unreadCount} onClose={() => setShowNotifications(false)}
         onRead={async (id) => { try { await notifications.markRead(id) } catch (cause) { setError(errorMessage(cause, 'Could not update notification')) } }}
         onReadAll={async () => { try { await notifications.markAllRead() } catch (cause) { setError(errorMessage(cause, 'Could not update notifications')) } }}
-        onOpenConversation={openConversation} onOpenFriends={() => setShowPeople(true)}
-        onOpenCommunity={(id) => communities.setSelectedCommunityId(id)}
+        onOpenConversation={(id, _kind, communityId) => void openNotifiedConversation(id, communityId)} onOpenFriends={() => setShowPeople(true)}
+        onOpenCommunity={(id) => { navigationRequestRef.current += 1; communities.setSelectedCommunityId(id); setActiveId(null); setMobileList(true) }}
       />}
       {showNotificationPreferences && <NotificationPreferencesDialog
         targets={notificationTargets}

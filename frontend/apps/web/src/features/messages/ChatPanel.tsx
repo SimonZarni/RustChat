@@ -6,7 +6,7 @@ import type { ConversationState } from './useConversation'
 type Props = {
   user: User
   /** Null when nothing is selected. */
-  active: { id: string; title: string; subtitle: string; avatar: string; placeholder: string; readOnly: boolean; voiceCapable: boolean } | null
+  active: { id: string; title: string; subtitle: string; avatar: string; placeholder: string; readOnly: boolean; voiceCapable: boolean; communityId?: string } | null
   hiddenOnMobile: boolean
   connected: boolean
   error: string
@@ -46,6 +46,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, connected, error, onDi
             olderCursor={conversation.olderCursor} loadingOlder={conversation.loadingOlder} onLoadOlder={conversation.loadOlder}
             profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions}
             readCursors={conversation.readCursors} deliveryCursors={conversation.deliveryCursors} typingUserId={typingUserId}
+            communityId={active.communityId}
             onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)}
             onReply={conversation.setReplyTo} onEdit={(message) => void conversation.edit(message)} onDelete={(message) => void conversation.remove(message)}
           />

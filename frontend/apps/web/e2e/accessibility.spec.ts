@@ -13,6 +13,11 @@ test.beforeEach(async ({ page }) => {
       '/api/v1/auth/profile': { profile: { id: 'user-1', username: 'alice', display_name: 'Alice', bio: '', updated_at: '2026-11-15T00:00:00Z' } },
       '/api/v1/conversations': { conversations: [] },
       '/api/v1/communities': { communities: [] },
+      '/api/v1/notifications/dnd-schedule': { enabled: false, start_time: '22:00', end_time: '07:00', timezone: 'UTC', weekdays: [1, 2, 3, 4, 5, 6, 7] },
+      '/api/v1/notifications': { notifications: [], unread_count: 0 },
+      '/api/v1/friends': { users: [] },
+      '/api/v1/friend-requests': { requests: [] },
+      '/api/v1/blocks': { users: [] },
       '/api/v1/admin/users': { users: [
         { id: 'user-1', username: 'alice', created_at: '2026-11-15T00:00:00Z', is_instance_admin: true, deactivated_at: null, suspended_at: null, deleted_at: null },
         { id: 'user-2', username: 'bobby', created_at: '2026-11-14T00:00:00Z', is_instance_admin: false, deactivated_at: null, suspended_at: null, deleted_at: null },
@@ -23,6 +28,48 @@ test.beforeEach(async ({ page }) => {
   await page.routeWebSocket(/\/api\/v1\/realtime/, (socket) => {
     socket.onMessage(() => {})
   })
+})
+
+test('notification settings fit and remain usable across viewport sizes', async ({ page }) => {
+  for (const viewport of [
+    { width: 320, height: 568 }, { width: 390, height: 844 },
+    { width: 768, height: 1024 }, { width: 1024, height: 600 },
+    { width: 1280, height: 800 }, { width: 1920, height: 1080 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await page.goto('/')
+    const trigger = page.getByRole('button', { name: 'Notification settings', exact: true })
+    await trigger.click()
+    const dialog = page.getByRole('dialog', { name: 'Notification settings' })
+    await expect(dialog).toBeVisible()
+    const bounds = await dialog.boundingBox()
+    expect(bounds).not.toBeNull()
+    expect(bounds!.x).toBeGreaterThanOrEqual(0)
+    expect(bounds!.y).toBeGreaterThanOrEqual(0)
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width + 1)
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport.height + 1)
+    expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+    await dialog.getByRole('button', { name: 'Enable background alerts' }).scrollIntoViewIfNeeded()
+    await expect(dialog.getByRole('button', { name: 'Enable background alerts' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).not.toBeVisible()
+    await expect(trigger).toBeFocused()
+    for (const [buttonName, dialogName] of [['Notifications', 'Notifications'], ['Friends & blocked', 'Friends & blocked']]) {
+      const entry = page.getByRole('button', { name: buttonName, exact: true })
+      await entry.click()
+      const panel = page.getByRole('dialog', { name: dialogName })
+      await expect(panel).toBeVisible()
+      const panelBounds = await panel.boundingBox()
+      expect(panelBounds!.x).toBeGreaterThanOrEqual(0)
+      expect(panelBounds!.y).toBeGreaterThanOrEqual(0)
+      expect(panelBounds!.x + panelBounds!.width).toBeLessThanOrEqual(viewport.width + 1)
+      expect(panelBounds!.y + panelBounds!.height).toBeLessThanOrEqual(viewport.height + 1)
+      expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+      await page.keyboard.press('Escape')
+      await expect(panel).not.toBeVisible()
+      await expect(entry).toBeFocused()
+    }
+  }
 })
 
 test('core workspace and conversation dialog pass axe and keyboard focus checks', async ({ page }) => {

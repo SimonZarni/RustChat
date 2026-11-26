@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
+import { Dialog } from '../../components/Dialog'
 
 type Target = { id: string; label: string }
 type Preferences = { conversation_id: string; messages_enabled: boolean; mentions_enabled: boolean; muted: boolean; muted_until: string | null }
@@ -110,8 +111,7 @@ export function NotificationPreferencesDialog({ targets, communities, userId, on
       setPushEnabled(false)
     } catch (cause) { onError(errorMessage(cause, 'Could not disable background notifications')) }
   }
-  return <section className="dialog notification-preferences-dialog" role="dialog" aria-modal="true" aria-labelledby="notification-preferences-title">
-    <button className="dialog-close" onClick={onClose} aria-label="Close notification settings">×</button>
+  return <Dialog className="notification-preferences-dialog" titleId="notification-preferences-title" closeLabel="Close notification settings" onClose={onClose} closeOnBackdrop>
     <p className="eyebrow">MESSAGES</p><h2 id="notification-preferences-title">Notification settings</h2>
     <section className="dnd-settings"><h3>Do not disturb</h3><label className="notification-pref-check"><span>Use a quiet schedule</span><input type="checkbox" checked={dnd.enabled} onChange={(event) => setDnd({ ...dnd, enabled: event.target.checked })} /></label>
       <div className="dnd-fields"><label>From<input type="time" value={dnd.start_time} onChange={(event) => setDnd({ ...dnd, start_time: event.target.value })} /></label><label>Until<input type="time" value={dnd.end_time} onChange={(event) => setDnd({ ...dnd, end_time: event.target.value })} /></label><label>Time zone<input value={dnd.timezone} onChange={(event) => setDnd({ ...dnd, timezone: event.target.value })} /></label></div>
@@ -131,7 +131,7 @@ export function NotificationPreferencesDialog({ targets, communities, userId, on
       </div>}
       <div className="dialog-actions"><button className="secondary-button" onClick={onClose}>Cancel</button><button disabled={!value || saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save settings'}</button></div>
     </>}
-  </section>
+  </Dialog>
 }
 
 function decodeVapidKey(key: string): ArrayBuffer {

@@ -63,6 +63,7 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
     let stopped = false
     let retryTimer = 0
     let retryDelay = FIRST_RETRY_MS
+    let connectedOnce = false
     let socket: WebSocket
 
     const handleEvent = (data: RealtimeEvent) => {
@@ -133,6 +134,8 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
       socket.onopen = async () => {
         retryDelay = FIRST_RETRY_MS
         setConnected(true)
+        if (connectedOnce) latest.current.onNotification()
+        connectedOnce = true
         const { conversation: convo, communities: community } = latest.current
         void community.loadCommunities().catch(() => {})
         const communityId = community.selectedCommunityIdRef.current

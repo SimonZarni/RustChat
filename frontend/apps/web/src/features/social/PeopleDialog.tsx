@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
+import { Dialog } from '../../components/Dialog'
 
 type Person = { id: string; username: string }
 type Request = { id: string; user: Person; created_at: string }
@@ -31,9 +32,7 @@ export function PeopleDialog({ onClose, onError }: { onClose: () => void; onErro
     await act(() => api(block ? '/api/v1/blocks' : '/api/v1/friend-requests', { method: 'POST', body: JSON.stringify({ username: value }) }), block ? `Blocked @${value}` : `Request sent to @${value}`)
     setUsername('')
   }
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section className="dialog people-dialog" role="dialog" aria-modal="true" aria-labelledby="people-title">
-      <button className="dialog-close" onClick={onClose} aria-label="Close people">×</button>
+  return <Dialog className="people-dialog" titleId="people-title" closeLabel="Close people" onClose={onClose} closeOnBackdrop>
       <p className="eyebrow">YOUR NETWORK</p><h2 id="people-title">Friends &amp; blocked</h2>
       <p className="dialog-copy">Manage friend requests and decide who can contact you.</p>
       <form className="people-add" onSubmit={(event) => void submit(event, false)}><input aria-label="Username" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="Find by exact username" maxLength={32} /><button disabled={busy || !username.trim()}>Add friend</button></form>
@@ -45,8 +44,7 @@ export function PeopleDialog({ onClose, onError }: { onClose: () => void; onErro
         <PeopleSection title="Outgoing requests" empty="No pending requests" items={lists.outgoing.map((item) => ({ person: item.user, id: item.id }))} render={(item) => <button className="text-button" disabled={busy} onClick={() => void act(() => api(`/api/v1/friend-requests/${item.id}`, { method: 'DELETE' }), 'Request canceled')}>Cancel</button>} />
         <PeopleSection title="Blocked users" empty="No blocked users" items={lists.blocks.map((person) => ({ person, id: person.id }))} render={(item) => <button className="text-button" disabled={busy} onClick={() => void act(() => api(`/api/v1/blocks/${item.id}`, { method: 'DELETE' }), `Unblocked @${item.person.username}`)}>Unblock</button>} />
       </div>
-    </section>
-  </div>
+  </Dialog>
 }
 
 function PeopleSection({ title, empty, items, render }: { title: string; empty: string; items: { id: string; person: Person }[]; render: (item: { id: string; person: Person }) => React.ReactNode }) {

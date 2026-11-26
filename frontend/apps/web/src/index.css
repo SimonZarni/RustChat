@@ -87,7 +87,7 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .notification-entry:hover { background: var(--subtle); }
 .notification-count { min-width: 20px; height: 20px; margin-left: auto; padding: 0 5px; display: grid; place-items: center; border-radius: 10px; background: var(--accent); color: white; font: 10px ui-monospace, monospace; }
 .people-entry:hover { background: var(--subtle); }
-.people-dialog { width: min(100%, 560px); max-height: min(88vh, 760px); overflow: auto; }
+.dialog.people-dialog { width: min(100%, 560px); max-height: min(760px, calc(100dvh - 36px)); overflow: auto; }
 .people-add { display: flex; gap: 8px; margin-top: 18px; }
 .people-add input { flex: 1; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
 .people-add button, .people-row button:not(.text-button) { min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--accent); color: white; cursor: pointer; }
@@ -105,8 +105,7 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .people-row button { font-size: 11px; }
 .people-notice { margin: 8px 0; color: var(--accent); font-size: 12px; }
 @media (max-width: 540px) { .people-lists { grid-template-columns: 1fr; } .people-add { flex-wrap: wrap; } .people-add input { flex-basis: 100%; } }
-.notification-dialog { width: min(100%, 540px); max-height: min(88vh, 700px); overflow: auto; }
-.notification-preferences-dialog { width: min(100%, 520px); max-height: min(88vh, 700px); overflow: auto; }
+.dialog.notification-dialog, .dialog.notification-preferences-dialog { width: min(100%, 540px); max-height: min(700px, calc(100dvh - 36px)); overflow: auto; }
 .notification-preference-options { display: grid; gap: 14px; margin: 22px 0; }
 .notification-preference-options > label:not(.field-label) { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .notification-preference-options input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent); }
@@ -119,10 +118,16 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .dnd-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 .dnd-fields label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
 .dnd-fields label:last-child { grid-column: 1 / -1; }
-.dnd-fields input { min-height: 38px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; }
+.dnd-fields input { width: 100%; min-width: 0; min-height: 38px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; }
 .dnd-days { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
 .dnd-days label { display: flex; gap: 4px; align-items: center; font-size: 12px; }
 .notification-action-row { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 400px) {
+  .dnd-fields { grid-template-columns: minmax(0, 1fr); }
+  .dnd-fields label:last-child { grid-column: auto; }
+  .notification-action-row { display: grid; }
+  .dialog.notification-preferences-dialog { padding: 24px 20px; }
+}
 .notification-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .notification-heading h2 { margin-bottom: 14px; }
 .notification-list { margin-top: 8px; }

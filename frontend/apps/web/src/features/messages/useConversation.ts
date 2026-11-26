@@ -247,7 +247,11 @@ export function useConversation(
     }
   }, [activeId, pendingReactions, reactions, replaceReactionsForMessages, onError])
 
-  const reset = useCallback(() => { setMessages([]); setLoadedConversationId(null) }, [])
+  const reset = useCallback(() => {
+    setMessages([]); setLoadedConversationId(null); setProfiles({}); setReactions({})
+    setPendingReactions({}); setReadCursors({}); setDeliveryCursors({}); setReplyTo(null)
+    setOlder({ conversationId: null, cursor: null }); seenReactionEventIds.current.clear()
+  }, [])
 
   const activeMessages = useMemo(() => loadedConversationId === activeId ? messages : [], [loadedConversationId, activeId, messages])
 

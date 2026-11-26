@@ -28,8 +28,10 @@ export function useCommunities(user: User | null, onError: (message: string) => 
       api<{ channels: Channel[] }>(`/api/v1/communities/${communityId}/channels`),
       api<{ categories: Category[] }>(`/api/v1/communities/${communityId}/categories`),
     ])
-    setChannels(channelResult.channels)
-    setCategories(categoryResult.categories)
+    if (selectedCommunityIdRef.current === communityId) {
+      setChannels(channelResult.channels)
+      setCategories(categoryResult.categories)
+    }
   }, [])
 
   const bumpMembers = useCallback(() => setMembersVersion((version) => version + 1), [])

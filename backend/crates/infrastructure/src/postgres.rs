@@ -408,7 +408,7 @@ impl PgNotificationRepository {
 #[async_trait]
 impl NotificationRepository for PgNotificationRepository {
     async fn list(&self, user: UserId, limit: usize) -> Result<Vec<NotificationRecord>, AppError> {
-        let rows=sqlx::query("SELECT n.id,n.kind,n.actor_id,u.username AS actor_username,n.conversation_id,n.message_id,n.community_id,n.event_type,n.created_at,n.read_at FROM notifications n LEFT JOIN users u ON u.id=n.actor_id WHERE n.recipient_id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=n.actor_id) OR (b.blocker_id=n.actor_id AND b.blocked_id=$1)) ORDER BY n.created_at DESC,n.id DESC LIMIT $2")
+        let rows=sqlx::query("SELECT n.id,n.kind,n.actor_id,u.username AS actor_username,n.conversation_id,n.message_id,COALESCE(n.community_id,ch.community_id) AS community_id,n.event_type,n.created_at,n.read_at FROM notifications n LEFT JOIN users u ON u.id=n.actor_id LEFT JOIN community_channels ch ON ch.conversation_id=n.conversation_id AND EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id=ch.community_id AND cm.user_id=$1) WHERE n.recipient_id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=n.actor_id) OR (b.blocker_id=n.actor_id AND b.blocked_id=$1)) ORDER BY n.created_at DESC,n.id DESC LIMIT $2")
             .bind(user.as_uuid()).bind(i64::try_from(limit.clamp(1,100)).unwrap_or(100)).fetch_all(&self.pool).await.map_err(db_error)?;
         rows.into_iter()
             .map(|r| {
@@ -2055,6 +2055,289 @@ fn role_from(row: &PgRow) -> Result<Role, AppError> {
 
 #[async_trait]
 impl CommunityRepository for PgCommunityRepository {
+    async fn get_slow_mode(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+    ) -> Result<i32, AppError> {
+        sqlx::query_scalar("SELECT slow_mode_seconds FROM community_channels WHERE id=$1 AND community_id=$2 AND channel_type='text' AND community_has_permission($3,$2,4)")
+            .bind(channel.as_uuid()).bind(community.as_uuid()).bind(caller.as_uuid()).fetch_optional(&self.pool).await.map_err(db_error)?.ok_or(AppError::NotFound)
+    }
+
+    async fn set_slow_mode(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        seconds: i32,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let changed = sqlx::query("UPDATE community_channels SET slow_mode_seconds=$4 WHERE id=$1 AND community_id=$2 AND channel_type='text' AND community_has_permission($3,$2,4)")
+            .bind(channel.as_uuid()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(seconds).execute(&mut *tx).await.map_err(db_error)?;
+        if changed.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'channel.slow_mode_updated',jsonb_build_object('channel_id',$4::uuid,'seconds',$5::integer),now())")
+            .bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(channel.as_uuid()).bind(seconds).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(())
+    }
+    async fn set_timeout(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+        now: OffsetDateTime,
+        expires_at: OffsetDateTime,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let owner: Uuid =
+            sqlx::query_scalar("SELECT owner_id FROM communities WHERE id=$1 FOR UPDATE")
+                .bind(community.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?
+                .ok_or(AppError::NotFound)?;
+        sqlx::query("SELECT id FROM community_roles WHERE community_id=$1 ORDER BY id FOR SHARE")
+            .bind(community.as_uuid())
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        sqlx::query("SELECT user_id FROM community_members WHERE community_id=$1 AND user_id IN ($2,$3) ORDER BY user_id FOR UPDATE").bind(community.as_uuid()).bind(caller.as_uuid()).bind(member.as_uuid()).fetch_all(&mut *tx).await.map_err(db_error)?;
+        sqlx::query("SELECT role_id FROM community_member_roles WHERE community_id=$1 AND user_id IN ($2,$3) ORDER BY user_id,role_id FOR UPDATE").bind(community.as_uuid()).bind(caller.as_uuid()).bind(member.as_uuid()).fetch_all(&mut *tx).await.map_err(db_error)?;
+        let rank: Option<i32> = sqlx::query_scalar("SELECT COALESCE(min(r.position) FILTER (WHERE NOT r.is_default),2147483647) FROM community_members m LEFT JOIN community_member_roles mr ON mr.community_id=m.community_id AND mr.user_id=m.user_id LEFT JOIN community_roles r ON r.id=mr.role_id WHERE m.community_id=$1 AND m.user_id=$2 GROUP BY m.user_id").bind(community.as_uuid()).bind(member.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        let rank = rank.ok_or(AppError::NotFound)?;
+        let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,16) AND $1<>$3 AND $3<>$4 AND ($1=$4 OR COALESCE((SELECT min(r.position) FROM community_member_roles mr JOIN community_roles r ON r.id=mr.role_id WHERE mr.community_id=$2 AND mr.user_id=$1 AND NOT r.is_default),2147483647)<$5)").bind(caller.as_uuid()).bind(community.as_uuid()).bind(member.as_uuid()).bind(owner).bind(rank).fetch_one(&mut *tx).await.map_err(db_error)?;
+        if !permitted {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("INSERT INTO community_timeouts(community_id,user_id,created_by,created_at,expires_at,target_rank) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(community_id,user_id) DO UPDATE SET created_by=EXCLUDED.created_by,created_at=EXCLUDED.created_at,expires_at=EXCLUDED.expires_at,target_rank=EXCLUDED.target_rank").bind(community.as_uuid()).bind(member.as_uuid()).bind(caller.as_uuid()).bind(now).bind(expires_at).bind(rank).execute(&mut *tx).await.map_err(db_error)?;
+        let details =
+            serde_json::json!({"user_id":member.as_uuid(),"expires_at":expires_at.to_string()});
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'member.timed_out',$4,$5)").bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(details).bind(now).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn clear_timeout(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let owner: Uuid =
+            sqlx::query_scalar("SELECT owner_id FROM communities WHERE id=$1 FOR UPDATE")
+                .bind(community.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?
+                .ok_or(AppError::NotFound)?;
+        let result = sqlx::query("DELETE FROM community_timeouts t WHERE t.community_id=$1 AND t.user_id=$2 AND community_has_permission($3,$1,16) AND ($3=$4 OR (t.target_rank=2147483647 AND EXISTS (SELECT 1 FROM community_member_roles mr JOIN community_roles r ON r.id=mr.role_id WHERE mr.community_id=$1 AND mr.user_id=$3 AND NOT r.is_default)))").bind(community.as_uuid()).bind(member.as_uuid()).bind(caller.as_uuid()).bind(owner).execute(&mut *tx).await.map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'member.timeout_cleared',jsonb_build_object('user_id',$4::uuid),now())").bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(member.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn list_timeouts(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<rustchat_application::ports::CommunityTimeout>, AppError> {
+        let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,16)")
+            .bind(caller.as_uuid())
+            .bind(community.as_uuid())
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if !permitted {
+            return Err(AppError::NotFound);
+        }
+        let rows = sqlx::query("SELECT t.user_id,u.username,t.expires_at FROM community_timeouts t JOIN users u ON u.id=t.user_id WHERE t.community_id=$1 AND t.expires_at>$3 AND community_has_permission($2,t.community_id,16) ORDER BY t.expires_at,t.user_id LIMIT 100").bind(community.as_uuid()).bind(caller.as_uuid()).bind(now).fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.iter()
+            .map(|r| {
+                Ok(rustchat_application::ports::CommunityTimeout {
+                    user_id: r.try_get("user_id").map_err(db_error)?,
+                    username: r.try_get("username").map_err(db_error)?,
+                    expires_at: r.try_get("expires_at").map_err(db_error)?,
+                })
+            })
+            .collect()
+    }
+    async fn ban_member(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+        now: OffsetDateTime,
+        expires_at: Option<OffsetDateTime>,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let owner: Uuid =
+            sqlx::query_scalar("SELECT owner_id FROM communities WHERE id=$1 FOR UPDATE")
+                .bind(community.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?
+                .ok_or(AppError::NotFound)?;
+        // Keep role positions and existing assignments stable during the authority check.
+        sqlx::query("SELECT id FROM community_roles WHERE community_id=$1 ORDER BY id FOR SHARE")
+            .bind(community.as_uuid())
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        sqlx::query("SELECT user_id FROM community_members WHERE community_id=$1 AND user_id IN ($2,$3) ORDER BY user_id FOR UPDATE").bind(community.as_uuid()).bind(caller.as_uuid()).bind(member.as_uuid()).fetch_all(&mut *tx).await.map_err(db_error)?;
+        sqlx::query("SELECT role_id FROM community_member_roles WHERE community_id=$1 AND user_id IN ($2,$3) ORDER BY user_id,role_id FOR UPDATE").bind(community.as_uuid()).bind(caller.as_uuid()).bind(member.as_uuid()).fetch_all(&mut *tx).await.map_err(db_error)?;
+        let rank: Option<i32> = sqlx::query_scalar("SELECT COALESCE(min(r.position) FILTER (WHERE NOT r.is_default),2147483647) FROM community_members m LEFT JOIN community_member_roles mr ON mr.community_id=m.community_id AND mr.user_id=m.user_id LEFT JOIN community_roles r ON r.id=mr.role_id WHERE m.community_id=$1 AND m.user_id=$2 GROUP BY m.user_id")
+            .bind(community.as_uuid()).bind(member.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        let rank = rank.ok_or(AppError::NotFound)?;
+        let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,16) AND $1 <> $3 AND $3 <> $4 AND ($1=$4 OR COALESCE((SELECT min(r.position) FROM community_member_roles mr JOIN community_roles r ON r.id=mr.role_id WHERE mr.community_id=$2 AND mr.user_id=$1 AND NOT r.is_default),2147483647) < $5)")
+            .bind(caller.as_uuid()).bind(community.as_uuid()).bind(member.as_uuid()).bind(owner).bind(rank).fetch_one(&mut *tx).await.map_err(db_error)?;
+        if !permitted {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("INSERT INTO community_bans(community_id,user_id,created_by,created_at,expires_at,target_rank) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(community_id,user_id) DO UPDATE SET created_by=EXCLUDED.created_by,created_at=EXCLUDED.created_at,expires_at=EXCLUDED.expires_at,target_rank=EXCLUDED.target_rank")
+            .bind(community.as_uuid()).bind(member.as_uuid()).bind(caller.as_uuid()).bind(now).bind(expires_at).bind(rank).execute(&mut *tx).await.map_err(db_error)?;
+        sqlx::query("DELETE FROM conversation_members cm USING community_channels ch WHERE ch.conversation_id=cm.conversation_id AND ch.community_id=$1 AND cm.user_id=$2").bind(community.as_uuid()).bind(member.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        sqlx::query("DELETE FROM community_members WHERE community_id=$1 AND user_id=$2")
+            .bind(community.as_uuid())
+            .bind(member.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        let details = serde_json::json!({"user_id":member.as_uuid(),"expires_at":expires_at.map(|v| v.to_string())});
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'member.banned',$4,$5)").bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(details).bind(now).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn list_bans(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<rustchat_application::ports::CommunityBan>, AppError> {
+        let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,16)")
+            .bind(caller.as_uuid())
+            .bind(community.as_uuid())
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if !permitted {
+            return Err(AppError::NotFound);
+        }
+        let rows = sqlx::query("SELECT b.user_id,u.username,b.created_at,b.expires_at FROM community_bans b JOIN users u ON u.id=b.user_id WHERE b.community_id=$1 AND (b.expires_at IS NULL OR b.expires_at>$3) AND community_has_permission($2,b.community_id,16) ORDER BY b.created_at,b.user_id LIMIT 100")
+            .bind(community.as_uuid()).bind(caller.as_uuid()).bind(now).fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.iter()
+            .map(|r| {
+                Ok(rustchat_application::ports::CommunityBan {
+                    user_id: r.try_get("user_id").map_err(db_error)?,
+                    username: r.try_get("username").map_err(db_error)?,
+                    created_at: r.try_get("created_at").map_err(db_error)?,
+                    expires_at: r.try_get("expires_at").map_err(db_error)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn unban_member(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let owner: Uuid =
+            sqlx::query_scalar("SELECT owner_id FROM communities WHERE id=$1 FOR UPDATE")
+                .bind(community.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?
+                .ok_or(AppError::NotFound)?;
+        let result = sqlx::query("DELETE FROM community_bans b WHERE b.community_id=$1 AND b.user_id=$2 AND community_has_permission($3,$1,16) AND ($3=$4 OR (b.target_rank=2147483647 AND EXISTS (SELECT 1 FROM community_member_roles mr JOIN community_roles r ON r.id=mr.role_id WHERE mr.community_id=$1 AND mr.user_id=$3 AND NOT r.is_default)))")
+            .bind(community.as_uuid()).bind(member.as_uuid()).bind(caller.as_uuid()).bind(owner).execute(&mut *tx).await.map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'member.unbanned',jsonb_build_object('user_id',$4::uuid),now())").bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(member.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(())
+    }
+    async fn create_report(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        target_user: Option<UserId>,
+        target_message: Option<MessageId>,
+        reason: &str,
+    ) -> Result<(), AppError> {
+        let result = sqlx::query("INSERT INTO community_reports (id, community_id, reporter_id, target_user_id, target_message_id, target_kind, reason) SELECT $1,$2,$3,$4,$5,CASE WHEN $4::uuid IS NULL THEN 'message' ELSE 'user' END,$6 WHERE EXISTS (SELECT 1 FROM community_members WHERE community_id=$2 AND user_id=$3) AND (($4::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM community_members WHERE community_id=$2 AND user_id=$4)) OR ($5::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM messages m JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE m.id=$5 AND c.community_id=$2 AND channel_has_permission($3,c.id,129))))")
+            .bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(target_user.map(|v| v.as_uuid())).bind(target_message.map(|v| v.as_uuid())).bind(reason).execute(&self.pool).await.map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn list_reports(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<Vec<rustchat_application::ports::CommunityReport>, AppError> {
+        let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,16)")
+            .bind(caller.as_uuid())
+            .bind(community.as_uuid())
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if !permitted {
+            return Err(AppError::NotFound);
+        }
+        let rows = sqlx::query("SELECT r.id, r.reporter_id, r.target_user_id, r.target_message_id, r.target_kind, r.reason, r.created_at, r.resolved_at, r.resolved_by, r.resolution, u.username AS target_username, CASE WHEN channel_has_permission($2,c.id,129) THEN c.name END AS channel_name, CASE WHEN channel_has_permission($2,c.id,129) AND m.deleted_at IS NULL THEN m.content END AS message_content FROM community_reports r LEFT JOIN users u ON u.id=r.target_user_id LEFT JOIN messages m ON m.id=r.target_message_id LEFT JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE r.community_id=$1 AND r.resolved_at IS NULL AND community_has_permission($2,r.community_id,16) ORDER BY r.created_at, r.id LIMIT 100")
+            .bind(community.as_uuid()).bind(caller.as_uuid()).fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.iter()
+            .map(|r| {
+                Ok(rustchat_application::ports::CommunityReport {
+                    id: r.try_get("id").map_err(db_error)?,
+                    reporter_id: r.try_get("reporter_id").map_err(db_error)?,
+                    target_user_id: r.try_get("target_user_id").map_err(db_error)?,
+                    target_message_id: r.try_get("target_message_id").map_err(db_error)?,
+                    target_kind: r.try_get("target_kind").map_err(db_error)?,
+                    target_username: r.try_get("target_username").map_err(db_error)?,
+                    channel_name: r.try_get("channel_name").map_err(db_error)?,
+                    message_content: r.try_get("message_content").map_err(db_error)?,
+                    reason: r.try_get("reason").map_err(db_error)?,
+                    created_at: r.try_get("created_at").map_err(db_error)?,
+                    resolved_at: r.try_get("resolved_at").map_err(db_error)?,
+                    resolved_by: r.try_get("resolved_by").map_err(db_error)?,
+                    resolution: r.try_get("resolution").map_err(db_error)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn resolve_report(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        report: Uuid,
+        resolution: &str,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let updated = sqlx::query("UPDATE community_reports SET resolved_at=now(), resolved_by=$1, resolution=$4 WHERE id=$3 AND community_id=$2 AND resolved_at IS NULL AND community_has_permission($1,$2,16)").bind(caller.as_uuid()).bind(community.as_uuid()).bind(report).bind(resolution).execute(&mut *tx).await.map_err(db_error)?;
+        if updated.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'report.resolved',jsonb_build_object('report_id',$4::uuid),now())").bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(report).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(())
+    }
+
     async fn list_audit(
         &self,
         caller: UserId,
@@ -2414,6 +2697,15 @@ impl CommunityRepository for PgCommunityRepository {
         let row = sqlx::query("SELECT i.id, i.community_id, i.expires_at, i.max_uses, i.use_count, i.revoked_at, c.owner_id, c.name, c.description, c.created_at FROM community_invites i JOIN communities c ON c.id = i.community_id WHERE i.token_hash = $1 FOR UPDATE OF i")
             .bind(token_digest.0.to_vec()).fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
         let community_id: Uuid = row.try_get("community_id").map_err(db_error)?;
+        sqlx::query("SELECT id FROM communities WHERE id=$1 FOR UPDATE")
+            .bind(community_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        let banned: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM community_bans WHERE community_id=$1 AND user_id=$2 AND (expires_at IS NULL OR expires_at>$3))").bind(community_id).bind(caller.as_uuid()).bind(now).fetch_one(&mut *tx).await.map_err(db_error)?;
+        if banned {
+            return Err(AppError::NotFound);
+        }
         let already_member: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM community_members WHERE community_id = $1 AND user_id = $2)")
             .bind(community_id).bind(caller.as_uuid()).fetch_one(&mut *tx).await.map_err(db_error)?;
         if !already_member {
@@ -2997,6 +3289,66 @@ impl PgMessageRepository {
     }
 }
 
+async fn enforce_community_timeout(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    conversation: ConversationId,
+    caller: UserId,
+) -> Result<(), AppError> {
+    let community: Option<Uuid> =
+        sqlx::query_scalar("SELECT community_id FROM community_channels WHERE conversation_id=$1")
+            .bind(conversation.as_uuid())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(db_error)?;
+    if let Some(community) = community {
+        let member: Option<Uuid> = sqlx::query_scalar(
+            "SELECT user_id FROM community_members WHERE community_id=$1 AND user_id=$2 FOR UPDATE",
+        )
+        .bind(community)
+        .bind(caller.as_uuid())
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db_error)?;
+        if member.is_none() {
+            return Err(AppError::NotFound);
+        }
+        let timed_out: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM community_timeouts WHERE community_id=$1 AND user_id=$2 AND expires_at>clock_timestamp())").bind(community).bind(caller.as_uuid()).fetch_one(&mut **tx).await.map_err(db_error)?;
+        if timed_out {
+            return Err(AppError::MemberTimedOut);
+        }
+    }
+    Ok(())
+}
+
+async fn enforce_channel_slow_mode(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    conversation: ConversationId,
+    caller: UserId,
+) -> Result<(), AppError> {
+    let row = sqlx::query(
+        "SELECT id,slow_mode_seconds FROM community_channels WHERE conversation_id=$1 FOR UPDATE",
+    )
+    .bind(conversation.as_uuid())
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(db_error)?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let channel: Uuid = row.try_get("id").map_err(db_error)?;
+    let seconds: i32 = row.try_get("slow_mode_seconds").map_err(db_error)?;
+    let remaining: Option<i64> = sqlx::query_scalar("SELECT ceil(extract(epoch FROM (last_sent_at + $3::integer * interval '1 second' - clock_timestamp())))::bigint FROM channel_slow_mode_sends WHERE channel_id=$1 AND user_id=$2")
+        .bind(channel).bind(caller.as_uuid()).bind(seconds).fetch_optional(&mut **tx).await.map_err(db_error)?;
+    if seconds > 0 && remaining.is_some_and(|value| value > 0) {
+        return Err(AppError::SlowMode {
+            retry_after_secs: u64::try_from(remaining.unwrap_or(1)).unwrap_or(1),
+        });
+    }
+    sqlx::query("INSERT INTO channel_slow_mode_sends(channel_id,user_id,last_sent_at) VALUES($1,$2,clock_timestamp()) ON CONFLICT(channel_id,user_id) DO UPDATE SET last_sent_at=EXCLUDED.last_sent_at")
+        .bind(channel).bind(caller.as_uuid()).execute(&mut **tx).await.map_err(db_error)?;
+    Ok(())
+}
+
 #[async_trait]
 impl MessageRepository for PgMessageRepository {
     async fn send(
@@ -3074,6 +3426,10 @@ impl MessageRepository for PgMessageRepository {
             tx.commit().await.map_err(db_error)?;
             return Ok(message);
         }
+
+        // Serialize a new channel message with timeout changes; accepted retries above remain idempotent.
+        enforce_community_timeout(&mut tx, conversation, caller).await?;
+        enforce_channel_slow_mode(&mut tx, conversation, caller).await?;
 
         if let Some(reply_id) = reply_to_message_id {
             let target_exists: bool = sqlx::query_scalar(
@@ -3217,6 +3573,7 @@ impl MessageRepository for PgMessageRepository {
             .replace_nanosecond(raw_now.nanosecond() / 1000 * 1000)
             .unwrap_or(raw_now);
         let mut tx = self.pool.begin().await.map_err(db_error)?;
+        enforce_community_timeout(&mut tx, conversation, caller).await?;
         let updated = sqlx::query("UPDATE messages m SET content = $4, edited_at = $5 FROM conversation_members cm WHERE m.id = $3 AND m.conversation_id = $2 AND cm.conversation_id = m.conversation_id AND cm.user_id = $1 AND m.deleted_at IS NULL AND (m.sender_id = $1 OR EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND channel_has_permission($1, ch.id, 256))) RETURNING m.id")
             .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).bind(content.as_str()).bind(now)
             .fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
