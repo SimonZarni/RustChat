@@ -132,6 +132,10 @@ test('keyboard reaches workspace navigation, community join, settings, and admin
   await expect(page.getByRole('button', { name: 'Sign out alice' })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'New conversation' }).first()).toBeFocused()
+  for (const name of ['Notifications', 'Notification settings', 'Friends & blocked']) {
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name })).toBeFocused()
+  }
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Create community' })).toBeFocused()
   await page.keyboard.press('Tab')
@@ -251,7 +255,7 @@ test('browser workflow creates a conversation, sends a message, and creates a co
   await page.getByRole('button', { name: 'Create channel' }).click()
   const channelDialog = page.getByRole('dialog')
   await channelDialog.getByLabel('Channel name').fill('general')
-  await channelDialog.getByRole('button', { name: 'Create channel' }).click()
+  await channelDialog.getByRole('button', { name: 'Create text channel' }).click()
   await expect(page.getByRole('button', { name: /general/ })).toBeVisible()
   const channelScan = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])

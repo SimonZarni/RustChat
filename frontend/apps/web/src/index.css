@@ -575,7 +575,7 @@ button { transition: background-color .14s ease, border-color .14s ease, color .
   background: var(--subtle);
   font-size: 12px;
 }
-kbd { border-color: var(--line); background: var(--surface); font-size: 10px; }
+kbd { border-color: var(--line); background: var(--surface); color: var(--muted); font-size: 10px; }
 .community-area { border-color: var(--line); }
 .section-heading { font-size: 9px; letter-spacing: .09em; }
 .community-item { min-height: 36px; border-radius: 7px; font-size: 12px; }
