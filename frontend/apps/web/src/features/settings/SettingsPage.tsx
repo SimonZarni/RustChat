@@ -51,12 +51,15 @@ export function SettingsPage({ user, profile, onProfileChange, theme, onThemeCha
   // Only matters on phones: which of the two panes is showing.
   const [view, setView] = useState<'nav' | 'content'>(initialSection ? 'content' : 'nav')
   const [adminUsers, setAdminUsers] = useState<InstanceUser[] | null>(null)
+  // Bumped when the user picks a section; the effect below moves focus once that section has rendered.
+  const [focusRequest, setFocusRequest] = useState(0)
   const titleRef = useRef<HTMLHeadingElement | null>(null)
   const contentTitleRef = useRef<HTMLHeadingElement | null>(null)
   const onCloseRef = useRef(onClose)
   useEffect(() => { onCloseRef.current = onClose })
 
   useEffect(() => { titleRef.current?.focus() }, [])
+  useEffect(() => { if (focusRequest > 0) contentTitleRef.current?.focus() }, [focusRequest])
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -83,7 +86,7 @@ export function SettingsPage({ user, profile, onProfileChange, theme, onThemeCha
     setSection(id)
     setView('content')
     // Move reading position to the new section's heading for keyboard and screen reader users.
-    window.requestAnimationFrame(() => contentTitleRef.current?.focus())
+    setFocusRequest((count) => count + 1)
   }
 
   return (
