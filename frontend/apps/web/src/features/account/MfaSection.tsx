@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import type { MfaStatus } from '../../types'
 
@@ -15,14 +15,15 @@ export function MfaSection({ onError }: { onError: (message: string) => void }) 
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
-  async function load() {
-    try {
-      const result = await api<{ mfa: MfaStatus }>('/api/v1/auth/mfa')
-      setStatus(result.mfa)
-    } catch (cause) {
-      onError(errorMessage(cause, 'Could not load two-step verification'))
-    }
-  }
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    let alive = true
+    api<{ mfa: MfaStatus }>('/api/v1/auth/mfa')
+      .then((result) => { if (alive) setStatus(result.mfa) })
+      .catch((cause: unknown) => { if (alive) onError(errorMessage(cause, 'Could not load two-step verification')) })
+    return () => { alive = false }
+  }, [onError, reload])
+  const load = async () => { setReload((count) => count + 1) }
 
   async function run(action: () => Promise<void>, failure: string) {
     setBusy(true)
@@ -70,9 +71,7 @@ export function MfaSection({ onError }: { onError: (message: string) => void }) 
   }, 'Could not create new recovery codes')
 
   return (
-    <details className="security-settings" onToggle={(event) => { if (event.currentTarget.open) void load() }}>
-      <summary>Two-step verification</summary>
-      <section>
+    <div className="settings-card">
         {status === null ? <p className="muted">Loading…</p>
           : !status.available ? <p className="muted">This server has not been set up for authenticator apps. An administrator can enable it by configuring an encryption key.</p>
             : (
@@ -112,7 +111,6 @@ export function MfaSection({ onError }: { onError: (message: string) => void }) 
               </>
             )}
         {message && <p className="notice success" role="status">{message}</p>}
-      </section>
-    </details>
+    </div>
   )
 }

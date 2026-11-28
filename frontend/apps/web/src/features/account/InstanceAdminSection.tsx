@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import type { InstanceUser } from '../../types'
 import { AuditLogPanel } from '../audit/AuditLogPanel'
@@ -7,18 +7,15 @@ function accountState(item: InstanceUser): string {
   return item.deleted_at ? 'Deleted' : item.suspended_at ? 'Suspended' : item.deactivated_at ? 'Deactivated' : 'Active'
 }
 
-/** Renders only for configured instance administrators (the admin API answers 403 to everyone else). */
-export function InstanceAdminSection({ onError }: { onError: (message: string) => void }) {
-  const [users, setUsers] = useState<InstanceUser[] | null>(null)
-  const [message, setMessage] = useState('')
+type Props = {
+  users: InstanceUser[]
+  onUsersChange: (update: (current: InstanceUser[] | null) => InstanceUser[] | null) => void
+  onError: (message: string) => void
+}
 
-  useEffect(() => {
-    let alive = true
-    api<{ users: InstanceUser[] }>('/api/v1/admin/users')
-      .then(({ users: items }) => { if (alive) setUsers(items) })
-      .catch(() => { if (alive) setUsers(null) })
-    return () => { alive = false }
-  }, [])
+/** Only offered to configured instance administrators; the settings page decides that from the admin API. */
+export function InstanceAdminSection({ users, onUsersChange, onError }: Props) {
+  const [message, setMessage] = useState('')
 
   async function setSuspended(target: InstanceUser) {
     try {
@@ -26,18 +23,15 @@ export function InstanceAdminSection({ onError }: { onError: (message: string) =
         method: 'PUT',
         body: JSON.stringify({ suspended: !target.suspended_at }),
       })
-      setUsers((current) => current?.map((item) => item.id === updated.id ? updated : item) ?? null)
+      onUsersChange((current) => current?.map((item) => item.id === updated.id ? updated : item) ?? null)
       setMessage(updated.suspended_at ? `${updated.username} suspended.` : `${updated.username} restored.`)
     } catch (cause) {
       onError(errorMessage(cause, 'Could not update this account'))
     }
   }
 
-  if (!users) return null
   return (
-    <details className="security-settings">
-      <summary>Instance administration</summary>
-      <section>
+    <div className="settings-card">
         <p className="muted">The newest 100 accounts are shown. Suspension revokes sessions and prevents sign-in.</p>
         {message && <p className="notice success" role="status">{message}</p>}
         <div className="instance-user-list">
@@ -51,7 +45,6 @@ export function InstanceAdminSection({ onError }: { onError: (message: string) =
           ))}
         </div>
         <AuditLogPanel path="/api/v1/admin/audit" title="Administration history" onError={onError} />
-      </section>
-    </details>
+    </div>
   )
 }

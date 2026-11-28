@@ -30,7 +30,7 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-test('notification settings fit and remain usable across viewport sizes', async ({ page }) => {
+test('settings page and the bell fit and remain usable across viewport sizes', async ({ page }) => {
   for (const viewport of [
     { width: 320, height: 568 }, { width: 390, height: 844 },
     { width: 768, height: 1024 }, { width: 1024, height: 600 },
@@ -38,27 +38,31 @@ test('notification settings fit and remain usable across viewport sizes', async 
   ]) {
     await page.setViewportSize(viewport)
     await page.goto('/')
-    const trigger = page.getByRole('button', { name: 'Notification settings', exact: true })
+    const trigger = page.getByRole('button', { name: 'Settings', exact: true })
     await trigger.click()
-    const dialog = page.getByRole('dialog', { name: 'Notification settings' })
-    await expect(dialog).toBeVisible()
-    const bounds = await dialog.boundingBox()
+    const settings = page.getByRole('region', { name: 'Settings' })
+    await expect(settings).toBeVisible()
+    const bounds = await settings.boundingBox()
     expect(bounds).not.toBeNull()
     expect(bounds!.x).toBeGreaterThanOrEqual(0)
-    expect(bounds!.y).toBeGreaterThanOrEqual(0)
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width + 1)
-    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport.height + 1)
-    expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
-    await dialog.getByRole('button', { name: 'Enable background alerts' }).scrollIntoViewIfNeeded()
-    await expect(dialog.getByRole('button', { name: 'Enable background alerts' })).toBeVisible()
-    await dialog.getByRole('button', { name: 'Enable background alerts' }).click()
+    expect(bounds!.height).toBeLessThanOrEqual(viewport.height + 1)
+    await settings.getByRole('button', { name: /^Notifications/ }).click()
+    await expect(settings.getByRole('heading', { level: 2, name: 'Notifications' })).toBeVisible()
+    const content = settings.locator('.settings-content')
+    expect(await content.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+    const enable = settings.getByRole('button', { name: 'Enable background alerts' })
+    await enable.scrollIntoViewIfNeeded()
+    await expect(enable).toBeVisible()
+    await enable.click()
     const error = page.getByRole('alert').filter({ hasText: 'Background notifications are not configured' })
     await expect(error).toBeVisible()
     expect(await error.evaluate((element) => { const rect = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(rect.left + 5, rect.top + 5)) })).toBe(true)
     await error.getByRole('button', { name: 'Dismiss' }).click()
     await page.keyboard.press('Escape')
-    await expect(dialog).not.toBeVisible()
+    await expect(settings).not.toBeVisible()
     await expect(trigger).toBeFocused()
+    // The bell opens the inbox, and friends stay a dialog; both fit and return focus.
     for (const [buttonName, dialogName] of [['Notifications', 'Notifications'], ['Friends & blocked', 'Friends & blocked']]) {
       const entry = page.getByRole('button', { name: buttonName, exact: true })
       await entry.click()
@@ -171,11 +175,9 @@ test('keyboard reaches workspace navigation, community join, settings, and admin
 
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Sign out alice' })).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'New conversation' }).first()).toBeFocused()
-  for (const name of ['Notifications', 'Notification settings', 'Friends & blocked']) {
+  for (const name of ['Notifications', 'New conversation', 'Friends & blocked']) {
     await page.keyboard.press('Tab')
-    await expect(page.getByRole('button', { name })).toBeFocused()
+    await expect(page.getByRole('button', { name }).first()).toBeFocused()
   }
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Create community' })).toBeFocused()
@@ -189,12 +191,19 @@ test('keyboard reaches workspace navigation, community join, settings, and admin
   await expect(joinDialog).not.toBeVisible()
   await expect(joinCommunity).toBeFocused()
 
-  const appearance = page.getByText('Appearance', { exact: true })
+  const settingsButton = page.getByRole('button', { name: 'Settings', exact: true })
+  await settingsButton.focus()
+  await page.keyboard.press('Enter')
+  const settings = page.getByRole('region', { name: 'Settings' })
+  await expect(settings).toBeVisible()
+  await expect(settings.getByRole('heading', { level: 1, name: 'Settings' })).toBeFocused()
+
+  const appearance = settings.getByRole('button', { name: /^Appearance/ })
   await appearance.focus()
   await page.keyboard.press('Enter')
   await expect(page.getByLabel('Theme')).toBeVisible()
 
-  const adminSection = page.getByText('Instance administration', { exact: true })
+  const adminSection = settings.getByRole('button', { name: /^Instance administration/ })
   await adminSection.focus()
   await page.keyboard.press('Enter')
   const suspendBobby = page.getByRole('button', { name: 'Suspend bobby' })
@@ -339,5 +348,36 @@ for (const theme of ['light', 'dark']) {
       id,
       targets: nodes.map(({ target }) => target.join(' ')),
     }))).toEqual([])
+  })
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`settings page passes axe in the ${theme} theme`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('rustchat-theme', value), theme)
+    // Later routes win, so these give each settings section the data it loads when opened.
+    await page.route('**/api/v1/auth/**', async (route, request) => {
+      const { pathname } = new URL(request.url())
+      const bodies: Record<string, unknown> = {
+        '/api/v1/auth/sessions': { sessions: [{ id: 's1', created_at: '2026-11-15T00:00:00Z', expires_at: '2026-12-15T00:00:00Z', current: true }, { id: 's2', created_at: '2026-11-14T00:00:00Z', expires_at: '2026-12-14T00:00:00Z', current: false }] },
+        '/api/v1/auth/privacy': { privacy: { discoverable: true, profile_visibility: 'everyone', presence_visible: true } },
+        '/api/v1/auth/email': { email: { email: 'alice@example.test', verified: false } },
+        '/api/v1/auth/mfa': { mfa: { available: true, enabled: false, recovery_codes_remaining: 0 } },
+      }
+      if (pathname in bodies) await route.fulfill({ json: bodies[pathname] })
+      else await route.fallback()
+    })
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto('/')
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      const settings = page.getByRole('region', { name: 'Settings' })
+      for (const section of ['Profile', 'Appearance', 'Notifications', 'Privacy', 'Security', 'Email', 'Two-step verification', 'Account', 'Instance administration']) {
+        if (width <= 620 && !(await settings.getByRole('button', { name: /^Profile/ }).isVisible())) await settings.getByRole('button', { name: /All settings/ }).click()
+        await settings.getByRole('button', { name: new RegExp(`^${section}`) }).click()
+        await expect(settings.getByRole('heading', { level: 2, name: section })).toBeVisible()
+        const scan = await new AxeBuilder({ page }).include('.settings-page').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+        expect(scan.violations.map(({ id, nodes }) => ({ section, id, targets: nodes.map(({ target }) => target.join(' ')) })), `${section} at ${width}px`).toEqual([])
+      }
+    }
   })
 }

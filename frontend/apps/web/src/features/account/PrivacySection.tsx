@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import type { ProfilePrivacy } from '../../types'
 
@@ -6,14 +6,13 @@ export function PrivacySection({ onError }: { onError: (message: string) => void
   const [privacy, setPrivacy] = useState<ProfilePrivacy | null>(null)
   const [busy, setBusy] = useState(false)
 
-  async function loadPrivacy() {
-    try {
-      const result = await api<{ privacy: ProfilePrivacy }>('/api/v1/auth/privacy')
-      setPrivacy(result.privacy)
-    } catch (cause) {
-      onError(errorMessage(cause, 'Could not load privacy settings'))
-    }
-  }
+  useEffect(() => {
+    let alive = true
+    api<{ privacy: ProfilePrivacy }>('/api/v1/auth/privacy')
+      .then((result) => { if (alive) setPrivacy(result.privacy) })
+      .catch((cause: unknown) => { if (alive) onError(errorMessage(cause, 'Could not load privacy settings')) })
+    return () => { alive = false }
+  }, [onError])
 
   async function savePrivacy(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -32,9 +31,7 @@ export function PrivacySection({ onError }: { onError: (message: string) => void
   }
 
   return (
-    <details className="security-settings" onToggle={(event) => { if (event.currentTarget.open) void loadPrivacy() }}>
-      <summary>Privacy</summary>
-      <section>
+    <div className="settings-card">
         {privacy ? (
           <form className="security-form" onSubmit={savePrivacy}>
             <label className="privacy-toggle"><input type="checkbox" checked={privacy.discoverable} onChange={(event) => setPrivacy({ ...privacy, discoverable: event.target.checked })} />Allow people to find me by username</label>
@@ -48,7 +45,6 @@ export function PrivacySection({ onError }: { onError: (message: string) => void
             <button className="primary-button" disabled={busy}>{busy ? 'Saving...' : 'Save privacy'}</button>
           </form>
         ) : <p className="muted">Loading privacy settings...</p>}
-      </section>
-    </details>
+    </div>
   )
 }

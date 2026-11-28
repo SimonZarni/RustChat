@@ -6,13 +6,6 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-function open() {
-  fireEvent.click(screen.getByText('Email'))
-  const details = screen.getByText('Email').closest('details')!
-  details.open = true
-  fireEvent(details, new Event('toggle'))
-}
-
 describe('EmailSection', () => {
   it('shows an unconfirmed address, can resend the link and can change the address with the password', async () => {
     const calls: { url: string; method: string; body: unknown }[] = []
@@ -26,7 +19,6 @@ describe('EmailSection', () => {
     }))
     const onError = vi.fn()
     render(<EmailSection onError={onError} />)
-    open()
 
     expect(await screen.findByText('alice@example.test')).toBeInTheDocument()
     expect(screen.getByText(/Not confirmed/)).toBeInTheDocument()
@@ -50,7 +42,6 @@ describe('EmailSection', () => {
     }))
     const onError = vi.fn()
     render(<EmailSection onError={onError} />)
-    open()
 
     expect(await screen.findByText(/Confirmed/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Send confirmation email' })).not.toBeInTheDocument()

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import type { EmailStatus } from '../../types'
 
@@ -9,14 +9,13 @@ export function EmailSection({ onError }: { onError: (message: string) => void }
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
-  async function load() {
-    try {
-      const result = await api<{ email: EmailStatus }>('/api/v1/auth/email')
-      setStatus(result.email)
-    } catch (cause) {
-      onError(errorMessage(cause, 'Could not load your email address'))
-    }
-  }
+  useEffect(() => {
+    let alive = true
+    api<{ email: EmailStatus }>('/api/v1/auth/email')
+      .then((result) => { if (alive) setStatus(result.email) })
+      .catch((cause: unknown) => { if (alive) onError(errorMessage(cause, 'Could not load your email address')) })
+    return () => { alive = false }
+  }, [onError])
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -52,9 +51,7 @@ export function EmailSection({ onError }: { onError: (message: string) => void }
   }
 
   return (
-    <details className="security-settings" onToggle={(event) => { if (event.currentTarget.open) void load() }}>
-      <summary>Email</summary>
-      <section>
+    <div className="settings-card">
         {status === null ? <p className="muted">Loading email settings...</p> : (
           <>
             <p className="muted">
@@ -76,7 +73,6 @@ export function EmailSection({ onError }: { onError: (message: string) => void }
           </>
         )}
         {message && <p className="notice success" role="status">{message}</p>}
-      </section>
-    </details>
+    </div>
   )
 }

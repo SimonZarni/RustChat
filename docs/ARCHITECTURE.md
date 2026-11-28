@@ -170,7 +170,9 @@ src/
 ├── components/          shared UI (accessible modal Dialog)
 └── features/
     ├── auth/            sign-in, registration, password recovery
-    ├── account/         profile, security, privacy, account actions, instance admin
+    ├── account/         settings sections (profile, appearance, security, email, two-step, privacy, account actions, instance admin) and the sidebar account footer
+    ├── settings/        full-page settings (section list plus content; phone shows one pane at a time)
+    ├── notifications/   notification inbox dialog (opened from the sidebar bell) and notification preferences (a settings section)
     ├── conversations/   conversation list, new-conversation dialog
     ├── messages/        message list/composer, Markdown rendering, conversation state
     ├── communities/     community/channel sidebar, dialogs, management dialog (lazy loaded)

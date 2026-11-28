@@ -10,7 +10,8 @@ import { NewConversationDialog } from './features/conversations/NewConversationD
 import { PeopleDialog } from './features/social/PeopleDialog'
 import { NotificationDialog } from './features/notifications/NotificationDialog'
 import { useNotifications } from './features/notifications/useNotifications'
-import { NotificationPreferencesDialog } from './features/notifications/NotificationPreferencesDialog'
+import { SettingsPage } from './features/settings/SettingsPage'
+import { useProfile } from './features/account/useProfile'
 import { ChatPanel } from './features/messages/ChatPanel'
 import { useConversation } from './features/messages/useConversation'
 import { useRealtime } from './features/realtime/useRealtime'
@@ -48,7 +49,14 @@ function Shell() {
   const [showNewConversation, setShowNewConversation] = useState(false)
   const [showPeople, setShowPeople] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
-  const [showNotificationPreferences, setShowNotificationPreferences] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const settingsButtonRef = useRef<HTMLButtonElement | null>(null)
+  const settingsWasOpen = useRef(false)
+  // Return focus to the Settings button once the page has closed and the sidebar is interactive again.
+  useEffect(() => {
+    if (settingsWasOpen.current && !showSettings) settingsButtonRef.current?.focus()
+    settingsWasOpen.current = showSettings
+  }, [showSettings])
   const [pendingPush, setPendingPush] = useState(() => {
     const query = new URLSearchParams(window.location.search)
     const messageId = query.get('message_notification')
@@ -69,6 +77,7 @@ function Shell() {
   const onBrowserClick = useCallback((item: InboxNotification | undefined) => browserClickRef.current(item), [])
 
   const communities = useCommunities(user, setError)
+  const { profile, setProfile } = useProfile(user, setError)
   const notifications = useNotifications(user, setError, onBrowserClick)
   const voiceCalls = useVoiceCalls(user, setError)
   const refreshNotifications = useCallback(() => { void notifications.refresh().catch(() => {}) }, [notifications.refresh])
@@ -231,7 +240,7 @@ function Shell() {
     const callId = voiceTarget?.callId
     setVoiceTarget(null)
     if (callId) void api(`/api/v1/voice-calls/${callId}`, { method: 'DELETE' }).catch(() => {})
-    setUser(null); setError(''); setSignedOutNotice(notice)
+    setUser(null); setError(''); setSignedOutNotice(notice); setShowSettings(false)
     setConversations([]); setActiveId(null)
     conversation.reset()
     communities.reset()
@@ -297,21 +306,25 @@ function Shell() {
 
   return (
     <main className="workspace">
-      <aside className="workspace-rail">
+      <aside className="workspace-rail" inert={showSettings}>
         <div className="rail-brand" aria-label="RustChat">R</div>
         <div className="rail-divider" />
         <div className="rail-avatar" title={user.username}>{user.username.slice(0, 1).toUpperCase()}</div>
         <div className="rail-spacer" />
         <button className="rail-account" onClick={() => void signOut()} aria-label={`Sign out ${user.username}`} title="Sign out">↗</button>
       </aside>
-      <aside className={`conversation-sidebar ${mobileList ? 'mobile-visible' : ''}`}>
+      <aside className={`conversation-sidebar ${mobileList ? 'mobile-visible' : ''}`} inert={showSettings}>
         <header className="sidebar-header">
           <div><p className="eyebrow">YOUR WORKSPACE</p><h1>Messages</h1></div>
-          <button className="new-button" onClick={() => setShowNewConversation(true)} aria-label="New conversation" title="New conversation">+</button>
+          <div className="sidebar-actions">
+            <button className="new-button bell-button" aria-label={notifications.unreadCount ? `Notifications, ${notifications.unreadCount} unread` : 'Notifications'} title="Notifications" onClick={() => setShowNotifications(true)}>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" /><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
+              {notifications.unreadCount > 0 && <span className="bell-badge" aria-hidden="true">{notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}</span>}
+            </button>
+            <button className="new-button" onClick={() => setShowNewConversation(true)} aria-label="New conversation" title="New conversation">+</button>
+          </div>
         </header>
         <div className="sidebar-search"><span aria-hidden="true">⌕</span><span>Conversations</span><kbd>{conversationShortcut}</kbd></div>
-        <button className="notification-entry" aria-label={notifications.unreadCount ? `Notifications, ${notifications.unreadCount} unread` : 'Notifications'} onClick={() => setShowNotifications(true)}><span aria-hidden="true">♧</span><span>Notifications</span>{notifications.unreadCount > 0 && <span className="notification-count">{notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}</span>}</button>
-        <button className="notification-entry" onClick={() => setShowNotificationPreferences(true)}><span aria-hidden="true">⚙</span><span>Notification settings</span></button>
         <button className="people-entry" onClick={() => setShowPeople(true)}><span aria-hidden="true">◎</span> Friends &amp; blocked</button>
         {missedCalls.map((call) => <div className="notification-entry" key={call.id} role="status"><span>Missed call from {call.caller_username}</span><button type="button" onClick={() => void voiceCalls.respond(call, 'dismissed')}>Dismiss</button></div>)}
         <CommunitySection
@@ -326,13 +339,10 @@ function Shell() {
           conversations={conversations} activeId={activeId} userId={user.id} profiles={conversation.profiles} notificationNames={notificationNames} presence={realtime.presence}
           onSelect={(id) => { openConversation(id); setError('') }} onStart={() => setShowNewConversation(true)}
         />
-        <AccountFooter
-          user={user} theme={theme} onThemeChange={setTheme} onUserChange={setUser} onSignOut={() => void signOut()}
-          onAccountClosed={endSession} onError={setError}
-        />
+        <AccountFooter ref={settingsButtonRef} user={user} profile={profile} onOpenSettings={() => setShowSettings(true)} onSignOut={() => void signOut()} />
       </aside>
       <ChatPanel
-        user={user} active={active} hiddenOnMobile={mobileList} connected={realtime.connected} error={error}
+        user={user} active={active} hiddenOnMobile={mobileList} inert={showSettings} connected={realtime.connected} error={error}
         voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
         onDismissError={() => setError('')} onBack={() => setMobileList(true)} onStart={() => setShowNewConversation(true)}
         onStartVoice={() => void startVoiceCall()}
@@ -353,11 +363,10 @@ function Shell() {
         onOpenConversation={(id, _kind, communityId) => void openNotifiedConversation(id, communityId)} onOpenFriends={() => setShowPeople(true)}
         onOpenCommunity={(id) => { navigationRequestRef.current += 1; communities.setSelectedCommunityId(id); setActiveId(null); setMobileList(true) }}
       />}
-      {showNotificationPreferences && <NotificationPreferencesDialog
-        targets={notificationTargets}
-        communities={notificationCommunities}
-        userId={user.id}
-        onClose={() => setShowNotificationPreferences(false)} onError={setError}
+      {showSettings && <SettingsPage
+        user={user} profile={profile} onProfileChange={setProfile} theme={theme} onThemeChange={setTheme} onUserChange={setUser} onAccountClosed={endSession}
+        notificationTargets={notificationTargets} notificationCommunities={notificationCommunities}
+        onClose={() => setShowSettings(false)} onError={setError}
       />}
       {incomingCall && <IncomingCallDialog key={incomingCall.id} call={incomingCall} onExpire={() => void voiceCalls.refresh()} onAccept={async () => { const session = callSessionRef.current; const conversationId = await voiceCalls.respond(incomingCall, 'accepted'); if (conversationId && session === callSessionRef.current) { void openNotifiedConversation(conversationId, null); setVoiceTarget({ title: incomingCall.caller_username, tokenPath: `/api/v1/conversations/${conversationId}/voice-token`, autoJoin: true }) } }} onDecline={async () => { await voiceCalls.respond(incomingCall, 'declined') }} />}
       {voiceTarget && <Suspense fallback={null}><VoiceRoomDialog target={voiceTarget} onClose={closeVoice} onError={setError} incomingCalls={busyCalls} onDeclineCall={(call) => void voiceCalls.respond(call, 'declined')} /></Suspense>}

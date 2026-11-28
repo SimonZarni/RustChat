@@ -31,15 +31,12 @@ export function AccountActionsSection({ onError, onAccountClosed }: Props) {
   }
 
   return (
-    <details className="security-settings">
-      <summary>Account actions</summary>
-      <section>
+    <div className="settings-card">
         <p className="muted">Deactivation signs out all sessions. You can reactivate by signing in again. Transfer community ownership before either action.</p>
         <label>Current password<input type="password" autoComplete="current-password" maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} /></label>
         <button type="button" className="outline-button" disabled={!password || busy} onClick={() => void manageAccount('deactivate')}>{busy ? 'Working…' : 'Deactivate account'}</button>
         <label>Type DELETE to permanently delete your account<input autoComplete="off" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label>
         <button type="button" className="account-delete-button" disabled={!password || confirmation !== 'DELETE' || busy} onClick={() => void manageAccount('delete')}>Delete account and scrub profile</button>
-      </section>
-    </details>
+    </div>
   )
 }

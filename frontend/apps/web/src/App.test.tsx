@@ -3,7 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
 describe('App', () => {
-  afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); localStorage.removeItem('rustchat-theme'); document.documentElement.dataset.theme = 'light'; vi.unstubAllGlobals() })
+  function openSettings(section: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  const page = screen.getByRole('region', { name: 'Settings' })
+  fireEvent.click(within(page).getByRole('button', { name: new RegExp(`^${section}`) }))
+  return page
+}
+function closeSettings() { fireEvent.click(screen.getByRole('button', { name: 'Close settings' })) }
+
+afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); localStorage.removeItem('rustchat-theme'); document.documentElement.dataset.theme = 'light'; vi.unstubAllGlobals() })
 
   it('shows the sign-in form when there is no active session', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
@@ -125,11 +133,11 @@ describe('App', () => {
 
     const communityButton = await screen.findByRole('button', { name: /Study Room/ })
     fireEvent.click(communityButton)
-    fireEvent.click(screen.getByText('Appearance', { selector: 'summary' }))
-    const appearanceSettings = screen.getByText('Appearance', { selector: 'summary' }).closest('details')!
+    const appearanceSettings = openSettings('Appearance')
     fireEvent.change(within(appearanceSettings).getByLabelText('Theme'), { target: { value: 'dark' } })
     await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'))
     expect(localStorage.getItem('rustchat-theme')).toBe('dark')
+    closeSettings()
     fireEvent.click(await screen.findByRole('button', { name: 'Create invite' }))
     expect(await screen.findByText(`Invite code: ${'a'.repeat(64)}`)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
@@ -147,8 +155,7 @@ describe('App', () => {
     }) }))
     await waitFor(() => expect(channelListLoads()).toBeGreaterThan(channelLoadsBeforeEvent))
 
-    fireEvent.click(await screen.findByText('Edit', { selector: 'summary' }))
-    const profileSettings = screen.getByText('Edit', { selector: 'summary' }).closest('details')!
+    const profileSettings = openSettings('Profile')
     fireEvent.change(await within(profileSettings).findByLabelText('Username'), { target: { value: 'alice_new' } })
     fireEvent.click(within(profileSettings).getByRole('button', { name: 'Update username' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/username', expect.objectContaining({ method: 'PATCH' })))
@@ -160,8 +167,7 @@ describe('App', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/profile', expect.objectContaining({ method: 'PATCH' })))
     expect(await screen.findByText('Alice Rivers')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByText('Security', { selector: 'summary' }))
-    const securitySettings = screen.getByText('Security', { selector: 'summary' }).closest('details')!
+    const securitySettings = openSettings('Security')
     expect(await within(securitySettings).findByText('This session')).toBeInTheDocument()
     expect(await within(securitySettings).findByText('Signed in')).toBeInTheDocument()
     fireEvent.change(within(securitySettings).getByLabelText('Current password'), { target: { value: 'old-password' } })
@@ -175,13 +181,14 @@ describe('App', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/sessions/session-2', expect.objectContaining({ method: 'DELETE' })))
     await waitFor(() => expect(screen.queryByText('Signed in')).not.toBeInTheDocument())
 
-    fireEvent.click(screen.getByText('Privacy', { selector: 'summary' }))
+    openSettings('Privacy')
     fireEvent.click(await screen.findByLabelText('Allow people to find me by username'))
     fireEvent.change(screen.getByLabelText('Who can view my profile'), { target: { value: 'conversation_members' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save privacy' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/privacy', expect.objectContaining({ method: 'PATCH' })))
     const privacyRequest = fetchMock.mock.calls.find(([input, init]) => String(input) === '/api/v1/auth/privacy' && init?.method === 'PATCH')
     expect(JSON.parse(String(privacyRequest?.[1]?.body))).toEqual({ discoverable: false, profile_visibility: 'conversation_members', presence_visible: true })
+    closeSettings()
 
     const focusBeforeShortcut = document.activeElement
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
@@ -229,8 +236,7 @@ describe('App', () => {
     const moveRequest = fetchMock.mock.calls.find(([input, init]) => String(input).endsWith('/channels/channel-1') && init?.method === 'PATCH')
     expect(JSON.parse(String(moveRequest?.[1]?.body))).toMatchObject({ category_id: null })
 
-    const accountSettings = screen.getByText('Account actions', { selector: 'summary' }).closest('details')!
-    fireEvent.click(within(accountSettings).getByText('Account actions', { selector: 'summary' }))
+    const accountSettings = openSettings('Account')
     fireEvent.change(within(accountSettings).getByLabelText('Current password'), { target: { value: 'old-password' } })
     fireEvent.click(within(accountSettings).getByRole('button', { name: 'Deactivate account' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/deactivate', expect.objectContaining({ method: 'POST' })))
@@ -242,8 +248,7 @@ describe('App', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'old-password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     await screen.findByRole('heading', { name: 'Messages' })
-    const reopenedAccount = screen.getByText('Account actions', { selector: 'summary' }).closest('details')!
-    fireEvent.click(within(reopenedAccount).getByText('Account actions', { selector: 'summary' }))
+    const reopenedAccount = openSettings('Account')
     fireEvent.change(within(reopenedAccount).getByLabelText('Current password'), { target: { value: 'old-password' } })
     const deleteButton = within(reopenedAccount).getByRole('button', { name: 'Delete account and scrub profile' })
     expect(deleteButton).toBeDisabled()

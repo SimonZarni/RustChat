@@ -47,15 +47,12 @@ export function ProfileSection({ user, profile, onProfileChange, onUserChange, o
   }
 
   return (
-    <details className="profile-settings">
-      <summary aria-label="Edit profile" title="Edit profile">Edit</summary>
-      <form className="profile-form" onSubmit={saveProfile}>
-        <label>Username<input minLength={3} maxLength={32} pattern="[A-Za-z0-9_]+" required value={profile.username} onChange={(event) => onProfileChange({ ...profile, username: event.target.value })} /></label>
-        <button type="button" className="outline-button" disabled={busy || profile.username === user.username} onClick={() => void saveUsername()}>Update username</button>
-        <label>Display name<input maxLength={64} value={profile.display_name} onChange={(event) => onProfileChange({ ...profile, display_name: event.target.value })} /></label>
-        <label>About you<textarea maxLength={280} rows={3} value={profile.bio} onChange={(event) => onProfileChange({ ...profile, bio: event.target.value })} /></label>
-        <button className="primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button>
-      </form>
-    </details>
+    <form className="settings-card" onSubmit={saveProfile}>
+      <label>Username<input minLength={3} maxLength={32} pattern="[A-Za-z0-9_]+" required value={profile.username} onChange={(event) => onProfileChange({ ...profile, username: event.target.value })} /></label>
+      <button type="button" className="outline-button" disabled={busy || profile.username === user.username} onClick={() => void saveUsername()}>Update username</button>
+      <label>Display name<input maxLength={64} value={profile.display_name} onChange={(event) => onProfileChange({ ...profile, display_name: event.target.value })} /></label>
+      <label>About you<textarea maxLength={280} rows={3} value={profile.bio} onChange={(event) => onProfileChange({ ...profile, bio: event.target.value })} /></label>
+      <button className="primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</button>
+    </form>
   )
 }

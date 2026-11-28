@@ -6,17 +6,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
-function open() {
-  const details = screen.getByText('Two-step verification').closest('details')!
-  details.open = true
-  fireEvent(details, new Event('toggle'))
-}
-
 describe('MfaSection', () => {
   it('explains when the server cannot enrol authenticators', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ mfa: { available: false, enabled: false, recovery_codes_remaining: 0 } })))
     render(<MfaSection onError={() => {}} />)
-    open()
     expect(await screen.findByText(/has not been set up for authenticator apps/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument()
   })
@@ -33,7 +26,6 @@ describe('MfaSection', () => {
       return json({})
     }))
     render(<MfaSection onError={() => {}} />)
-    open()
 
     fireEvent.change(await screen.findByLabelText('Current password'), { target: { value: 'correct horse battery' } })
     fireEvent.click(screen.getByRole('button', { name: 'Set up' }))
@@ -65,7 +57,6 @@ describe('MfaSection', () => {
       return json({})
     }))
     render(<MfaSection onError={onError} />)
-    open()
 
     expect(await screen.findByText(/4 recovery codes left/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Turn off' })).toBeDisabled()

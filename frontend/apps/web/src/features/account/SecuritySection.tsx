@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, errorMessage } from '../../lib/api'
 import type { Session } from '../../types'
 
@@ -9,14 +9,15 @@ export function SecuritySection({ onError }: { onError: (message: string) => voi
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
-  async function loadSessions() {
-    try {
-      const result = await api<{ sessions: Session[] }>('/api/v1/auth/sessions')
-      setSessions(result.sessions)
-    } catch (cause) {
-      onError(errorMessage(cause, 'Could not load active sessions'))
-    }
-  }
+  // Bumping this reloads the list (after a password change signs other sessions out).
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    let alive = true
+    api<{ sessions: Session[] }>('/api/v1/auth/sessions')
+      .then((result) => { if (alive) setSessions(result.sessions) })
+      .catch((cause: unknown) => { if (alive) onError(errorMessage(cause, 'Could not load active sessions')) })
+    return () => { alive = false }
+  }, [onError, reload])
 
   async function changePassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -30,7 +31,7 @@ export function SecuritySection({ onError }: { onError: (message: string) => voi
       setCurrentPassword('')
       setNewPassword('')
       setMessage('Password updated. Other sessions were signed out.')
-      await loadSessions()
+      setReload((count) => count + 1)
     } catch (cause) {
       onError(errorMessage(cause, 'Could not change password'))
     } finally {
@@ -48,9 +49,7 @@ export function SecuritySection({ onError }: { onError: (message: string) => voi
   }
 
   return (
-    <details className="security-settings" onToggle={(event) => { if (event.currentTarget.open) void loadSessions() }}>
-      <summary>Security</summary>
-      <section>
+    <div className="settings-card">
         <form className="security-form" onSubmit={changePassword}>
           <label>Current password<input type="password" autoComplete="current-password" maxLength={128} required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
           <label>New password<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
@@ -66,7 +65,6 @@ export function SecuritySection({ onError }: { onError: (message: string) => voi
               {session.current ? <span className="current-session">Current</span> : <button type="button" onClick={() => void revokeSession(session.id)}>Revoke</button>}
             </div>
           ))}
-      </section>
-    </details>
+    </div>
   )
 }

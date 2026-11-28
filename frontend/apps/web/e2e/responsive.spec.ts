@@ -58,14 +58,38 @@ for (const theme of ['light', 'dark']) {
         expect(chat?.width ?? 0, `chat width at ${width}px`).toBeGreaterThanOrEqual(width * 0.4)
       }
 
-      // The footer pop-ups must stay inside the sidebar (or the viewport on phones).
-      await page.getByText('Appearance', { exact: true }).first().click()
-      const panel = page.locator('.security-settings[open] > section')
-      await expect(panel).toBeVisible()
-      const panelBox = await panel.boundingBox()
-      const limits = width <= MOBILE_MAX ? { left: 0, right: width } : await sidebar.boundingBox().then((box) => ({ left: box?.x ?? 0, right: (box?.x ?? 0) + (box?.width ?? 0) }))
-      expect(panelBox?.x ?? -1, `panel left edge at ${width}px`).toBeGreaterThanOrEqual(limits.left - 1)
-      expect((panelBox?.x ?? 0) + (panelBox?.width ?? 0), `panel right edge at ${width}px`).toBeLessThanOrEqual(limits.right + 1)
+      // The bell is reachable from the sidebar header at every width.
+      const bell = page.getByRole('button', { name: 'Notifications', exact: true })
+      await expect(bell).toBeVisible()
+      const bellBox = await bell.boundingBox()
+      expect(bellBox!.x, `bell left edge at ${width}px`).toBeGreaterThanOrEqual(0)
+      expect(bellBox!.x + bellBox!.width, `bell right edge at ${width}px`).toBeLessThanOrEqual(width)
+
+      // Settings is a full page: it fills the viewport, shows one pane on phones and two elsewhere.
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      const settings = page.getByRole('region', { name: 'Settings' })
+      await expect(settings).toBeVisible()
+      const pageBox = await settings.boundingBox()
+      expect(pageBox!.width, `settings width at ${width}px`).toBeGreaterThanOrEqual(width - 1)
+      expect(pageBox!.height, `settings height at ${width}px`).toBeGreaterThanOrEqual(799)
+      const nav = settings.locator('.settings-nav')
+      const content = settings.locator('.settings-content')
+      if (width <= MOBILE_MAX) {
+        await expect(nav).toBeVisible()
+        await expect(content).toBeHidden()
+        await settings.getByRole('button', { name: /^Appearance/ }).click()
+        await expect(content).toBeVisible()
+        await expect(nav).toBeHidden()
+      } else {
+        await expect(nav).toBeVisible()
+        await expect(content).toBeVisible()
+        expect((await nav.boundingBox())!.width, `settings nav width at ${width}px`).toBeGreaterThanOrEqual(200)
+      }
+      expect(await content.evaluate((element) => element.scrollWidth <= element.clientWidth + 1) || width <= MOBILE_MAX, `settings content overflows at ${width}px`).toBe(true)
+      const overflowWithSettings = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      expect(overflowWithSettings, `page scrolls horizontally with settings open at ${width}px`).toBeLessThanOrEqual(0)
+      await page.keyboard.press('Escape')
+      await expect(settings).toBeHidden()
     }
   })
 }

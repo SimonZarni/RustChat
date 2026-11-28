@@ -751,3 +751,66 @@ html[data-theme='dark'] .history-start { color: var(--muted); }
   .composer-footer > .composer-hint, .sidebar-search kbd { display: none; }
   .composer-actions { margin-left: auto; }
 }
+
+/* --- Bell, settings entry and the settings page --- */
+.sidebar-actions { display: flex; align-items: center; gap: 8px; }
+.bell-button, .settings-button { position: relative; display: inline-grid; place-items: center; padding: 0; }
+.bell-badge { position: absolute; top: -7px; right: -7px; min-width: 18px; height: 18px; padding: 0 4px; display: grid; place-items: center; border-radius: 9px; background: var(--accent); color: #fff; font: 700 10px/1 ui-monospace, monospace; }
+html[data-theme='dark'] .bell-badge { color: #11151a; }
+.sidebar-profile .profile-copy { flex: 1 1 0; min-width: 0; }
+.sidebar-profile .profile-copy strong, .sidebar-profile .profile-copy span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.settings-page { position: fixed; z-index: 4; inset: 0; display: flex; flex-direction: column; background: var(--canvas); color: var(--ink); }
+.settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px clamp(16px, 4vw, 40px); border-bottom: 1px solid var(--line); background: var(--surface); }
+.settings-header h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; outline: none; }
+.settings-close { min-height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer; }
+.settings-close:hover { background: var(--subtle); }
+.settings-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); }
+.settings-nav { overflow-y: auto; padding: 14px 12px; border-right: 1px solid var(--line); background: var(--surface); }
+.settings-nav ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.settings-nav button { width: 100%; min-height: 44px; display: grid; gap: 2px; padding: 9px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.settings-nav button strong { font-size: 14px; font-weight: 600; }
+.settings-nav button small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.settings-nav button:hover { background: var(--subtle); }
+.settings-nav button.selected { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.settings-content { min-width: 0; overflow-y: auto; padding: 26px clamp(16px, 4vw, 48px) 56px; }
+.settings-content > * { max-width: 600px; }
+.settings-content h2 { margin: 0 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -.03em; outline: none; }
+.settings-lead { margin: 0 0 22px; }
+.settings-back { display: none; align-items: center; gap: 8px; min-height: 40px; margin: 0 0 8px; padding: 0 12px 0 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+
+.settings-card { display: grid; gap: 14px; }
+.settings-card label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.settings-card input:not([type=checkbox]):not([type=radio]), .settings-card select, .settings-card textarea { width: 100%; min-width: 0; min-height: 42px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.settings-card textarea { resize: vertical; }
+.settings-card .security-form { display: grid; gap: 14px; }
+.settings-card .privacy-toggle { display: flex; align-items: center; gap: 10px; }
+.settings-card .privacy-toggle input { width: auto; min-height: 0; margin: 0; }
+.settings-card h4 { margin: 8px 0 0; color: var(--ink); font-size: 14px; }
+.settings-card .muted { margin: 0; font-size: 13px; line-height: 1.6; }
+.settings-card .notice { margin-top: 0; }
+.settings-card .primary-button, .settings-card .outline-button, .settings-card .account-delete-button { justify-self: start; min-height: 40px; margin: 0; padding: 0 16px; font-size: 13px; }
+.settings-card .session-row { padding-top: 12px; border-top-color: var(--line); }
+.settings-card .session-row strong { color: var(--ink); font-size: 13px; }
+.settings-card .session-row small { color: var(--muted); font-size: 12px; white-space: normal; }
+.settings-card .session-row button { min-height: 36px; padding: 0 12px; font-size: 12px; }
+.notification-preferences-panel .dnd-settings:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.notification-preferences-panel select { width: 100%; min-height: 42px; margin-top: 7px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.notification-preferences-panel .dialog-actions { justify-content: flex-start; }
+.notification-preferences-panel .notice { margin-top: 14px; }
+
+@media (max-width: 620px) {
+  .settings-body { grid-template-columns: minmax(0, 1fr); }
+  .settings-nav { border-right: 0; }
+  .settings-page[data-view='nav'] .settings-content { display: none; }
+  .settings-page[data-view='content'] .settings-nav { display: none; }
+  /* On the section list nothing is open yet, so nothing should look selected. */
+  .settings-page[data-view='nav'] .settings-nav button.selected { background: transparent; box-shadow: none; }
+  .settings-back { display: inline-flex; }
+  .settings-close-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+.secondary-button { min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.secondary-button:hover { background: var(--subtle); }
+.settings-card .current-session { color: var(--ink); font-size: 12px; font-weight: 600; }
+.settings-card .current-session::before { content: '●'; margin-right: 6px; color: #3f8f66; }
