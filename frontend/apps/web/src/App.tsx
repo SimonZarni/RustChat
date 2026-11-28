@@ -48,6 +48,7 @@ function Shell() {
     const messageId = query.get('message_notification')
     return messageId || query.get('notifications') === '1' ? { messageId } : null
   })
+  const [pendingCallPush, setPendingCallPush] = useState(() => new URLSearchParams(window.location.search).get('voice_call'))
   const [voiceTarget, setVoiceTarget] = useState<VoiceTarget | null>(null)
   const [startingCall, setStartingCall] = useState(false)
   const [mobileList, setMobileList] = useState(true)
@@ -122,6 +123,26 @@ function Shell() {
       if (request === navigationRequestRef.current) setError(errorMessage(cause, 'Could not open conversation'))
     }
   }, [communities.setSelectedCommunityId, communities.setChannels, communities.setCategories, openConversation])
+
+  useEffect(() => {
+    if (!pendingCallPush || !userId) return
+    let alive = true
+    void api<{ calls: import('./features/voice/useVoiceCalls').VoiceInvitation[] }>('/api/v1/voice-calls').then(async ({ calls }) => {
+      if (!alive) return
+      const call = Array.isArray(calls) ? calls.find((item) => item.id === pendingCallPush) : undefined
+      if (call) {
+        await openNotifiedConversation(call.conversation_id, null)
+        if (!alive) return
+        if (call.response === 'missed') setError('This call has ended or was missed.')
+        void voiceCalls.refresh()
+      } else setError('This call is no longer available.')
+      const url = new URL(window.location.href)
+      url.searchParams.delete('voice_call')
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+      setPendingCallPush(null)
+    }).catch((cause: unknown) => { if (alive) setError(errorMessage(cause, 'Could not open the call')) })
+    return () => { alive = false }
+  }, [pendingCallPush, userId, openNotifiedConversation, voiceCalls.refresh])
 
   useEffect(() => {
     browserClickRef.current = (item) => {

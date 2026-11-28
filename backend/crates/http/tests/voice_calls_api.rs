@@ -7,6 +7,95 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+#[derive(Default)]
+struct CapturedPush(tokio::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl rustchat_application::ports::WebPushDelivery for CapturedPush {
+    fn public_key(&self) -> String {
+        "test".into()
+    }
+    async fn send(
+        &self,
+        _: &rustchat_application::ports::WebPushSubscription,
+        payload: &str,
+    ) -> Result<bool, rustchat_application::error::AppError> {
+        self.0.lock().await.push(payload.to_owned());
+        Ok(true)
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn call_push_only_delivers_pending_calls_to_eligible_recipients(pool: PgPool) {
+    use rustchat_application::notifications::NotificationService;
+    use rustchat_domain::identity::UserId;
+    use rustchat_infrastructure::postgres::PgNotificationRepository;
+    use std::sync::Arc;
+
+    let api = app(
+        pool.clone(),
+        Options {
+            voice: Some(rustchat_http::VoiceConfig {
+                url: "wss://voice.example.test".into(),
+                api_key: "key".into(),
+                api_secret: "secret".into(),
+            }),
+            ..Options::default()
+        },
+    );
+    let caller = sign_in(&api, "pushcaller").await;
+    let recipient = sign_in(&api, "pushrecipient").await;
+    let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username = 'pushrecipient'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO web_push_subscriptions(id,user_id,endpoint,p256dh,auth_secret) VALUES ($1,$2,'https://fcm.googleapis.com/test','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','bbbbbbbbbbbbbbbb')").bind(Uuid::nil()).bind(user_id).execute(&pool).await.unwrap();
+    let captured = Arc::new(CapturedPush::default());
+    let service = NotificationService::new(Arc::new(PgNotificationRepository::new(pool.clone())))
+        .with_push_delivery(captured.clone());
+    let direct = call(
+        &api,
+        Method::POST,
+        "/api/v1/conversations",
+        Some(json!({"type":"direct","username":"pushrecipient"})),
+        Some(&caller),
+    )
+    .await;
+    let conversation = direct.json["conversation"]["id"].as_str().unwrap();
+    let created = call(
+        &api,
+        Method::POST,
+        &format!("/api/v1/conversations/{conversation}/voice-calls"),
+        None,
+        Some(&caller),
+    )
+    .await;
+    let call_id = Uuid::parse_str(created.json["id"].as_str().unwrap()).unwrap();
+    service
+        .dispatch_voice_call_push(UserId::from_uuid(user_id), call_id)
+        .await
+        .unwrap();
+    let sent = captured.0.lock().await;
+    assert_eq!(sent.len(), 1);
+    let payload: serde_json::Value = serde_json::from_str(&sent[0]).unwrap();
+    assert_eq!(payload["url"], format!("/?voice_call={call_id}"));
+    assert!(payload["expires_at"].as_str().is_some());
+    drop(sent);
+    call(
+        &api,
+        Method::POST,
+        &format!("/api/v1/voice-calls/{call_id}/response"),
+        Some(json!({"response":"declined"})),
+        Some(&recipient),
+    )
+    .await;
+    service
+        .dispatch_voice_call_push(UserId::from_uuid(user_id), call_id)
+        .await
+        .unwrap();
+    assert_eq!(captured.0.lock().await.len(), 1);
+}
+
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn call_invitations_are_private_expire_and_allow_accept_decline_and_redial(pool: PgPool) {
     let api = app(

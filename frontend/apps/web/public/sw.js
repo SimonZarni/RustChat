@@ -5,13 +5,14 @@ self.addEventListener('push', (event) => {
     if (windows.some((client) => client.visibilityState === 'visible' && client.focused)) return
     let payload = { title: 'RustChat', body: 'You have a new notification.', url: '/' }
     try { if (event.data) payload = { ...payload, ...event.data.json() } } catch { /* Keep the generic fallback. */ }
+    if (payload.call_id && Date.parse(payload.expires_at) <= Date.now()) payload.body = 'You missed a voice call.'
     const requested = new URL(typeof payload.url === 'string' ? payload.url : '/', self.location.origin)
     const url = requested.origin === self.location.origin ? requested.pathname + requested.search + requested.hash : '/'
     await self.registration.showNotification(payload.title, {
       body: payload.body,
       icon: '/favicon.svg',
       badge: '/favicon.svg',
-      tag: 'rustchat-notification',
+      tag: payload.call_id ? `rustchat-call-${payload.call_id}` : 'rustchat-notification',
       data: { url },
     })
   })())

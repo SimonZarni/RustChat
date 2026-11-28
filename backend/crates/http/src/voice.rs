@@ -63,6 +63,15 @@ pub async fn start_call(
         .await?;
     for recipient in recipients {
         signal_call(&state, recipient, call);
+        let notifications = notifications.clone();
+        tokio::spawn(async move {
+            if let Err(error) = notifications
+                .dispatch_voice_call_push(recipient, call)
+                .await
+            {
+                tracing::warn!(%error, "could not dispatch voice call push");
+            }
+        });
     }
     Ok((
         axum::http::StatusCode::CREATED,

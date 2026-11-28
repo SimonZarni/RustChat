@@ -128,7 +128,6 @@ impl NotificationService {
         if self.repository.is_in_dnd_schedule(user).await? {
             return Ok(());
         }
-        let subscriptions = self.repository.push_subscriptions(user).await?;
         let body = match kind {
             "direct_message" => "You have a new message.",
             "mention" => "You were mentioned.",
@@ -138,8 +137,44 @@ impl NotificationService {
         };
         let url = push_target(kind, source);
         let payload = serde_json::json!({"title":"RustChat","body":body,"url":url}).to_string();
+        self.send_push_payload(user, push.as_ref(), &payload).await
+    }
+
+    /// Call invitations do not create inbox notifications; check the live invitation
+    /// before sending so a cancellation or response is not treated as a new call.
+    pub async fn dispatch_voice_call_push(&self, user: UserId, call: Uuid) -> Result<(), AppError> {
+        let Some(push) = self.push.as_ref() else {
+            return Ok(());
+        };
+        if self.repository.is_in_dnd_schedule(user).await? {
+            return Ok(());
+        }
+        let Some(invitation) = self
+            .repository
+            .list_voice_calls(user)
+            .await?
+            .into_iter()
+            .find(|item| item.id == call && item.response == "pending")
+        else {
+            return Ok(());
+        };
+        let payload = serde_json::json!({
+            "title": "RustChat", "body": "You have an incoming voice call.",
+            "url": format!("/?voice_call={call}"), "call_id": call,
+            "expires_at": invitation.expires_at.format(&time::format_description::well_known::Rfc3339).map_err(AppError::internal)?,
+        }).to_string();
+        self.send_push_payload(user, push.as_ref(), &payload).await
+    }
+
+    async fn send_push_payload(
+        &self,
+        user: UserId,
+        push: &dyn WebPushDelivery,
+        payload: &str,
+    ) -> Result<(), AppError> {
+        let subscriptions = self.repository.push_subscriptions(user).await?;
         for subscription in subscriptions {
-            match push.send(&subscription, &payload).await {
+            match push.send(&subscription, payload).await {
                 Ok(false) => {
                     self.repository
                         .delete_push_subscription(user, subscription.id)

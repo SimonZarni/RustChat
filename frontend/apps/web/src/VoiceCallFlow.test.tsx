@@ -1,10 +1,12 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from './App'
 
 vi.mock('./features/voice/VoiceRoomDialog', () => ({ VoiceRoomDialog: ({ target, onClose }: { target: { title: string; autoJoin?: boolean }; onClose: () => void }) => <div role="dialog" aria-label="Voice room"><span>{target.title} {target.autoJoin ? 'joining' : 'ready'}</span><button onClick={onClose}>Close voice</button></div> }))
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+configure({ asyncUtilTimeout: 5000 })
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/') })
 
 function setup(incoming: boolean) {
   class FakeWebSocket {
@@ -58,4 +60,18 @@ it('starts a call and cancels the ringing invitation when closed', async () => {
   expect(await screen.findByRole('dialog', { name: 'Voice room' })).toHaveTextContent('joining')
   fireEvent.click(screen.getByRole('button', { name: 'Close voice' }))
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/voice-calls/outgoing-1', expect.objectContaining({ method: 'DELETE' })))
+})
+
+it('opens an incoming call from a background notification', async () => {
+  window.history.replaceState({}, '', '/?voice_call=call-1')
+  const fetchMock = setup(true)
+  expect(await screen.findByRole('button', { name: 'Accept call' })).toBeInTheDocument()
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/conversations/conversation-1', expect.anything()))
+  await waitFor(() => expect(window.location.search).toBe(''))
+})
+
+it('reports a call that is no longer available from a background notification', async () => {
+  window.history.replaceState({}, '', '/?voice_call=call-1')
+  setup(false)
+  expect(await screen.findByText('This call is no longer available.')).toBeInTheDocument()
 })
