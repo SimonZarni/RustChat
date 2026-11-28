@@ -751,8 +751,3 @@ html[data-theme='dark'] .history-start { color: var(--muted); }
   .composer-footer > .composer-hint, .sidebar-search kbd { display: none; }
   .composer-actions { margin-left: auto; }
 }
-/* Keep lines readable on wide monitors: the message column and composer stop at about 1040px, centred. */
-@media (min-width: 1300px) {
-  .message-scroll { padding-inline: max(clamp(22px, 5vw, 80px), calc((100% - 1040px) / 2)); }
-  .message-composer { margin-inline: max(clamp(15px, 4vw, 56px), calc((100% - 1040px) / 2)); }
-}
