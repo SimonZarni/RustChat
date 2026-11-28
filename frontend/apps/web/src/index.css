@@ -178,13 +178,13 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .profile-copy span { color: #5b676f; font-size: 9px; }
 .profile-settings { position: static; }
 .profile-settings summary { color: #6e777d; font-size: 10px; cursor: pointer; }
-.profile-form { position: absolute; z-index: 20; left: 12px; bottom: calc(100% + 8px); display: grid; gap: 10px; width: min(280px, calc(100vw - 36px)); padding: 16px; border: 1px solid #e7e9ea; border-radius: 12px; background: #fff; box-shadow: 0 12px 34px #1c27301f; }
+.profile-form { position: absolute; z-index: 20; left: 12px; bottom: calc(100% + 8px); display: grid; gap: 10px; width: min(280px, calc(100% - 24px)); padding: 16px; border: 1px solid #e7e9ea; border-radius: 12px; background: #fff; box-shadow: 0 12px 34px #1c27301f; }
 .profile-form label { display: grid; gap: 5px; color: #657078; font-size: 11px; }
 .profile-form input, .profile-form textarea { width: 100%; min-width: 0; padding: 8px 9px; border: 1px solid #e1e5e7; border-radius: 7px; color: #25343e; font: inherit; resize: vertical; }
 .profile-form .primary-button { padding: 9px 12px; font-size: 11px; }
 .security-settings { position: static; }
 .security-settings summary { color: #6e777d; font-size: 10px; cursor: pointer; }
-.security-settings > section { position: absolute; z-index: 21; left: 12px; bottom: calc(100% + 8px); display: grid; gap: 12px; width: min(330px, calc(100vw - 28px)); max-height: min(75vh, 620px); overflow-y: auto; padding: 16px; border: 1px solid #e7e9ea; border-radius: 12px; background: #fff; box-shadow: 0 12px 34px #1c27301f; }
+.security-settings > section { position: absolute; z-index: 21; left: 12px; bottom: calc(100% + 8px); display: grid; gap: 12px; width: min(330px, calc(100% - 24px)); max-height: min(75vh, 620px); overflow-y: auto; padding: 16px; border: 1px solid #e7e9ea; border-radius: 12px; background: #fff; box-shadow: 0 12px 34px #1c27301f; }
 .security-form { display: grid; gap: 9px; }
 .security-form label, .security-settings > section > label { display: grid; gap: 5px; color: #657078; font-size: 11px; }
 .security-form input:not([type=checkbox]), .security-form select, .security-settings > section > label input { width: 100%; min-width: 0; padding: 8px 9px; border: 1px solid #e1e5e7; border-radius: 7px; color: #25343e; font: inherit; }
@@ -720,7 +720,8 @@ html[data-theme='dark'] .message-attachments button { background: var(--surface)
   .workspace { grid-template-columns: 52px 250px minmax(0, 1fr); padding: 8px; }
 }
 @media (max-width: 620px) {
-  .workspace { padding: 0; }
+  /* Must repeat the single column: the 850px block above is later in the cascade and would otherwise win. */
+  .workspace { grid-template-columns: minmax(0, 1fr); padding: 0; }
   .sidebar-header { padding: 20px 18px 16px; }
   .conversation-sidebar { background: var(--canvas); }
   .chat-panel { border-radius: 0; }
@@ -737,3 +738,21 @@ html[data-theme='dark'] .message-attachments button { background: var(--surface)
 /* The dark accent is light, so badges on it need dark text; these also cover the history marker. */
 html[data-theme='dark'] .notification-count { color: #11151a; }
 html[data-theme='dark'] .history-start { color: var(--muted); }
+
+/* Nothing in the sidebar may widen it; long names and popovers truncate or wrap instead. */
+.conversation-sidebar { overflow-x: hidden; }
+
+/* --- Responsive polish (phones to wide monitors) --- */
+.notification-entry, .people-entry { font-size: 13px; }
+.voice-start-button { flex: none; white-space: nowrap; }
+.chat-title p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Keyboard hints are noise on narrow windows and touch screens, and wrap into a tall column. */
+@media (max-width: 760px), (hover: none) {
+  .composer-footer > .composer-hint, .sidebar-search kbd { display: none; }
+  .composer-actions { margin-left: auto; }
+}
+/* Keep lines readable on wide monitors: the message column and composer stop at about 1040px, centred. */
+@media (min-width: 1300px) {
+  .message-scroll { padding-inline: max(clamp(22px, 5vw, 80px), calc((100% - 1040px) / 2)); }
+  .message-composer { margin-inline: max(clamp(15px, 4vw, 56px), calc((100% - 1040px) / 2)); }
+}
