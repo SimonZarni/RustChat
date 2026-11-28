@@ -19,7 +19,7 @@ use rustchat_application::{
 use rustchat_domain::{
     attachment::Attachment,
     community::{Category, Channel, ChannelType, Community, Role},
-    conversation::{Conversation, ConversationKind, ConversationName, ConversationPage},
+    conversation::{Conversation, ConversationKind, ConversationName},
     identity::{
         AttachmentId, CategoryId, ChannelId, CommunityId, ConversationId, MessageId,
         ProfilePrivacy, ProfileVisibility, RoleId, Session, SessionId, User, UserId, UserProfile,
@@ -2138,52 +2138,93 @@ impl ConversationRepository for PgConversationRepository {
     async fn list_for_member(
         &self,
         caller: UserId,
-        before: Option<ConversationId>,
+        before: Option<rustchat_application::ports::ConversationCursor>,
         limit: usize,
-    ) -> Result<ConversationPage, AppError> {
+    ) -> Result<rustchat_application::ports::ConversationSummaryPage, AppError> {
+        use rustchat_application::ports::{
+            ConversationCursor, ConversationSummary, ConversationSummaryPage, LastMessagePreview,
+            MAX_UNREAD_COUNT,
+        };
         let take = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
-        let rows = sqlx::query("WITH page AS (SELECT c.id, c.kind, c.name, c.created_by, c.created_at FROM conversations c JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = $1 WHERE NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = c.id) AND ($2::uuid IS NULL OR (c.created_at, c.id) < (SELECT created_at, id FROM conversations WHERE id = $2)) ORDER BY c.created_at DESC, c.id DESC LIMIT $3) SELECT p.id, p.kind, p.name, p.created_by, p.created_at, cm.user_id FROM page p JOIN conversation_members cm ON cm.conversation_id = p.id ORDER BY p.created_at DESC, p.id DESC, cm.user_id")
-            .bind(caller.as_uuid()).bind(before.map(|id| id.as_uuid())).bind(take).fetch_all(&self.pool).await.map_err(db_error)?;
-        let mut conversations: Vec<Conversation> = Vec::new();
+        // `page` selects the conversations by (activity, id); `info` then adds the
+        // newest visible message and the unread count once per conversation, and
+        // the final select attaches members. A sender the viewer has a block
+        // relationship with in either direction is invisible to both the preview
+        // and the unread count, as are deleted messages.
+        let rows = sqlx::query("WITH page AS (SELECT c.id, c.kind, c.name, c.created_by, c.created_at, COALESCE(c.last_message_at, c.created_at) AS activity_at FROM conversations c JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = $1 WHERE NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = c.id) AND ($2::timestamptz IS NULL OR (COALESCE(c.last_message_at, c.created_at), c.id) < ($2, $3)) ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC LIMIT $4), info AS (SELECT p.*, lm.sender_id AS lm_sender_id, lm.username AS lm_username, lm.sequence AS lm_sequence, lm.created_at AS lm_created_at, lm.preview AS lm_preview, lm.has_attachments AS lm_has_attachments, (SELECT count(*) FROM (SELECT 1 FROM messages m WHERE m.conversation_id = p.id AND m.sequence > COALESCE((SELECT rc.sequence FROM read_cursors rc WHERE rc.conversation_id = p.id AND rc.user_id = $1), 0) AND m.sender_id <> $1 AND m.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = m.sender_id) OR (b.blocker_id = m.sender_id AND b.blocked_id = $1)) LIMIT $5) unread) AS unread_count FROM page p LEFT JOIN LATERAL (SELECT m.sender_id, u.username, m.sequence, m.created_at, left(regexp_replace(m.content, '\\s+', ' ', 'g'), 120) AS preview, EXISTS (SELECT 1 FROM message_attachments a WHERE a.message_id = m.id) AS has_attachments FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.conversation_id = p.id AND m.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = m.sender_id) OR (b.blocker_id = m.sender_id AND b.blocked_id = $1)) ORDER BY m.sequence DESC LIMIT 1) lm ON true) SELECT i.*, cm.user_id FROM info i JOIN conversation_members cm ON cm.conversation_id = i.id ORDER BY i.activity_at DESC, i.id DESC, cm.user_id")
+            .bind(caller.as_uuid())
+            .bind(before.map(|cursor| cursor.activity_at))
+            .bind(before.map(|cursor| cursor.id.as_uuid()))
+            .bind(take)
+            .bind(MAX_UNREAD_COUNT)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_error)?;
+        let mut items: Vec<ConversationSummary> = Vec::new();
         for row in rows {
             let id: Uuid = row.try_get("id").map_err(db_error)?;
-            if conversations
+            if items
                 .last()
-                .is_none_or(|conversation| conversation.id.as_uuid() != id)
+                .is_none_or(|item| item.conversation.id.as_uuid() != id)
             {
                 let kind: String = row.try_get("kind").map_err(db_error)?;
-                conversations.push(Conversation {
-                    id: ConversationId::from_uuid(id),
-                    kind: if kind == "direct" {
-                        ConversationKind::Direct
-                    } else {
-                        ConversationKind::Group
+                let last_message = match row
+                    .try_get::<Option<Uuid>, _>("lm_sender_id")
+                    .map_err(db_error)?
+                {
+                    Some(sender) => {
+                        let text: Option<String> = row.try_get("lm_preview").map_err(db_error)?;
+                        Some(LastMessagePreview {
+                            sender_id: UserId::from_uuid(sender),
+                            sender_username: row.try_get("lm_username").map_err(db_error)?,
+                            sequence: row.try_get("lm_sequence").map_err(db_error)?,
+                            created_at: row.try_get("lm_created_at").map_err(db_error)?,
+                            text: text
+                                .map(|text| text.trim().to_owned())
+                                .filter(|text| !text.is_empty()),
+                            has_attachments: row.try_get("lm_has_attachments").map_err(db_error)?,
+                        })
+                    }
+                    None => None,
+                };
+                items.push(ConversationSummary {
+                    conversation: Conversation {
+                        id: ConversationId::from_uuid(id),
+                        kind: if kind == "direct" {
+                            ConversationKind::Direct
+                        } else {
+                            ConversationKind::Group
+                        },
+                        name: conversation_name(&row)?,
+                        created_by: UserId::from_uuid(row.try_get("created_by").map_err(db_error)?),
+                        created_at: row.try_get("created_at").map_err(db_error)?,
+                        members: Vec::new(),
                     },
-                    name: conversation_name(&row)?,
-                    created_by: UserId::from_uuid(row.try_get("created_by").map_err(db_error)?),
-                    created_at: row.try_get("created_at").map_err(db_error)?,
-                    members: Vec::new(),
+                    last_activity_at: row.try_get("activity_at").map_err(db_error)?,
+                    last_message,
+                    unread_count: row.try_get("unread_count").map_err(db_error)?,
                 });
             }
-            conversations
+            items
                 .last_mut()
                 .expect("row created its conversation")
+                .conversation
                 .members
                 .push(UserId::from_uuid(row.try_get("user_id").map_err(db_error)?));
         }
-        let has_more = conversations.len() > limit;
+        let has_more = items.len() > limit;
         if has_more {
-            conversations.truncate(limit);
+            items.truncate(limit);
         }
         let next_cursor = if has_more {
-            conversations.last().map(|c| c.id)
+            items.last().map(|item| ConversationCursor {
+                activity_at: item.last_activity_at,
+                id: item.conversation.id,
+            })
         } else {
             None
         };
-        Ok(ConversationPage {
-            conversations,
-            next_cursor,
-        })
+        Ok(ConversationSummaryPage { items, next_cursor })
     }
 
     async fn find_for_member(
@@ -3723,13 +3764,14 @@ impl MessageRepository for PgMessageRepository {
 
         let mentioned_user_ids = resolve_mentions(&mut tx, conversation, content.as_str()).await?;
 
-        let sequence: i64 = sqlx::query_scalar("UPDATE conversations SET last_sequence = last_sequence + 1 WHERE id = $1 RETURNING last_sequence")
-            .bind(conversation.as_uuid()).fetch_one(&mut *tx).await.map_err(db_error)?;
-        let id = MessageId::new();
         let raw_now = OffsetDateTime::now_utc();
         let now = raw_now
             .replace_nanosecond(raw_now.nanosecond() / 1000 * 1000)
             .unwrap_or(raw_now);
+        // last_message_at only moves forward and drives the list's activity order.
+        let sequence: i64 = sqlx::query_scalar("UPDATE conversations SET last_sequence = last_sequence + 1, last_message_at = GREATEST(last_message_at, $2) WHERE id = $1 RETURNING last_sequence")
+            .bind(conversation.as_uuid()).bind(now).fetch_one(&mut *tx).await.map_err(db_error)?;
+        let id = MessageId::new();
         sqlx::query("INSERT INTO messages (id, conversation_id, sequence, sender_id, client_message_id, reply_to_message_id, content, request_fingerprint, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")
             .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(sequence).bind(caller.as_uuid()).bind(client_message_id.as_uuid()).bind(reply_to_message_id.map(|reply| reply.as_uuid())).bind(content.as_str()).bind(fingerprint.as_slice()).bind(now)
             .execute(&mut *tx).await.map_err(db_error)?;

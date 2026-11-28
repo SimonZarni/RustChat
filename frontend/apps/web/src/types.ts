@@ -2,7 +2,15 @@ export type User = { id: string; username: string; created_at: string }
 export type UserProfile = { id: string; username: string; display_name: string; bio: string; updated_at: string }
 export type Session = { id: string; created_at: string; expires_at: string; current: boolean }
 export type ProfilePrivacy = { discoverable: boolean; profile_visibility: 'everyone' | 'conversation_members'; presence_visible: boolean }
-export type Conversation = { id: string; kind: 'direct' | 'group'; name?: string | null; created_by: string; created_at: string; members: string[] }
+export type LastMessage = { sender_id: string; sender_username: string; sequence: number; created_at: string; text: string | null; has_attachments: boolean }
+/** Activity fields are present on the conversation list only. */
+export type Conversation = {
+  id: string; kind: 'direct' | 'group'; name?: string | null; created_by: string; created_at: string; members: string[]
+  last_activity_at?: string
+  last_message?: LastMessage | null
+  /** Capped by the server at 100. */
+  unread_count?: number
+}
 export type Message = {
   id: string
   conversation_id: string

@@ -26,6 +26,11 @@ import { IncomingCallDialog } from './features/voice/IncomingCallDialog'
 import type { Notification as InboxNotification } from './features/notifications/useNotifications'
 const VoiceRoomDialog = lazy(() => import('./features/voice/VoiceRoomDialog').then((module) => ({ default: module.VoiceRoomDialog })))
 
+/** Quiet period that merges bursts of reads and messages into one list refresh. */
+const CONVERSATION_REFRESH_DELAY_MS = 800
+/** Fallback for activity that has no realtime signal, such as group messages in conversations that are not open. */
+const CONVERSATION_POLL_MS = 30_000
+
 export default function App() {
   return <DialogProvider><Shell /></DialogProvider>
 }
@@ -59,6 +64,7 @@ function Shell() {
   const callSessionRef = useRef(0)
   const startingCallRef = useRef(false)
   const receivedActivityRef = useRef(false)
+  const refreshTimerRef = useRef(0)
   const browserClickRef = useRef<(item: InboxNotification | undefined) => void>(() => {})
   const onBrowserClick = useCallback((item: InboxNotification | undefined) => browserClickRef.current(item), [])
 
@@ -66,9 +72,7 @@ function Shell() {
   const notifications = useNotifications(user, setError, onBrowserClick)
   const voiceCalls = useVoiceCalls(user, setError)
   const refreshNotifications = useCallback(() => { void notifications.refresh().catch(() => {}) }, [notifications.refresh])
-  const conversation = useConversation(activeId, socketRef, setError, refreshNotifications)
   const userId = user?.id
-  const voiceHistory = useVoiceHistory(userId, activeId, conversations.some((item) => item.id === activeId))
   const refreshConversations = useCallback(async (selectFirst = false) => {
     if (!userId) return
     const request = ++conversationRequestRef.current
@@ -77,6 +81,18 @@ function Shell() {
     setConversations(result.conversations)
     if (selectFirst && !receivedActivityRef.current) setActiveId((current) => current ?? result.conversations[0]?.id ?? null)
   }, [userId])
+  // Previews, ordering and unread counts come from the server. Reads, sends and
+  // incoming activity ask for a refresh, coalesced so a burst makes one request.
+  const scheduleConversationRefresh = useCallback(() => {
+    if (refreshTimerRef.current) return
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = 0
+      void refreshConversations().catch(() => {})
+    }, CONVERSATION_REFRESH_DELAY_MS)
+  }, [refreshConversations])
+  const handleMessagesRead = useCallback(() => { refreshNotifications(); scheduleConversationRefresh() }, [refreshNotifications, scheduleConversationRefresh])
+  const conversation = useConversation(activeId, socketRef, setError, handleMessagesRead)
+  const voiceHistory = useVoiceHistory(userId, activeId, conversations.some((item) => item.id === activeId))
   const handleNotification = useCallback(() => {
     receivedActivityRef.current = true
     refreshNotifications()
@@ -184,7 +200,14 @@ function Shell() {
     void refreshConversations(true).catch((cause: unknown) => setError(errorMessage(cause, 'Could not load conversations')))
     const onFocus = () => { void refreshConversations().catch(() => {}) }
     window.addEventListener('focus', onFocus)
-    return () => { conversationRequestRef.current += 1; window.removeEventListener('focus', onFocus) }
+    const poll = window.setInterval(() => { if (document.visibilityState === 'visible') void refreshConversations().catch(() => {}) }, CONVERSATION_POLL_MS)
+    return () => {
+      conversationRequestRef.current += 1
+      window.removeEventListener('focus', onFocus)
+      window.clearInterval(poll)
+      window.clearTimeout(refreshTimerRef.current)
+      refreshTimerRef.current = 0
+    }
   }, [userId, refreshConversations])
 
   // Ctrl/⌘ + K opens the new-conversation dialog unless the user is typing.

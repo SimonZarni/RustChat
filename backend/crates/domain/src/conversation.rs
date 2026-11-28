@@ -58,12 +58,6 @@ pub struct Conversation {
     pub members: Vec<UserId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConversationPage {
-    pub conversations: Vec<Conversation>,
-    pub next_cursor: Option<ConversationId>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

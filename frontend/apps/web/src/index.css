@@ -729,3 +729,11 @@ html[data-theme='dark'] .message-attachments button { background: var(--surface)
   .message-composer { margin: 0 12px calc(10px + env(safe-area-inset-bottom)); }
   .chat-footer { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
 }
+
+.conversation-meta { display: grid; justify-items: end; align-content: center; gap: 4px; flex: none; }
+.conversation-meta time { color: var(--muted); font-size: 10px; white-space: nowrap; }
+.unread-badge { margin-left: 0; }
+.conversation-preview.unread { color: var(--ink); font-weight: 600; }
+/* The dark accent is light, so badges on it need dark text; these also cover the history marker. */
+html[data-theme='dark'] .notification-count { color: #11151a; }
+html[data-theme='dark'] .history-start { color: var(--muted); }

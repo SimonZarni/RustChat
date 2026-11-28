@@ -76,9 +76,50 @@ pub struct ConversationEnvelope {
     conversation: ConversationDto,
 }
 #[derive(Serialize)]
+pub struct LastMessageDto {
+    sender_id: Uuid,
+    sender_username: String,
+    sequence: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: time::OffsetDateTime,
+    /// Truncated plain text; null for attachment-only messages.
+    text: Option<String>,
+    has_attachments: bool,
+}
+
+/// A conversation as shown in the list: the conversation plus activity data.
+#[derive(Serialize)]
+pub struct ConversationSummaryDto {
+    #[serde(flatten)]
+    conversation: ConversationDto,
+    #[serde(with = "time::serde::rfc3339")]
+    last_activity_at: time::OffsetDateTime,
+    last_message: Option<LastMessageDto>,
+    unread_count: i64,
+}
+
+impl From<rustchat_application::ports::ConversationSummary> for ConversationSummaryDto {
+    fn from(summary: rustchat_application::ports::ConversationSummary) -> Self {
+        Self {
+            conversation: summary.conversation.into(),
+            last_activity_at: summary.last_activity_at,
+            last_message: summary.last_message.map(|message| LastMessageDto {
+                sender_id: message.sender_id.as_uuid(),
+                sender_username: message.sender_username,
+                sequence: message.sequence,
+                created_at: message.created_at,
+                text: message.text,
+                has_attachments: message.has_attachments,
+            }),
+            unread_count: summary.unread_count,
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub struct ConversationsEnvelope {
-    conversations: Vec<ConversationDto>,
-    next_cursor: Option<Uuid>,
+    conversations: Vec<ConversationSummaryDto>,
+    next_cursor: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -128,16 +169,16 @@ pub async fn list(
 ) -> Result<Json<ConversationsEnvelope>, ApiError> {
     let before = query
         .before
-        .map(|raw| Uuid::parse_str(&raw).map(ConversationId::from_uuid))
-        .transpose()
-        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+        .map(|raw| rustchat_application::ports::ConversationCursor::decode(&raw))
+        .map(|cursor| cursor.ok_or(ApiError::BadRequest(StatusCode::BAD_REQUEST)))
+        .transpose()?;
     let page = state
         .conversations
         .list(auth.user.id, before, query.limit.unwrap_or(50))
         .await?;
     Ok(Json(ConversationsEnvelope {
-        conversations: page.conversations.into_iter().map(Into::into).collect(),
-        next_cursor: page.next_cursor.map(|id| id.as_uuid()),
+        conversations: page.items.into_iter().map(Into::into).collect(),
+        next_cursor: page.next_cursor.map(|cursor| cursor.encode()),
     }))
 }
 

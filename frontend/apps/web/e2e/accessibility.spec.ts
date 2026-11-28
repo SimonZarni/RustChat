@@ -316,3 +316,28 @@ test('dark theme meets WCAG 2.1 A/AA contrast checks', async ({ page }) => {
     targets: nodes.map(({ target }) => target.join(' ')),
   }))).toEqual([])
 })
+
+for (const theme of ['light', 'dark']) {
+  test(`conversation list with previews and unread badges meets WCAG contrast in ${theme} theme`, async ({ page }) => {
+    const now = new Date().toISOString()
+    const earlier = new Date(Date.now() - 2 * 86_400_000).toISOString()
+    await page.addInitScript((value) => localStorage.setItem('rustchat-theme', value), theme)
+    await page.route('**/api/v1/conversations?limit=100', (route) => route.fulfill({ json: { conversations: [
+      { id: 'dm-one', kind: 'direct', created_by: 'user-2', created_at: earlier, members: ['user-1', 'user-2'], last_activity_at: earlier, unread_count: 4, last_message: { sender_id: 'user-2', sender_username: 'bobby', sequence: 9, created_at: now, text: 'lunch at noon?', has_attachments: false } },
+      { id: 'group-one', kind: 'group', name: 'Team', created_by: 'user-1', created_at: earlier, members: ['user-1', 'user-2', 'user-3'], last_activity_at: earlier, unread_count: 100, last_message: { sender_id: 'user-3', sender_username: 'carol', sequence: 3, created_at: earlier, text: null, has_attachments: true } },
+      { id: 'dm-two', kind: 'direct', created_by: 'user-1', created_at: earlier, members: ['user-1', 'user-4'], last_activity_at: now, unread_count: 0, last_message: null },
+    ].sort((a, b) => b.last_activity_at.localeCompare(a.last_activity_at)) } }))
+    // The most recent conversation opens automatically and never shows a badge.
+    await page.goto('/')
+    await expect(page.getByRole('img', { name: '4 unread messages' })).toBeVisible()
+    await expect(page.getByRole('img', { name: '99+ unread messages' })).toBeVisible()
+    await expect(page.getByText('carol: Sent an attachment')).toBeVisible()
+    const scan = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze()
+    expect(scan.violations.map(({ id, nodes }) => ({
+      id,
+      targets: nodes.map(({ target }) => target.join(' ')),
+    }))).toEqual([])
+  })
+}

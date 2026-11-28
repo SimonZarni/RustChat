@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use rustchat_domain::{
-    conversation::{Conversation, ConversationName, ConversationPage},
+    conversation::{Conversation, ConversationName},
     identity::{ConversationId, UserId, Username},
 };
 
@@ -115,9 +115,9 @@ impl ConversationService {
     pub async fn list(
         &self,
         caller: UserId,
-        before: Option<ConversationId>,
+        before: Option<crate::ports::ConversationCursor>,
         limit: usize,
-    ) -> Result<ConversationPage, AppError> {
+    ) -> Result<crate::ports::ConversationSummaryPage, AppError> {
         self.conversations
             .list_for_member(caller, before, limit.clamp(1, self.config.max_page_size))
             .await
@@ -387,9 +387,9 @@ mod tests {
         async fn list_for_member(
             &self,
             _: UserId,
-            _: Option<ConversationId>,
+            _: Option<crate::ports::ConversationCursor>,
             _: usize,
-        ) -> Result<ConversationPage, AppError> {
+        ) -> Result<crate::ports::ConversationSummaryPage, AppError> {
             Err(AppError::NotFound)
         }
         async fn find_for_member(
