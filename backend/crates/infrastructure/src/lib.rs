@@ -9,6 +9,7 @@ pub mod ratelimit;
 pub mod scanner;
 pub mod security;
 pub mod web_push;
+mod web_push_encryption;
 
 /// Embedded versioned migrations (`backend/migrations`). Keep this module
 /// source updated when adding migrations so the compile-time embed refreshes.

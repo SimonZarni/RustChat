@@ -34,6 +34,8 @@ Selected direct dependencies:
 | `aes-gcm` | Apache-2.0 OR MIT | AES-256-GCM sealing of stored authenticator secrets (RustCrypto) |
 | `tokio-tungstenite` (HTTP dev dependency) | MIT | Real WebSocket API integration tests |
 | `aws-sdk-s3` | Apache-2.0 | S3-compatible attachment upload/download signing and object operations (Rust 1.94.1 minimum) |
+| `p256` (with `ecdsa`, `ecdh`, `pem`) | Apache-2.0 OR MIT | Web Push: ES256 signatures for VAPID tokens (RFC 8292) and the P-256 key agreement for message encryption (RFC 8291). Version 0.14 depends on `crypto-bigint` 0.7, which carries the fix for RUSTSEC-2026-0387 |
+| `ece-native`, `hkdf` | MIT OR Apache-2.0 | Web Push `aes128gcm` record encryption and the HKDF step that mixes in the subscription's auth secret; RustChat's own glue is `web_push_encryption.rs`, verified against the RFC 8291 example |
 
 No custom cryptography is implemented; hashing and randomness come from maintained RustCrypto and OS facilities.
 
