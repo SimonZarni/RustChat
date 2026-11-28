@@ -4,7 +4,7 @@ import type { User } from '../../types'
 
 export type Notification = {
   id: string
-  kind: 'direct_message' | 'mention' | 'friend_request' | 'community_event'
+  kind: 'direct_message' | 'mention' | 'friend_request' | 'community_event' | 'missed_call'
   actor_id: string | null
   actor_username: string | null
   conversation_id: string | null

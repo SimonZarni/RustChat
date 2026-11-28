@@ -163,7 +163,7 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
   }
 
   return (
-    <Dialog titleId="voice-room-title" onClose={close}>
+    <Dialog className="voice-dialog" titleId="voice-room-title" onClose={close}>
       <div className="voice-room">
         <p className="eyebrow">VOICE CHANNEL</p>
         <h2 id="voice-room-title">{target.title}</h2>

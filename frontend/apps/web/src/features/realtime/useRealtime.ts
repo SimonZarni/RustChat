@@ -41,6 +41,7 @@ type Params = {
   communities: CommunityState
   onNotification: () => void
   onVoiceCall?: () => void
+  presenceConversationIds?: string[]
 }
 
 /**
@@ -49,11 +50,12 @@ type Params = {
  * events into the conversation and community state. Events are only a
  * low-latency hint; the HTTP history is the source of truth.
  */
-export function useRealtime({ user, activeId, socketRef, conversation, communities, onNotification, onVoiceCall }: Params) {
+export function useRealtime({ user, activeId, socketRef, conversation, communities, onNotification, onVoiceCall, presenceConversationIds = [] }: Params) {
   const [connected, setConnected] = useState(false)
   const [presence, setPresence] = useState<Record<string, boolean>>({})
   const [typingUserId, setTypingUserId] = useState<string | null>(null)
-  const typingExpiryRef = useRef<number | null>(null)
+  const typingTimers = useRef(new Map<string, number>())
+  const subscribed = useRef(new Set<string>())
   // The socket effect restarts only when the signed-in user changes, so it reads the latest state through this ref.
   const latest = useRef({ conversation, communities, userId: user?.id, onNotification, onVoiceCall })
   useLayoutEffect(() => { latest.current = { conversation, communities, userId: user?.id, onNotification, onVoiceCall } })
@@ -104,9 +106,15 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
         return
       }
       if ((data.type === 'typing.started' || data.type === 'typing.stopped') && data.conversation_id === activeConversationId && payload?.user_id) {
-        if (typingExpiryRef.current !== null) window.clearTimeout(typingExpiryRef.current)
-        setTypingUserId(data.type === 'typing.started' ? payload.user_id : null)
-        if (data.type === 'typing.started') typingExpiryRef.current = window.setTimeout(() => setTypingUserId(null), TYPING_EXPIRY_MS)
+        const who = payload.user_id
+        const previous = typingTimers.current.get(who)
+        if (previous !== undefined) window.clearTimeout(previous)
+        typingTimers.current.delete(who)
+        if (data.type === 'typing.started') typingTimers.current.set(who, window.setTimeout(() => {
+          typingTimers.current.delete(who)
+          setTypingUserId(Array.from(typingTimers.current.keys()).at(-1) ?? null)
+        }, TYPING_EXPIRY_MS))
+        setTypingUserId(Array.from(typingTimers.current.keys()).at(-1) ?? null)
         return
       }
       if (!MESSAGE_EVENTS.includes(data.type ?? '') || !payload?.message_id || !payload.sender_id || !payload.client_message_id || payload.content === undefined || !data.conversation_id || data.conversation_id !== activeConversationId) return
@@ -157,6 +165,10 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
       }
       socket.onclose = () => {
         setConnected(false)
+        setPresence({})
+        subscribed.current.clear()
+        for (const timer of typingTimers.current.values()) window.clearTimeout(timer)
+        typingTimers.current.clear()
         setTypingUserId(null)
         if (!stopped) { retryTimer = window.setTimeout(connect, retryDelay); retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS) }
       }
@@ -166,7 +178,9 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
     return () => {
       stopped = true
       window.clearTimeout(retryTimer)
-      if (typingExpiryRef.current !== null) window.clearTimeout(typingExpiryRef.current)
+      for (const timer of typingTimers.current.values()) window.clearTimeout(timer)
+      typingTimers.current.clear()
+      subscribed.current.clear()
       socket?.close()
       socketRef.current = null
       setConnected(false)
@@ -178,8 +192,16 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
   useEffect(() => {
     const socket = socketRef.current
     if (!socket || socket.readyState !== WebSocket.OPEN) return
-    if (activeId) socket.send(JSON.stringify({ type: 'subscribe', conversation_id: activeId }))
-  }, [activeId, connected, socketRef])
+    const desired = new Set([...(activeId ? [activeId] : []), ...presenceConversationIds].slice(0, 100))
+    for (const id of subscribed.current) if (!desired.has(id)) { socket.send(JSON.stringify({ type: 'unsubscribe', conversation_id: id })); subscribed.current.delete(id) }
+    for (const id of desired) if (!subscribed.current.has(id)) { socket.send(JSON.stringify({ type: 'subscribe', conversation_id: id })); subscribed.current.add(id) }
+  }, [activeId, connected, socketRef, presenceConversationIds])
+
+  useEffect(() => {
+    for (const timer of typingTimers.current.values()) window.clearTimeout(timer)
+    typingTimers.current.clear()
+    setTypingUserId(null)
+  }, [activeId])
 
   const sendTyping = useCallback((active: boolean) => {
     const socket = socketRef.current

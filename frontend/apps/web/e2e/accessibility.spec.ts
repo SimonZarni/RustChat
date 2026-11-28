@@ -51,6 +51,11 @@ test('notification settings fit and remain usable across viewport sizes', async 
     expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
     await dialog.getByRole('button', { name: 'Enable background alerts' }).scrollIntoViewIfNeeded()
     await expect(dialog.getByRole('button', { name: 'Enable background alerts' })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Enable background alerts' }).click()
+    const error = page.getByRole('alert').filter({ hasText: 'Background notifications are not configured' })
+    await expect(error).toBeVisible()
+    expect(await error.evaluate((element) => { const rect = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(rect.left + 5, rect.top + 5)) })).toBe(true)
+    await error.getByRole('button', { name: 'Dismiss' }).click()
     await page.keyboard.press('Escape')
     await expect(dialog).not.toBeVisible()
     await expect(trigger).toBeFocused()
@@ -68,6 +73,42 @@ test('notification settings fit and remain usable across viewport sizes', async 
       await page.keyboard.press('Escape')
       await expect(panel).not.toBeVisible()
       await expect(entry).toBeFocused()
+    }
+  }
+})
+
+test('voice dialog keeps its controls inside the panel at desktop and mobile widths', async ({ page }) => {
+  test.setTimeout(90000)
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/v1/conversations') return route.fulfill({ json: { conversations: [{ id: 'dm-one', kind: 'direct', created_by: 'user-1', created_at: '2026-11-15T00:00:00Z', members: ['user-1', 'user-2'] }] } })
+    if (path === '/api/v1/conversations/dm-one/voice-calls') return route.fulfill({ json: route.request().method() === 'POST' ? { id: 'call-one' } : { calls: [] } })
+    if (path === '/api/v1/conversations/dm-one/voice-token') return route.fulfill({ status: 503, json: {} })
+    if (path.endsWith('/messages')) return route.fulfill({ json: { messages: [], next_before: null } })
+    if (path.endsWith('/members')) return route.fulfill({ json: { members: [] } })
+    if (path.endsWith('/read-cursors') || path.endsWith('/delivery-cursors')) return route.fulfill({ json: { cursors: [] } })
+    return route.fallback()
+  })
+  for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 1024, height: 600 }, { width: 1920, height: 1080 }]) {
+    await page.setViewportSize(viewport)
+    await page.goto('/')
+    await page.getByLabel('Conversations').getByRole('button').first().click()
+    await page.getByRole('button', { name: 'Start voice call' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+    const bounds = await dialog.boundingBox()
+    expect(bounds!.x).toBeGreaterThanOrEqual(0)
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width + 1)
+    await dialog.locator('.voice-room').evaluate((element) => {
+      const controls = document.createElement('div')
+      controls.className = 'voice-controls'
+      controls.innerHTML = '<button class="outline-button">Unmute microphone</button><button class="outline-button">Hold to talk</button><button class="voice-leave-button">Leave voice</button>'
+      element.append(controls)
+    })
+    for (const button of await dialog.locator('.voice-controls button').all()) {
+      const child = await button.boundingBox()
+      expect(child!.x + child!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width + 1)
     }
   }
 })

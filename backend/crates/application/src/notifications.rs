@@ -16,6 +16,16 @@ pub struct NotificationService {
 }
 
 impl NotificationService {
+    pub async fn voice_call_history(
+        &self,
+        user: UserId,
+        conversation: rustchat_domain::identity::ConversationId,
+    ) -> Result<Vec<crate::ports::VoiceCallHistory>, AppError> {
+        self.repository.voice_call_history(user, conversation).await
+    }
+    pub async fn materialize_missed_calls(&self) -> Result<Vec<(Uuid, UserId)>, AppError> {
+        self.repository.materialize_missed_calls().await
+    }
     pub async fn create_voice_call(
         &self,
         caller: UserId,
@@ -133,6 +143,7 @@ impl NotificationService {
             "mention" => "You were mentioned.",
             "friend_request" => "You have a new friend request.",
             "community_event" => "There is a community update.",
+            "missed_call" => "You missed a voice call.",
             _ => "You have a new notification.",
         };
         let url = push_target(kind, source);
@@ -326,6 +337,7 @@ impl NotificationService {
 fn push_target(kind: &str, source: Uuid) -> String {
     match kind {
         "direct_message" | "mention" => format!("/?message_notification={source}"),
+        "missed_call" => format!("/?voice_call={source}"),
         _ => "/?notifications=1".to_owned(),
     }
 }

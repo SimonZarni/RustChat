@@ -381,6 +381,16 @@ pub struct VoiceCallProgress {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct VoiceCallHistory {
+    pub id: uuid::Uuid,
+    pub caller_id: uuid::Uuid,
+    pub caller_username: String,
+    pub status: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ConversationNotificationPreferences {
     pub conversation_id: uuid::Uuid,
     pub messages_enabled: bool,
@@ -426,6 +436,12 @@ pub trait WebPushDelivery: Send + Sync {
 
 #[async_trait]
 pub trait NotificationRepository: Send + Sync {
+    async fn voice_call_history(
+        &self,
+        user: UserId,
+        conversation: ConversationId,
+    ) -> Result<Vec<VoiceCallHistory>, AppError>;
+    async fn materialize_missed_calls(&self) -> Result<Vec<(uuid::Uuid, UserId)>, AppError>;
     async fn create_voice_call(
         &self,
         caller: UserId,

@@ -234,6 +234,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // Claimed with a lease, so instances sharing the database each dispatch different events.
     let publisher = cluster::spawn_outbox_dispatcher(outbox, event_sender, bus);
     let heartbeat = cluster::spawn_presence_heartbeat(presence_store);
+    let missed_calls = rustchat_http::spawn_missed_call_dispatcher(state.clone());
     let attachment_cleanup = attachment_service.map(spawn_attachment_cleanup);
     let serve_result = axum::serve(
         listener,
@@ -243,6 +244,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     .await;
     publisher.abort();
     heartbeat.abort();
+    missed_calls.abort();
     if let Some(cleanup) = attachment_cleanup {
         cleanup.abort();
     }

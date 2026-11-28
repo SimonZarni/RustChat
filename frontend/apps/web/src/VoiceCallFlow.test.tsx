@@ -8,7 +8,7 @@ configure({ asyncUtilTimeout: 5000 })
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/') })
 
-function setup(incoming: boolean) {
+function setup(incoming: boolean, history = false) {
   class FakeWebSocket {
     static OPEN = 1
     readyState = 1
@@ -36,6 +36,7 @@ function setup(incoming: boolean) {
     if (path === '/api/v1/voice-calls') return json({ calls: pending ? [invitation] : [] })
     if (path === '/api/v1/voice-calls/call-1/response' && init?.method === 'POST') { pending = false; return json({ conversation_id: conversation.id }) }
     if (path === '/api/v1/conversations/conversation-1/voice-calls' && init?.method === 'POST') return json({ id: 'outgoing-1' }, 201)
+    if (path === '/api/v1/conversations/conversation-1/voice-calls') return json({ calls: history ? [{ id: 'old-call', caller_id: 'peer', caller_username: 'alice', status: 'missed', created_at: user.created_at }] : [] })
     if (path === '/api/v1/voice-calls/outgoing-1' && init?.method === 'DELETE') return new Response(null, { status: 204 })
     if (path.endsWith('/messages?limit=50')) return json({ messages: [], next_before: null })
     if (path.endsWith('/members')) return json({ members: [user, { id: 'peer', username: 'alice', created_at: user.created_at }] })
@@ -74,4 +75,9 @@ it('reports a call that is no longer available from a background notification', 
   window.history.replaceState({}, '', '/?voice_call=call-1')
   setup(false)
   expect(await screen.findByText('This call is no longer available.')).toBeInTheDocument()
+})
+
+it('shows call history in the conversation', async () => {
+  setup(false, true)
+  expect(await screen.findByText('Missed voice call')).toBeInTheDocument()
 })

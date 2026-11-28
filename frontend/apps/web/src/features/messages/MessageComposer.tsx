@@ -35,8 +35,11 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
   const [uploads, setUploads] = useState<{ localId: string; attachmentId?: string; name: string; size: number; progress: number; status: 'uploading' | 'ready' | 'failed'; error?: string }[]>([])
   const xhrs = useRef(new Map<string, XMLHttpRequest>())
   const attachmentIds = useRef(new Map<string, string>())
+  const typingCallback = useRef(onTyping)
+  typingCallback.current = onTyping
 
   useEffect(() => () => {
+    typingCallback.current(false)
     for (const xhr of xhrs.current.values()) xhr.abort()
     for (const id of attachmentIds.current.values()) void api(`/api/v1/attachments/${id}`, { method: 'DELETE' }).catch(() => {})
   }, [])
@@ -92,6 +95,7 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
     const content = draft.trim()
     const ready = uploads.filter((item) => item.status === 'ready' && item.attachmentId)
     if (!content && ready.length === 0) return
+    onTyping(false)
     setDraft('')
     try {
       await onSend(content, ready.map((item) => item.attachmentId!))
@@ -126,7 +130,7 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
         onChange={(event) => {
           setDraft(event.target.value)
           writeDraft(key, event.target.value)
-          if (event.target.value.trim()) onTyping(true)
+          onTyping(Boolean(event.target.value.trim()))
         }}
         onBlur={() => onTyping(false)}
         onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }}

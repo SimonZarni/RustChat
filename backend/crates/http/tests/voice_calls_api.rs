@@ -97,6 +97,75 @@ async fn call_push_only_delivers_pending_calls_to_eligible_recipients(pool: PgPo
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn missed_calls_enter_inbox_once_and_appear_in_call_history(pool: PgPool) {
+    use rustchat_application::notifications::NotificationService;
+    use rustchat_infrastructure::postgres::PgNotificationRepository;
+    use std::sync::Arc;
+
+    let api = app(
+        pool.clone(),
+        Options {
+            voice: Some(rustchat_http::VoiceConfig {
+                url: "wss://voice.example.test".into(),
+                api_key: "key".into(),
+                api_secret: "secret".into(),
+            }),
+            ..Options::default()
+        },
+    );
+    let caller = sign_in(&api, "historycaller").await;
+    let recipient = sign_in(&api, "historyrecipient").await;
+    let outsider = sign_in(&api, "historyoutsider").await;
+    let direct = call(
+        &api,
+        Method::POST,
+        "/api/v1/conversations",
+        Some(json!({"type":"direct","username":"historyrecipient"})),
+        Some(&caller),
+    )
+    .await;
+    let conversation = direct.json["conversation"]["id"].as_str().unwrap();
+    let path = format!("/api/v1/conversations/{conversation}/voice-calls");
+    let started = call(&api, Method::POST, &path, None, Some(&caller)).await;
+    let id = Uuid::parse_str(started.json["id"].as_str().unwrap()).unwrap();
+    sqlx::query("UPDATE voice_call_invitations SET created_at=now()-interval '1 minute',expires_at=now()-interval '10 seconds' WHERE id=$1").bind(id).execute(&pool).await.unwrap();
+    let service = NotificationService::new(Arc::new(PgNotificationRepository::new(pool.clone())));
+    assert_eq!(service.materialize_missed_calls().await.unwrap().len(), 1);
+    assert!(service.materialize_missed_calls().await.unwrap().is_empty());
+    let inbox = call(
+        &api,
+        Method::GET,
+        "/api/v1/notifications?limit=50",
+        None,
+        Some(&recipient),
+    )
+    .await;
+    assert_eq!(inbox.json["notifications"][0]["kind"], "missed_call");
+    assert_eq!(
+        inbox.json["notifications"][0]["conversation_id"],
+        conversation
+    );
+    assert_eq!(
+        call(&api, Method::GET, &path, None, Some(&recipient))
+            .await
+            .json["calls"][0]["status"],
+        "missed"
+    );
+    assert_eq!(
+        call(&api, Method::GET, &path, None, Some(&caller))
+            .await
+            .json["calls"][0]["status"],
+        "unanswered"
+    );
+    assert_eq!(
+        call(&api, Method::GET, &path, None, Some(&outsider))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn call_invitations_are_private_expire_and_allow_accept_decline_and_redial(pool: PgPool) {
     let api = app(
         pool.clone(),

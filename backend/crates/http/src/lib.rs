@@ -357,6 +357,34 @@ pub struct NotificationEvent {
     pub occurred_at: time::OffsetDateTime,
 }
 
+/// Materialize missed invitations even if all clients are offline. The database
+/// unique constraint makes concurrent workers on several instances safe.
+pub fn spawn_missed_call_dispatcher(state: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            let Some(service) = state.notifications.as_ref() else {
+                continue;
+            };
+            match service.materialize_missed_calls().await {
+                Ok(items) => {
+                    for (call, user) in items {
+                        state.publish_notification(NotificationEvent {
+                            event_id: call,
+                            recipient_id: user.as_uuid(),
+                            kind: "missed_call".to_owned(),
+                            occurred_at: time::OffsetDateTime::now_utc(),
+                        });
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "could not create missed call notifications"),
+            }
+        }
+    })
+}
+
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/admin/users", get(admin::list_users))
@@ -418,7 +446,7 @@ pub fn router(state: AppState) -> Router {
         .route("/conversations/{conversation_id}", get(conversations::get))
         .route(
             "/conversations/{conversation_id}/voice-calls",
-            post(voice::start_call),
+            get(voice::call_history).post(voice::start_call),
         )
         .route("/voice-calls", get(voice::list_calls))
         .route(

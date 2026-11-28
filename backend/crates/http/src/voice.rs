@@ -26,6 +26,27 @@ pub struct CallsEnvelope {
     calls: Vec<rustchat_application::ports::VoiceCallInvitation>,
 }
 
+#[derive(Serialize)]
+pub struct CallHistoryEnvelope {
+    calls: Vec<rustchat_application::ports::VoiceCallHistory>,
+}
+
+pub async fn call_history(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<CallHistoryEnvelope>, ApiError> {
+    let notifications = state
+        .notifications
+        .as_ref()
+        .ok_or(rustchat_application::error::AppError::VoiceUnavailable)?;
+    Ok(Json(CallHistoryEnvelope {
+        calls: notifications
+            .voice_call_history(auth.user.id, ConversationId::from_uuid(id))
+            .await?,
+    }))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CallResponse {

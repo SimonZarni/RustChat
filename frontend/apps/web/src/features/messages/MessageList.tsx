@@ -8,6 +8,7 @@ import { MessageActions } from './MessageActions'
 import { ReactionChips } from './ReactionControls'
 import { AttachmentPreview, isPreviewable } from './AttachmentPreview'
 import { useDialogs } from '../../components/dialogs-context'
+import type { VoiceHistoryItem } from '../voice/useVoiceHistory'
 
 const GROUPING_WINDOW_MS = 5 * 60 * 1000
 
@@ -15,6 +16,7 @@ type Props = {
   user: User
   title: string
   messages: Message[]
+  voiceHistory?: VoiceHistoryItem[]
   loading: boolean
   olderCursor: number | null
   loadingOlder: boolean
@@ -41,7 +43,7 @@ const countReached = (cursors: Record<string, number>, userId: string, sequence:
 
 export function MessageList({
   user, title, messages, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
-  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, communityId,
+  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, communityId, voiceHistory = [],
 }: Props) {
   const dialogs = useDialogs()
   const [reportStatus, setReportStatus] = useState('')
@@ -59,6 +61,11 @@ export function MessageList({
   // The message last touched keeps its action buttons visible (essential on touch screens).
   const [activeId, setActiveId] = useState<string | null>(null)
   const lastOwnId = [...messages].reverse().find((item) => item.sender_id === user.id && !item.deleted_at)?.id
+  const oldestMessage = messages[0]?.created_at
+  const entries = [
+    ...messages.map((message) => ({ kind: 'message' as const, at: message.created_at, message })),
+    ...voiceHistory.filter((call) => olderCursor === null || !oldestMessage || call.created_at >= oldestMessage).map((call) => ({ kind: 'call' as const, at: call.created_at, call })),
+  ].sort((a, b) => a.at.localeCompare(b.at))
 
   async function downloadAttachment(attachmentId: string) {
     try {
@@ -81,7 +88,7 @@ export function MessageList({
     } else {
       endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
     }
-  }, [messages])
+  }, [messages, voiceHistory])
 
   async function loadOlder() {
     heightBeforePrepend.current = scrollRef.current?.scrollHeight ?? null
@@ -95,11 +102,19 @@ export function MessageList({
       {olderCursor === null && <div className="history-start"><span className="history-line" /><span>THIS IS THE BEGINNING</span><span className="history-line" /></div>}
       {loading
         ? <div className="message-placeholder">Loading messages…</div>
-        : messages.length === 0
+        : entries.length === 0
           ? <div className="message-placeholder"><span className="empty-glyph">◌</span><strong>A fresh conversation</strong><span>Send a message to get things started.</span></div>
-          : messages.map((message, index) => {
+          : entries.map((entry, index) => {
+            if (entry.kind === 'call') {
+              const call = entry.call
+              const who = call.caller_id === user.id ? 'You' : call.caller_username
+              const label = call.status === 'calling' ? 'Voice call started' : call.status === 'answered' ? 'Voice call answered' : call.status === 'declined' ? 'Voice call declined' : call.status === 'missed' ? 'Missed voice call' : 'Voice call unanswered'
+              return <div className="call-history-row" key={`call-${call.id}`}><span aria-hidden="true">☎</span><span><strong>{label}</strong><small>{who} · {timeLabel(call.created_at)}</small></span></div>
+            }
+            const message = entry.message
             const own = message.sender_id === user.id
-            const prior = messages[index - 1]
+            const preceding = entries[index - 1]
+            const prior = preceding?.kind === 'message' ? preceding.message : undefined
             const grouped = prior?.sender_id === message.sender_id && new Date(message.created_at).getTime() - new Date(prior.created_at).getTime() < GROUPING_WINDOW_MS
             const deliveredTo = countReached(deliveryCursors, user.id, message.sequence)
             const readBy = countReached(readCursors, user.id, message.sequence)

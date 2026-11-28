@@ -407,6 +407,42 @@ impl PgNotificationRepository {
 
 #[async_trait]
 impl NotificationRepository for PgNotificationRepository {
+    async fn voice_call_history(
+        &self,
+        user: UserId,
+        conversation: ConversationId,
+    ) -> Result<Vec<rustchat_application::ports::VoiceCallHistory>, AppError> {
+        let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2)")
+            .bind(conversation.as_uuid()).bind(user.as_uuid()).fetch_one(&self.pool).await.map_err(db_error)?;
+        if !allowed {
+            return Err(AppError::NotFound);
+        }
+        let rows = sqlx::query("SELECT c.id,c.caller_id,u.username AS caller_username,c.created_at,CASE WHEN c.caller_id=$2 THEN CASE WHEN EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.response='accepted') THEN 'answered' WHEN EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.response='pending') AND c.ended_at IS NULL AND c.expires_at>clock_timestamp() THEN 'calling' WHEN EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.response='declined') THEN 'declined' ELSE 'unanswered' END ELSE CASE WHEN r.response='accepted' THEN 'answered' WHEN r.response='declined' THEN 'declined' WHEN c.ended_at IS NOT NULL OR c.expires_at<=clock_timestamp() THEN 'missed' ELSE 'calling' END END AS status FROM voice_call_invitations c JOIN users u ON u.id=c.caller_id LEFT JOIN voice_call_recipients r ON r.call_id=c.id AND r.user_id=$2 WHERE c.conversation_id=$1 AND (c.caller_id=$2 OR r.user_id IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=c.caller_id) OR (b.blocker_id=c.caller_id AND b.blocked_id=$2)) ORDER BY c.created_at DESC LIMIT 100")
+            .bind(conversation.as_uuid()).bind(user.as_uuid()).fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(rustchat_application::ports::VoiceCallHistory {
+                    id: row.try_get("id").map_err(db_error)?,
+                    caller_id: row.try_get("caller_id").map_err(db_error)?,
+                    caller_username: row.try_get("caller_username").map_err(db_error)?,
+                    status: row.try_get("status").map_err(db_error)?,
+                    created_at: row.try_get("created_at").map_err(db_error)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn materialize_missed_calls(&self) -> Result<Vec<(Uuid, UserId)>, AppError> {
+        let rows = sqlx::query("INSERT INTO notifications(id,recipient_id,actor_id,kind,source_id,conversation_id,created_at) SELECT gen_random_uuid(),r.user_id,c.caller_id,'missed_call',c.id,c.conversation_id,LEAST(c.expires_at,COALESCE(c.ended_at,c.expires_at)) FROM voice_call_recipients r JOIN voice_call_invitations c ON c.id=r.call_id JOIN conversation_members m ON m.conversation_id=c.conversation_id AND m.user_id=r.user_id JOIN conversation_members caller ON caller.conversation_id=c.conversation_id AND caller.user_id=c.caller_id WHERE r.response IN ('pending','dismissed') AND (c.ended_at IS NOT NULL OR c.expires_at<=clock_timestamp()) AND c.created_at>now()-interval '7 days' AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.recipient_id=r.user_id AND n.kind='missed_call' AND n.source_id=c.id) AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=r.user_id AND b.blocked_id=c.caller_id) OR (b.blocker_id=c.caller_id AND b.blocked_id=r.user_id)) ORDER BY c.created_at LIMIT 200 ON CONFLICT DO NOTHING RETURNING source_id,recipient_id").fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("source_id").map_err(db_error)?,
+                    UserId::from_uuid(row.try_get("recipient_id").map_err(db_error)?),
+                ))
+            })
+            .collect()
+    }
     async fn create_voice_call(
         &self,
         caller: UserId,

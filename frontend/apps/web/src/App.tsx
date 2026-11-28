@@ -21,6 +21,7 @@ import { useTheme } from './lib/useTheme'
 import type { Category, Channel, Conversation, User } from './types'
 import type { VoiceTarget } from './features/voice/VoiceRoomDialog'
 import { useVoiceCalls } from './features/voice/useVoiceCalls'
+import { useVoiceHistory } from './features/voice/useVoiceHistory'
 import { IncomingCallDialog } from './features/voice/IncomingCallDialog'
 import type { Notification as InboxNotification } from './features/notifications/useNotifications'
 const VoiceRoomDialog = lazy(() => import('./features/voice/VoiceRoomDialog').then((module) => ({ default: module.VoiceRoomDialog })))
@@ -67,6 +68,7 @@ function Shell() {
   const refreshNotifications = useCallback(() => { void notifications.refresh().catch(() => {}) }, [notifications.refresh])
   const conversation = useConversation(activeId, socketRef, setError, refreshNotifications)
   const userId = user?.id
+  const voiceHistory = useVoiceHistory(userId, activeId, conversations.some((item) => item.id === activeId))
   const refreshConversations = useCallback(async (selectFirst = false) => {
     if (!userId) return
     const request = ++conversationRequestRef.current
@@ -80,7 +82,9 @@ function Shell() {
     refreshNotifications()
     void refreshConversations().catch((cause: unknown) => setError(errorMessage(cause, 'Could not refresh conversations')))
   }, [refreshNotifications, refreshConversations])
-  const realtime = useRealtime({ user, activeId, socketRef, conversation, communities, onNotification: handleNotification, onVoiceCall: voiceCalls.refresh })
+  const handleVoiceCall = useCallback(() => { void voiceCalls.refresh(); void voiceHistory.refresh() }, [voiceCalls.refresh, voiceHistory.refresh])
+  const presenceConversationIds = useMemo(() => conversations.filter((item) => item.kind === 'direct').map((item) => item.id), [conversations])
+  const realtime = useRealtime({ user, activeId, socketRef, conversation, communities, onNotification: handleNotification, onVoiceCall: handleVoiceCall, presenceConversationIds })
 
   const notificationTargets = useMemo(() => [
     ...conversations.map((item) => ({ id: item.id, label: item.kind === 'direct' ? item.members.filter((memberId) => memberId !== user?.id).map((memberId) => conversation.profiles[memberId]?.username).find(Boolean) ?? 'Direct message' : item.name ?? 'Group conversation' })),
@@ -306,6 +310,7 @@ function Shell() {
       </aside>
       <ChatPanel
         user={user} active={active} hiddenOnMobile={mobileList} connected={realtime.connected} error={error}
+        voiceHistory={voiceHistory.calls}
         onDismissError={() => setError('')} onBack={() => setMobileList(true)} onStart={() => setShowNewConversation(true)}
         onStartVoice={() => void startVoiceCall()}
         startingVoice={startingCall}

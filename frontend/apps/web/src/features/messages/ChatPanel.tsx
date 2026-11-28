@@ -1,7 +1,9 @@
 import type { User } from '../../types'
+import { createPortal } from 'react-dom'
 import { MessageComposer } from './MessageComposer'
 import { MessageList } from './MessageList'
 import type { ConversationState } from './useConversation'
+import type { VoiceHistoryItem } from '../voice/useVoiceHistory'
 
 type Props = {
   user: User
@@ -15,12 +17,13 @@ type Props = {
   onStart: () => void
   onStartVoice: () => void
   startingVoice?: boolean
+  voiceHistory: VoiceHistoryItem[]
   conversation: ConversationState
   typingUserId: string | null
   onTyping: (active: boolean) => void
 }
 
-export function ChatPanel({ user, active, hiddenOnMobile, connected, error, onDismissError, onBack, onStart, onStartVoice, startingVoice, conversation, typingUserId, onTyping }: Props) {
+export function ChatPanel({ user, active, hiddenOnMobile, connected, error, onDismissError, onBack, onStart, onStartVoice, startingVoice, voiceHistory, conversation, typingUserId, onTyping }: Props) {
   return (
     <section className={`chat-panel ${hiddenOnMobile ? 'mobile-hidden' : ''}`}>
       <header className="chat-header">
@@ -39,11 +42,12 @@ export function ChatPanel({ user, active, hiddenOnMobile, connected, error, onDi
           <div className="chat-title"><h2>Your messages</h2><p>A space for thoughtful conversations</p></div>
         )}
       </header>
-      {error && <div className="inline-error" role="alert">{error}<button onClick={onDismissError} aria-label="Dismiss">×</button></div>}
+      {error && createPortal(<div className="inline-error global-error" role="alert">{error}<button onClick={onDismissError} aria-label="Dismiss">×</button></div>, document.body)}
       {active ? (
         <>
           <MessageList
             user={user} title={active.title} messages={conversation.activeMessages} loading={conversation.loading}
+            voiceHistory={voiceHistory}
             olderCursor={conversation.olderCursor} loadingOlder={conversation.loadingOlder} onLoadOlder={conversation.loadOlder}
             profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions}
             readCursors={conversation.readCursors} deliveryCursors={conversation.deliveryCursors} typingUserId={typingUserId}
