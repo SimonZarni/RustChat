@@ -157,6 +157,86 @@ async fn fixture(pool: PgPool) -> Fixture {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn voice_invitation_hints_cross_instances_only_to_recipients(pool: PgPool) {
+    let _guard = ONE_AT_A_TIME.lock().await;
+    let options = || Options {
+        cluster: Some(Uuid::now_v7()),
+        voice: Some(rustchat_http::VoiceConfig {
+            url: "wss://voice.example.test".into(),
+            api_key: "key".into(),
+            api_secret: "secret".into(),
+        }),
+        ..Options::default()
+    };
+    let first = node(pool.clone(), options());
+    let second = node(pool, options());
+    for name in ["ringalice", "ringbobby", "ringoutsider"] {
+        register(&first.router, name).await;
+    }
+    let alice = sign_in_existing(&first.router, "ringalice").await;
+    let bobby = sign_in_existing(&first.router, "ringbobby").await;
+    let outsider = sign_in_existing(&first.router, "ringoutsider").await;
+    let conversation = call(
+        &first.router,
+        Method::POST,
+        "/api/v1/conversations",
+        Some(json!({"type":"direct","username":"ringbobby"})),
+        Some(&alice),
+    )
+    .await;
+    let conversation_id = conversation.json["conversation"]["id"].as_str().unwrap();
+    let first_url = serve(first.router.clone()).await;
+    let second_url = serve(second.router.clone()).await;
+    let mut alice_socket = connect(&first_url, &alice).await;
+    let mut bobby_socket = connect(&second_url, &bobby).await;
+    let mut outsider_socket = connect(&second_url, &outsider).await;
+    let started = call(
+        &first.router,
+        Method::POST,
+        &format!("/api/v1/conversations/{conversation_id}/voice-calls"),
+        None,
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(
+        started.status,
+        axum::http::StatusCode::CREATED,
+        "{:?}",
+        started.json
+    );
+    let call_id = started.json["id"].as_str().unwrap();
+    next_matching(&mut bobby_socket, "incoming call hint", |v| {
+        v["type"] == "notification.created"
+            && v["event_id"] == call_id
+            && v["payload"]["kind"] == "voice_call"
+    })
+    .await;
+    assert!(
+        stays_quiet(
+            &mut outsider_socket,
+            Duration::from_millis(300),
+            |v| v["type"] == "notification.created" && v["payload"]["kind"] == "voice_call"
+        )
+        .await
+    );
+    let response = call(
+        &second.router,
+        Method::POST,
+        &format!("/api/v1/voice-calls/{call_id}/response"),
+        Some(json!({"response":"accepted"})),
+        Some(&bobby),
+    )
+    .await;
+    assert_eq!(response.status, axum::http::StatusCode::OK);
+    next_matching(&mut alice_socket, "call response hint", |v| {
+        v["type"] == "notification.created"
+            && v["event_id"] == call_id
+            && v["payload"]["kind"] == "voice_call"
+    })
+    .await;
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn a_message_sent_on_one_instance_reaches_a_client_on_another_exactly_once(pool: PgPool) {
     let _serial = ONE_AT_A_TIME.lock().await;
     let f = fixture(pool).await;

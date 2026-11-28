@@ -359,6 +359,28 @@ pub struct NotificationRecord {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct VoiceCallInvitation {
+    pub id: uuid::Uuid,
+    pub conversation_id: uuid::Uuid,
+    pub caller_id: uuid::Uuid,
+    pub caller_username: String,
+    pub response: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct VoiceCallProgress {
+    pub pending: i64,
+    pub accepted: i64,
+    pub declined: i64,
+    pub expired: bool,
+    pub ended: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ConversationNotificationPreferences {
     pub conversation_id: uuid::Uuid,
     pub messages_enabled: bool,
@@ -404,6 +426,25 @@ pub trait WebPushDelivery: Send + Sync {
 
 #[async_trait]
 pub trait NotificationRepository: Send + Sync {
+    async fn create_voice_call(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+    ) -> Result<(uuid::Uuid, Vec<UserId>), AppError>;
+    async fn list_voice_calls(&self, user: UserId) -> Result<Vec<VoiceCallInvitation>, AppError>;
+    async fn voice_call_progress(
+        &self,
+        user: UserId,
+        call: uuid::Uuid,
+    ) -> Result<VoiceCallProgress, AppError>;
+    async fn respond_voice_call(
+        &self,
+        user: UserId,
+        call: uuid::Uuid,
+        response: &str,
+    ) -> Result<(ConversationId, UserId), AppError>;
+    async fn end_voice_call(&self, user: UserId, call: uuid::Uuid)
+    -> Result<Vec<UserId>, AppError>;
     async fn list(&self, user: UserId, limit: usize) -> Result<Vec<NotificationRecord>, AppError>;
     async fn unread_count(&self, user: UserId) -> Result<i64, AppError>;
     async fn mark_read(&self, user: UserId, notification: uuid::Uuid) -> Result<(), AppError>;

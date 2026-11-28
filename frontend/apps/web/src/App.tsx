@@ -20,6 +20,8 @@ import { readVerifyEmailToken } from './lib/links'
 import { useTheme } from './lib/useTheme'
 import type { Category, Channel, Conversation, User } from './types'
 import type { VoiceTarget } from './features/voice/VoiceRoomDialog'
+import { useVoiceCalls } from './features/voice/useVoiceCalls'
+import { IncomingCallDialog } from './features/voice/IncomingCallDialog'
 import type { Notification as InboxNotification } from './features/notifications/useNotifications'
 const VoiceRoomDialog = lazy(() => import('./features/voice/VoiceRoomDialog').then((module) => ({ default: module.VoiceRoomDialog })))
 
@@ -47,16 +49,20 @@ function Shell() {
     return messageId || query.get('notifications') === '1' ? { messageId } : null
   })
   const [voiceTarget, setVoiceTarget] = useState<VoiceTarget | null>(null)
+  const [startingCall, setStartingCall] = useState(false)
   const [mobileList, setMobileList] = useState(true)
   const socketRef = useRef<WebSocket | null>(null)
   const conversationRequestRef = useRef(0)
   const navigationRequestRef = useRef(0)
+  const callSessionRef = useRef(0)
+  const startingCallRef = useRef(false)
   const receivedActivityRef = useRef(false)
   const browserClickRef = useRef<(item: InboxNotification | undefined) => void>(() => {})
   const onBrowserClick = useCallback((item: InboxNotification | undefined) => browserClickRef.current(item), [])
 
   const communities = useCommunities(user, setError)
   const notifications = useNotifications(user, setError, onBrowserClick)
+  const voiceCalls = useVoiceCalls(user, setError)
   const refreshNotifications = useCallback(() => { void notifications.refresh().catch(() => {}) }, [notifications.refresh])
   const conversation = useConversation(activeId, socketRef, setError, refreshNotifications)
   const userId = user?.id
@@ -73,7 +79,7 @@ function Shell() {
     refreshNotifications()
     void refreshConversations().catch((cause: unknown) => setError(errorMessage(cause, 'Could not refresh conversations')))
   }, [refreshNotifications, refreshConversations])
-  const realtime = useRealtime({ user, activeId, socketRef, conversation, communities, onNotification: handleNotification })
+  const realtime = useRealtime({ user, activeId, socketRef, conversation, communities, onNotification: handleNotification, onVoiceCall: voiceCalls.refresh })
 
   const notificationTargets = useMemo(() => [
     ...conversations.map((item) => ({ id: item.id, label: item.kind === 'direct' ? item.members.filter((memberId) => memberId !== user?.id).map((memberId) => conversation.profiles[memberId]?.username).find(Boolean) ?? 'Direct message' : item.name ?? 'Group conversation' })),
@@ -172,7 +178,11 @@ function Shell() {
 
   function endSession(notice: string) {
     conversationRequestRef.current += 1; navigationRequestRef.current += 1
+    callSessionRef.current += 1
     receivedActivityRef.current = false
+    const callId = voiceTarget?.callId
+    setVoiceTarget(null)
+    if (callId) void api(`/api/v1/voice-calls/${callId}`, { method: 'DELETE' }).catch(() => {})
     setUser(null); setError(''); setSignedOutNotice(notice)
     setConversations([]); setActiveId(null)
     conversation.reset()
@@ -181,6 +191,9 @@ function Shell() {
   }
 
   async function signOut() {
+    if (voiceTarget?.callId) {
+      try { await api(`/api/v1/voice-calls/${voiceTarget.callId}`, { method: 'DELETE' }) } catch { /* The invitation may already have ended. */ }
+    }
     try { await api('/api/v1/auth/logout', { method: 'POST' }) } catch { /* Clear local state even if the session expired. */ }
     endSession('')
   }
@@ -211,6 +224,28 @@ function Shell() {
     voiceCapable: Boolean(activeConversation && !activeChannel),
     communityId: activeChannel?.community_id,
   } : null
+  const incomingCall = !voiceTarget && !startingCall ? voiceCalls.calls.find((call) => call.response === 'pending') : undefined
+  const busyCalls = voiceTarget ? voiceCalls.calls.filter((call) => call.response === 'pending') : []
+  const missedCalls = voiceCalls.calls.filter((call) => call.response === 'missed')
+
+  async function startVoiceCall() {
+    if (!active || startingCallRef.current || voiceTarget) return
+    startingCallRef.current = true
+    const session = callSessionRef.current
+    setStartingCall(true)
+    try {
+      const result = await api<{ id: string }>(`/api/v1/conversations/${active.id}/voice-calls`, { method: 'POST' })
+      if (session !== callSessionRef.current) { void api(`/api/v1/voice-calls/${result.id}`, { method: 'DELETE' }).catch(() => {}); return }
+      setVoiceTarget({ title: active.title, tokenPath: `/api/v1/conversations/${active.id}/voice-token`, autoJoin: true, callId: result.id })
+    } catch (cause) { setError(errorMessage(cause, 'Could not start call')) }
+    finally { startingCallRef.current = false; setStartingCall(false) }
+  }
+
+  function closeVoice() {
+    const callId = voiceTarget?.callId
+    setVoiceTarget(null)
+    if (callId) void api(`/api/v1/voice-calls/${callId}`, { method: 'DELETE' }).catch(() => {})
+  }
 
   return (
     <main className="workspace">
@@ -230,6 +265,7 @@ function Shell() {
         <button className="notification-entry" aria-label={notifications.unreadCount ? `Notifications, ${notifications.unreadCount} unread` : 'Notifications'} onClick={() => setShowNotifications(true)}><span aria-hidden="true">♧</span><span>Notifications</span>{notifications.unreadCount > 0 && <span className="notification-count">{notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}</span>}</button>
         <button className="notification-entry" onClick={() => setShowNotificationPreferences(true)}><span aria-hidden="true">⚙</span><span>Notification settings</span></button>
         <button className="people-entry" onClick={() => setShowPeople(true)}><span aria-hidden="true">◎</span> Friends &amp; blocked</button>
+        {missedCalls.map((call) => <div className="notification-entry" key={call.id} role="status"><span>Missed call from {call.caller_username}</span><button type="button" onClick={() => void voiceCalls.respond(call, 'dismissed')}>Dismiss</button></div>)}
         <CommunitySection
           state={communities} user={user} activeId={activeId} onOpenConversation={openConversation}
           onClearActive={() => { navigationRequestRef.current += 1; setActiveId(null) }} onChannelDeleted={(id) => setActiveId((current) => current === id ? null : current)} onJoinVoice={(channel) => setVoiceTarget({ title: channel.name, tokenPath: `/api/v1/channels/${channel.id}/voice-token` })} onError={setError}
@@ -250,7 +286,8 @@ function Shell() {
       <ChatPanel
         user={user} active={active} hiddenOnMobile={mobileList} connected={realtime.connected} error={error}
         onDismissError={() => setError('')} onBack={() => setMobileList(true)} onStart={() => setShowNewConversation(true)}
-        onStartVoice={() => { if (active) setVoiceTarget({ title: active.title, tokenPath: `/api/v1/conversations/${active.id}/voice-token` }) }}
+        onStartVoice={() => void startVoiceCall()}
+        startingVoice={startingCall}
         conversation={conversation} typingUserId={realtime.typingUserId} onTyping={realtime.sendTyping}
       />
       {showNewConversation && (
@@ -273,7 +310,8 @@ function Shell() {
         userId={user.id}
         onClose={() => setShowNotificationPreferences(false)} onError={setError}
       />}
-      {voiceTarget && <Suspense fallback={null}><VoiceRoomDialog target={voiceTarget} onClose={() => setVoiceTarget(null)} onError={setError} /></Suspense>}
+      {incomingCall && <IncomingCallDialog key={incomingCall.id} call={incomingCall} onExpire={() => void voiceCalls.refresh()} onAccept={async () => { const session = callSessionRef.current; const conversationId = await voiceCalls.respond(incomingCall, 'accepted'); if (conversationId && session === callSessionRef.current) { void openNotifiedConversation(conversationId, null); setVoiceTarget({ title: incomingCall.caller_username, tokenPath: `/api/v1/conversations/${conversationId}/voice-token`, autoJoin: true }) } }} onDecline={async () => { await voiceCalls.respond(incomingCall, 'declined') }} />}
+      {voiceTarget && <Suspense fallback={null}><VoiceRoomDialog target={voiceTarget} onClose={closeVoice} onError={setError} incomingCalls={busyCalls} onDeclineCall={(call) => void voiceCalls.respond(call, 'declined')} /></Suspense>}
     </main>
   )
 }

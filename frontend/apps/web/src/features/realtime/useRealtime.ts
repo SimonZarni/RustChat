@@ -40,6 +40,7 @@ type Params = {
   conversation: ConversationState
   communities: CommunityState
   onNotification: () => void
+  onVoiceCall?: () => void
 }
 
 /**
@@ -48,14 +49,14 @@ type Params = {
  * events into the conversation and community state. Events are only a
  * low-latency hint; the HTTP history is the source of truth.
  */
-export function useRealtime({ user, activeId, socketRef, conversation, communities, onNotification }: Params) {
+export function useRealtime({ user, activeId, socketRef, conversation, communities, onNotification, onVoiceCall }: Params) {
   const [connected, setConnected] = useState(false)
   const [presence, setPresence] = useState<Record<string, boolean>>({})
   const [typingUserId, setTypingUserId] = useState<string | null>(null)
   const typingExpiryRef = useRef<number | null>(null)
   // The socket effect restarts only when the signed-in user changes, so it reads the latest state through this ref.
-  const latest = useRef({ conversation, communities, userId: user?.id, onNotification })
-  useLayoutEffect(() => { latest.current = { conversation, communities, userId: user?.id, onNotification } })
+  const latest = useRef({ conversation, communities, userId: user?.id, onNotification, onVoiceCall })
+  useLayoutEffect(() => { latest.current = { conversation, communities, userId: user?.id, onNotification, onVoiceCall } })
 
   const userId = user?.id
   useEffect(() => {
@@ -85,7 +86,7 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
         })
         return
       }
-      if (data.type === 'notification.created') { latest.current.onNotification(); return }
+      if (data.type === 'notification.created') { if (payload?.kind === 'voice_call') latest.current.onVoiceCall?.(); else latest.current.onNotification(); return }
       if (data.type === 'delivery_ack' && data.sequence !== undefined && latest.current.userId) {
         convo.applyDeliveryCursor(latest.current.userId, data.sequence)
         return
@@ -134,6 +135,7 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
       socket.onopen = async () => {
         retryDelay = FIRST_RETRY_MS
         setConnected(true)
+        latest.current.onVoiceCall?.()
         if (connectedOnce) latest.current.onNotification()
         connectedOnce = true
         const { conversation: convo, communities: community } = latest.current

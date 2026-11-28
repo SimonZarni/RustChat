@@ -143,6 +143,11 @@ impl IntoResponse for ApiError {
                     "VOICE_UNAVAILABLE",
                     "Voice service is not configured on this server.",
                 ),
+                AppError::VoiceCallConflict => body(
+                    StatusCode::CONFLICT,
+                    "VOICE_CALL_CONFLICT",
+                    "A call is already ringing in this conversation.",
+                ),
                 AppError::CommunityOwnerCannotLeave => body(
                     StatusCode::CONFLICT,
                     "COMMUNITY_OWNER_CANNOT_LEAVE",

@@ -407,6 +407,120 @@ impl PgNotificationRepository {
 
 #[async_trait]
 impl NotificationRepository for PgNotificationRepository {
+    async fn create_voice_call(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+    ) -> Result<(Uuid, Vec<UserId>), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let allowed: Option<Uuid> = sqlx::query_scalar("SELECT c.id FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2 WHERE c.id=$1 AND NOT EXISTS(SELECT 1 FROM community_channels ch WHERE ch.conversation_id=c.id) FOR UPDATE OF c")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        if allowed.is_none() {
+            return Err(AppError::NotFound);
+        }
+        let recipients: Vec<Uuid> = sqlx::query_scalar("SELECT cm.user_id FROM conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=$1 AND cm.user_id<>$2 AND u.deleted_at IS NULL AND u.deactivated_at IS NULL AND u.suspended_at IS NULL AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=cm.user_id) OR (b.blocker_id=cm.user_id AND b.blocked_id=$2)) ORDER BY cm.user_id")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_all(&mut *tx).await.map_err(db_error)?;
+        if recipients.is_empty() {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("UPDATE voice_call_invitations SET ended_at=expires_at WHERE conversation_id=$1 AND ended_at IS NULL AND expires_at<=clock_timestamp()")
+            .bind(conversation.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        let id = Uuid::now_v7();
+        let inserted = sqlx::query("INSERT INTO voice_call_invitations(id,conversation_id,caller_id,created_at,expires_at) VALUES($1,$2,$3,clock_timestamp(),clock_timestamp()+interval '45 seconds') ON CONFLICT DO NOTHING")
+            .bind(id).bind(conversation.as_uuid()).bind(caller.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        if inserted.rows_affected() == 0 {
+            return Err(AppError::VoiceCallConflict);
+        }
+        sqlx::query(
+            "INSERT INTO voice_call_recipients(call_id,user_id) SELECT $1, unnest($2::uuid[])",
+        )
+        .bind(id)
+        .bind(&recipients)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok((id, recipients.into_iter().map(UserId::from_uuid).collect()))
+    }
+
+    async fn list_voice_calls(
+        &self,
+        user: UserId,
+    ) -> Result<Vec<rustchat_application::ports::VoiceCallInvitation>, AppError> {
+        let rows = sqlx::query("SELECT c.id,c.conversation_id,c.caller_id,u.username AS caller_username,c.created_at,c.expires_at,CASE WHEN c.ended_at IS NOT NULL OR c.expires_at<=clock_timestamp() THEN 'missed' ELSE 'pending' END AS response FROM voice_call_recipients r JOIN voice_call_invitations c ON c.id=r.call_id JOIN users u ON u.id=c.caller_id JOIN conversation_members m ON m.conversation_id=c.conversation_id AND m.user_id=r.user_id WHERE r.user_id=$1 AND r.response='pending' AND EXISTS(SELECT 1 FROM conversation_members caller_member WHERE caller_member.conversation_id=c.conversation_id AND caller_member.user_id=c.caller_id) AND c.created_at>now()-interval '7 days' AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=c.caller_id) OR (b.blocker_id=c.caller_id AND b.blocked_id=$1)) ORDER BY c.created_at DESC LIMIT 100")
+            .bind(user.as_uuid()).fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.iter()
+            .map(|r| {
+                Ok(rustchat_application::ports::VoiceCallInvitation {
+                    id: r.try_get("id").map_err(db_error)?,
+                    conversation_id: r.try_get("conversation_id").map_err(db_error)?,
+                    caller_id: r.try_get("caller_id").map_err(db_error)?,
+                    caller_username: r.try_get("caller_username").map_err(db_error)?,
+                    response: r.try_get("response").map_err(db_error)?,
+                    created_at: r.try_get("created_at").map_err(db_error)?,
+                    expires_at: r.try_get("expires_at").map_err(db_error)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn respond_voice_call(
+        &self,
+        user: UserId,
+        call: Uuid,
+        response: &str,
+    ) -> Result<(ConversationId, UserId), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        sqlx::query("SELECT id FROM voice_call_invitations WHERE id=$1 FOR UPDATE")
+            .bind(call)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_error)?
+            .ok_or(AppError::NotFound)?;
+        let row = sqlx::query("UPDATE voice_call_recipients r SET response=$3,responded_at=now() FROM voice_call_invitations c WHERE r.call_id=$1 AND r.user_id=$2 AND r.call_id=c.id AND r.response='pending' AND EXISTS(SELECT 1 FROM conversation_members m WHERE m.conversation_id=c.conversation_id AND m.user_id=$2) AND EXISTS(SELECT 1 FROM conversation_members caller_member WHERE caller_member.conversation_id=c.conversation_id AND caller_member.user_id=c.caller_id) AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=c.caller_id) OR (b.blocker_id=c.caller_id AND b.blocked_id=$2)) AND (($3 IN ('accepted','declined') AND c.ended_at IS NULL AND c.expires_at>clock_timestamp()) OR ($3='dismissed' AND (c.expires_at<=clock_timestamp() OR c.ended_at IS NOT NULL))) RETURNING c.conversation_id,c.caller_id")
+            .bind(call).bind(user.as_uuid()).bind(response).fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
+        if response == "declined" {
+            sqlx::query("UPDATE voice_call_invitations SET ended_at=now() WHERE id=$1 AND ended_at IS NULL AND NOT EXISTS(SELECT 1 FROM voice_call_recipients WHERE call_id=$1 AND response IN ('pending','accepted'))").bind(call).execute(&mut *tx).await.map_err(db_error)?;
+        }
+        let result = (
+            ConversationId::from_uuid(row.try_get("conversation_id").map_err(db_error)?),
+            UserId::from_uuid(row.try_get("caller_id").map_err(db_error)?),
+        );
+        tx.commit().await.map_err(db_error)?;
+        Ok(result)
+    }
+
+    async fn voice_call_progress(
+        &self,
+        user: UserId,
+        call: Uuid,
+    ) -> Result<rustchat_application::ports::VoiceCallProgress, AppError> {
+        let row = sqlx::query("SELECT count(*) FILTER (WHERE r.response='pending')::bigint AS pending,count(*) FILTER (WHERE r.response='accepted')::bigint AS accepted,count(*) FILTER (WHERE r.response='declined')::bigint AS declined,c.expires_at<=clock_timestamp() AS expired,c.ended_at IS NOT NULL AS ended FROM voice_call_invitations c JOIN voice_call_recipients r ON r.call_id=c.id JOIN conversation_members m ON m.conversation_id=c.conversation_id AND m.user_id=$2 WHERE c.id=$1 AND c.caller_id=$2 GROUP BY c.id")
+            .bind(call).bind(user.as_uuid()).fetch_optional(&self.pool).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
+        Ok(rustchat_application::ports::VoiceCallProgress {
+            pending: row.try_get("pending").map_err(db_error)?,
+            accepted: row.try_get("accepted").map_err(db_error)?,
+            declined: row.try_get("declined").map_err(db_error)?,
+            expired: row.try_get("expired").map_err(db_error)?,
+            ended: row.try_get("ended").map_err(db_error)?,
+        })
+    }
+
+    async fn end_voice_call(&self, user: UserId, call: Uuid) -> Result<Vec<UserId>, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let result = sqlx::query("UPDATE voice_call_invitations SET ended_at=now() WHERE id=$1 AND caller_id=$2 AND ended_at IS NULL AND expires_at>clock_timestamp()").bind(call).bind(user.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        let recipients: Vec<Uuid> =
+            sqlx::query_scalar("SELECT user_id FROM voice_call_recipients WHERE call_id=$1")
+                .bind(call)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(recipients.into_iter().map(UserId::from_uuid).collect())
+    }
     async fn list(&self, user: UserId, limit: usize) -> Result<Vec<NotificationRecord>, AppError> {
         let rows=sqlx::query("SELECT n.id,n.kind,n.actor_id,u.username AS actor_username,n.conversation_id,n.message_id,COALESCE(n.community_id,ch.community_id) AS community_id,n.event_type,n.created_at,n.read_at FROM notifications n LEFT JOIN users u ON u.id=n.actor_id LEFT JOIN community_channels ch ON ch.conversation_id=n.conversation_id AND EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id=ch.community_id AND cm.user_id=$1) WHERE n.recipient_id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=n.actor_id) OR (b.blocker_id=n.actor_id AND b.blocked_id=$1)) ORDER BY n.created_at DESC,n.id DESC LIMIT $2")
             .bind(user.as_uuid()).bind(i64::try_from(limit.clamp(1,100)).unwrap_or(100)).fetch_all(&self.pool).await.map_err(db_error)?;

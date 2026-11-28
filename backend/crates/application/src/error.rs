@@ -85,6 +85,8 @@ pub enum AppError {
     WebPushSubscriptionLimit,
     #[error("voice service is not configured")]
     VoiceUnavailable,
+    #[error("a voice call is already ringing in this conversation")]
+    VoiceCallConflict,
     #[error("delivery cursor cannot exceed the latest conversation sequence")]
     InvalidDeliveryCursor,
     #[error("reaction request is invalid")]

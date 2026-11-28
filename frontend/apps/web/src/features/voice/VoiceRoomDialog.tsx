@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Participant, Room, RoomEvent, Track } from 'livekit-client'
 import { Dialog } from '../../components/Dialog'
 import { api, errorMessage } from '../../lib/api'
+import type { VoiceInvitation } from './useVoiceCalls'
 
 type VoiceToken = { url: string; token: string; expires_at: number }
-export type VoiceTarget = { title: string; tokenPath: string }
+export type VoiceTarget = { title: string; tokenPath: string; autoJoin?: boolean; callId?: string }
 
-export function VoiceRoomDialog({ target, onClose, onError }: { target: VoiceTarget; onClose: () => void; onError: (message: string) => void }) {
+export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], onDeclineCall }: { target: VoiceTarget; onClose: () => void; onError: (message: string) => void; incomingCalls?: VoiceInvitation[]; onDeclineCall?: (call: VoiceInvitation) => void }) {
   const [room, setRoom] = useState<Room | null>(null)
   const [participants, setParticipants] = useState<Participant[]>([])
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
@@ -19,7 +20,12 @@ export function VoiceRoomDialog({ target, onClose, onError }: { target: VoiceTar
   const [connectionError, setConnectionError] = useState('')
   const [connectionStatus, setConnectionStatus] = useState('Connected')
   const [connectionQuality, setConnectionQuality] = useState('Unknown')
+  const [callProgress, setCallProgress] = useState<{ pending: number; accepted: number; declined: number; expired: boolean; ended: boolean } | null>(null)
   const audioRef = useRef<HTMLDivElement>(null)
+  const autoJoinStarted = useRef(false)
+  const mounted = useRef(true)
+
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
   useEffect(() => {
     if (!room) return
@@ -65,30 +71,49 @@ export function VoiceRoomDialog({ target, onClose, onError }: { target: VoiceTar
 
   useEffect(() => () => { room?.disconnect() }, [room])
 
-  async function connect() {
+  const connect = useCallback(async () => {
     if (connecting || room) return
     setConnecting(true)
     setConnectionError('')
     let nextRoom: Room | null = null
     try {
       const credentials = await api<VoiceToken>(target.tokenPath, { method: 'POST' })
+      if (!mounted.current) return
       nextRoom = new Room({ adaptiveStream: true, dynacast: true })
       await nextRoom.connect(credentials.url, credentials.token)
+      if (!mounted.current) { nextRoom.disconnect(); return }
       setRoom(nextRoom)
       setConnectionStatus('Connected')
       setConnectionQuality(String(nextRoom.localParticipant.connectionQuality))
-      const inputs = await navigator.mediaDevices.enumerateDevices()
-      setDevices(inputs.filter((device) => device.kind === 'audioinput'))
-      setOutputs(inputs.filter((device) => device.kind === 'audiooutput'))
-      setActiveDevice(nextRoom.getActiveDevice('audioinput') ?? '')
-      setActiveOutput(nextRoom.getActiveDevice('audiooutput') ?? '')
+      try {
+        const inputs = await navigator.mediaDevices.enumerateDevices()
+        if (!mounted.current) { nextRoom.disconnect(); return }
+        setDevices(inputs.filter((device) => device.kind === 'audioinput'))
+        setOutputs(inputs.filter((device) => device.kind === 'audiooutput'))
+        setActiveDevice(nextRoom.getActiveDevice('audioinput') ?? '')
+        setActiveOutput(nextRoom.getActiveDevice('audiooutput') ?? '')
+      } catch { /* Device labels are optional; the connected room remains usable. */ }
     } catch (cause) {
       nextRoom?.disconnect()
+      if (!mounted.current) return
       const message = errorMessage(cause, 'Could not join voice')
       setConnectionError(message)
       onError(message)
-    } finally { setConnecting(false) }
-  }
+    } finally { if (mounted.current) setConnecting(false) }
+  }, [connecting, room, target.tokenPath, onError])
+
+  useEffect(() => {
+    if (target.autoJoin && !autoJoinStarted.current) { autoJoinStarted.current = true; void connect() }
+  }, [target.autoJoin, connect])
+
+  useEffect(() => {
+    if (!target.callId) return
+    let alive = true
+    const refresh = () => { void api<NonNullable<typeof callProgress>>(`/api/v1/voice-calls/${target.callId}`).then((result) => { if (alive) setCallProgress(result) }).catch(() => {}) }
+    refresh()
+    const timer = window.setInterval(refresh, 3000)
+    return () => { alive = false; window.clearInterval(timer) }
+  }, [target.callId])
 
   async function toggleMicrophone() {
     if (!room) return
@@ -142,6 +167,8 @@ export function VoiceRoomDialog({ target, onClose, onError }: { target: VoiceTar
       <div className="voice-room">
         <p className="eyebrow">VOICE CHANNEL</p>
         <h2 id="voice-room-title">{target.title}</h2>
+        {incomingCalls.map((call) => <div key={call.id} role="status"><p>{call.caller_username} is calling. Leave this call to answer.</p><button type="button" onClick={() => onDeclineCall?.(call)}>Decline incoming call</button></div>)}
+        {target.callId && <p role="status">{!callProgress ? 'Calling…' : callProgress.accepted > 0 ? `${callProgress.accepted} accepted the call` : callProgress.ended && callProgress.declined > 0 ? 'Call declined' : callProgress.expired ? 'No answer' : 'Calling…'}</p>}
         <p className="muted">{room ? `${connectionStatus} · Connection quality: ${connectionQuality.toLowerCase()}` : 'Join with your microphone muted. You can unmute when you are ready.'}</p>
         {!room ? (
           <button className="primary-button" disabled={connecting} onClick={() => void connect()}>{connecting ? 'Connecting…' : 'Join voice'}</button>

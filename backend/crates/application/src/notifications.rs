@@ -16,6 +16,48 @@ pub struct NotificationService {
 }
 
 impl NotificationService {
+    pub async fn create_voice_call(
+        &self,
+        caller: UserId,
+        conversation: rustchat_domain::identity::ConversationId,
+    ) -> Result<(Uuid, Vec<UserId>), AppError> {
+        self.repository
+            .create_voice_call(caller, conversation)
+            .await
+    }
+
+    pub async fn voice_calls(
+        &self,
+        user: UserId,
+    ) -> Result<Vec<crate::ports::VoiceCallInvitation>, AppError> {
+        self.repository.list_voice_calls(user).await
+    }
+
+    pub async fn voice_call_progress(
+        &self,
+        user: UserId,
+        call: Uuid,
+    ) -> Result<crate::ports::VoiceCallProgress, AppError> {
+        self.repository.voice_call_progress(user, call).await
+    }
+
+    pub async fn respond_voice_call(
+        &self,
+        user: UserId,
+        call: Uuid,
+        response: &str,
+    ) -> Result<(rustchat_domain::identity::ConversationId, UserId), AppError> {
+        if !matches!(response, "accepted" | "declined" | "dismissed") {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        self.repository
+            .respond_voice_call(user, call, response)
+            .await
+    }
+
+    pub async fn end_voice_call(&self, user: UserId, call: Uuid) -> Result<Vec<UserId>, AppError> {
+        self.repository.end_voice_call(user, call).await
+    }
     pub fn new(repository: Arc<dyn NotificationRepository>) -> Self {
         Self {
             repository,

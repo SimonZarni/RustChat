@@ -417,6 +417,16 @@ pub fn router(state: AppState) -> Router {
         .route("/blocks/{user_id}", delete(social::unblock))
         .route("/conversations/{conversation_id}", get(conversations::get))
         .route(
+            "/conversations/{conversation_id}/voice-calls",
+            post(voice::start_call),
+        )
+        .route("/voice-calls", get(voice::list_calls))
+        .route(
+            "/voice-calls/{call_id}",
+            get(voice::call_progress).delete(voice::end_call),
+        )
+        .route("/voice-calls/{call_id}/response", post(voice::respond_call))
+        .route(
             "/conversations/{conversation_id}/notification-preferences",
             get(conversations::notification_preferences)
                 .put(conversations::set_notification_preferences),

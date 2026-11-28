@@ -89,13 +89,14 @@ fn classify(method: &axum::http::Method, route: &str) -> ApiOperation {
         if route.ends_with("/messages") {
             return ApiOperation::SendMessage;
         }
-        const CREATES: [&str; 6] = [
+        const CREATES: [&str; 7] = [
             "/conversations",
             "/communities",
             "/channels",
             "/categories",
             "/roles",
             "/invites",
+            "/voice-calls",
         ];
         if CREATES.iter().any(|suffix| route.ends_with(suffix)) {
             return ApiOperation::Create;

@@ -52,4 +52,21 @@ describe('Dialog', () => {
     fireEvent.mouseDown(screen.getByRole('dialog').parentElement!)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
+
+  it('routes focus trapping and Escape only to the topmost dialog', () => {
+    function Nested() {
+      const [outer, setOuter] = useState(true)
+      const [inner, setInner] = useState(false)
+      return <>{outer && <Dialog titleId="outer-title" onClose={() => setOuter(false)}><h2 id="outer-title">Outer</h2><button onClick={() => setInner(true)}>Open incoming call</button></Dialog>}{inner && <Dialog titleId="inner-title" onClose={() => setInner(false)}><h2 id="inner-title">Incoming call</h2><button>Accept</button></Dialog>}</>
+    }
+    render(<Nested />)
+    const opener = screen.getByRole('button', { name: 'Open incoming call' })
+    opener.focus(); fireEvent.click(opener)
+    const inner = screen.getByRole('dialog', { name: 'Incoming call' })
+    expect(inner.contains(document.activeElement)).toBe(true)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Incoming call' })).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Outer' })).toBeInTheDocument()
+    expect(opener).toHaveFocus()
+  })
 })

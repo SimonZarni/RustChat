@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const openDialogs: HTMLElement[] = []
 
 type DialogProps = {
   titleId: string
@@ -27,6 +28,7 @@ export function Dialog({ titleId, closeLabel = 'Close', onClose, closeOnBackdrop
   useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
+    openDialogs.push(dialog)
     const previousFocus = opener
     const getFocusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
       .filter((element) => element.getAttribute('aria-hidden') !== 'true')
@@ -35,6 +37,7 @@ export function Dialog({ titleId, closeLabel = 'Close', onClose, closeOnBackdrop
       ?? getFocusable()[0]
     initialFocus?.focus()
     function keepFocusInside(event: KeyboardEvent) {
+      if (openDialogs.at(-1) !== dialog) return
       if (event.key !== 'Tab') return
       const elements = getFocusable()
       const first = elements[0]
@@ -49,13 +52,16 @@ export function Dialog({ titleId, closeLabel = 'Close', onClose, closeOnBackdrop
     document.addEventListener('keydown', keepFocusInside)
     return () => {
       document.removeEventListener('keydown', keepFocusInside)
-      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus()
+      const wasTop = openDialogs.at(-1) === dialog
+      const index = openDialogs.lastIndexOf(dialog)
+      if (index >= 0) openDialogs.splice(index, 1)
+      if (wasTop && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus()
     }
   }, [opener])
 
   useEffect(() => {
     function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === 'Escape') onCloseRef.current()
+      if (event.key === 'Escape' && openDialogs.at(-1) === dialogRef.current) onCloseRef.current()
     }
     window.addEventListener('keydown', closeOnEscape)
     return () => window.removeEventListener('keydown', closeOnEscape)

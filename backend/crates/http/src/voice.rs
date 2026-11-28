@@ -10,11 +10,131 @@ use rustchat_domain::{
     conversation::ConversationKind,
     identity::{ChannelId, ConversationId},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use uuid::Uuid;
 
 use crate::{ApiError, AppState, auth::AuthUser};
+
+#[derive(Serialize)]
+pub struct CallStarted {
+    id: Uuid,
+}
+
+#[derive(Serialize)]
+pub struct CallsEnvelope {
+    calls: Vec<rustchat_application::ports::VoiceCallInvitation>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallResponse {
+    response: String,
+}
+
+#[derive(Serialize)]
+pub struct CallResponseResult {
+    conversation_id: Uuid,
+}
+
+fn signal_call(state: &AppState, recipient: rustchat_domain::identity::UserId, call: Uuid) {
+    state.publish_notification(crate::NotificationEvent {
+        event_id: call,
+        recipient_id: recipient.as_uuid(),
+        kind: "voice_call".to_owned(),
+        occurred_at: time::OffsetDateTime::now_utc(),
+    });
+}
+
+pub async fn start_call(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<(axum::http::StatusCode, Json<CallStarted>), ApiError> {
+    if state.voice.is_none() {
+        return Err(rustchat_application::error::AppError::VoiceUnavailable.into());
+    }
+    let notifications = state
+        .notifications
+        .as_ref()
+        .ok_or(rustchat_application::error::AppError::VoiceUnavailable)?;
+    let (call, recipients) = notifications
+        .create_voice_call(auth.user.id, ConversationId::from_uuid(id))
+        .await?;
+    for recipient in recipients {
+        signal_call(&state, recipient, call);
+    }
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(CallStarted { id: call }),
+    ))
+}
+
+pub async fn list_calls(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+) -> Result<Json<CallsEnvelope>, ApiError> {
+    let notifications = state
+        .notifications
+        .as_ref()
+        .ok_or(rustchat_application::error::AppError::VoiceUnavailable)?;
+    Ok(Json(CallsEnvelope {
+        calls: notifications.voice_calls(auth.user.id).await?,
+    }))
+}
+
+pub async fn call_progress(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<rustchat_application::ports::VoiceCallProgress>, ApiError> {
+    let notifications = state
+        .notifications
+        .as_ref()
+        .ok_or(rustchat_application::error::AppError::VoiceUnavailable)?;
+    Ok(Json(
+        notifications.voice_call_progress(auth.user.id, id).await?,
+    ))
+}
+
+pub async fn respond_call(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(id): Path<Uuid>,
+    crate::auth::ApiJson(body): crate::auth::ApiJson<CallResponse>,
+) -> Result<Json<CallResponseResult>, ApiError> {
+    if body.response == "accepted" && state.voice.is_none() {
+        return Err(rustchat_application::error::AppError::VoiceUnavailable.into());
+    }
+    let notifications = state
+        .notifications
+        .as_ref()
+        .ok_or(rustchat_application::error::AppError::VoiceUnavailable)?;
+    let (conversation, caller) = notifications
+        .respond_voice_call(auth.user.id, id, &body.response)
+        .await?;
+    signal_call(&state, caller, id);
+    signal_call(&state, auth.user.id, id);
+    Ok(Json(CallResponseResult {
+        conversation_id: conversation.as_uuid(),
+    }))
+}
+
+pub async fn end_call(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(id): Path<Uuid>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let notifications = state
+        .notifications
+        .as_ref()
+        .ok_or(rustchat_application::error::AppError::VoiceUnavailable)?;
+    let recipients = notifications.end_voice_call(auth.user.id, id).await?;
+    for recipient in recipients {
+        signal_call(&state, recipient, id);
+    }
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
 
 #[derive(Serialize)]
 struct TokenClaims<'a> {
@@ -86,6 +206,20 @@ pub async fn conversation_token(
     if conversation.kind != ConversationKind::Direct && conversation.kind != ConversationKind::Group
     {
         return Err(rustchat_application::error::AppError::NotFound.into());
+    }
+    if conversation.kind == ConversationKind::Direct {
+        let peer = conversation
+            .members
+            .iter()
+            .find(|member| **member != auth.user.id)
+            .ok_or(rustchat_application::error::AppError::NotFound)?;
+        if !state
+            .conversations
+            .share_conversation(auth.user.id, *peer)
+            .await?
+        {
+            return Err(rustchat_application::error::AppError::NotFound.into());
+        }
     }
     for community in state.communities.list(auth.user.id).await? {
         if state
