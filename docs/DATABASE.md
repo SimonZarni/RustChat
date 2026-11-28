@@ -127,6 +127,8 @@ Messages may reference a parent message for replies. The composite foreign key b
 
 **`web_push_subscriptions`** (migration `0034_web_push_subscriptions.sql`) stores private push-service endpoints and browser encryption keys for authenticated devices. The API never returns these values; entries are owner-scoped and capped at ten per account.
 
+**`voice_call_participants` and call audio columns** (migration `0042_voice_call_audio_lifecycle.sql`) add `connected_at` and `audio_ended_at` to `voice_call_invitations`, plus one row per participant (`joined_at`, `left_at`) fed by signed LiveKit webhooks. `ended_at` still means the invitation ended (cancelled, declined by everyone, expired) and is not the audio end time. A check keeps `audio_ended_at >= connected_at`, and `voice_call_history_idx` on `(conversation_id, created_at DESC, id DESC)` supports keyset paging of call history.
+
 Community event notifications store a community and constrained event type (`member_joined`, `member_left`, `member_removed`, `channel_created`, `channel_updated`, or `channel_deleted`); they are created for enabled current members other than the event actor.
 
 ## 5. Relationships (conceptual)

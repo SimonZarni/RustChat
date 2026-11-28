@@ -8,7 +8,7 @@ configure({ asyncUtilTimeout: 5000 })
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/') })
 
-function setup(incoming: boolean, history = false) {
+function setup(incoming: boolean, history = false, historyCalls?: unknown[], nextCursor: string | null = null) {
   class FakeWebSocket {
     static OPEN = 1
     readyState = 1
@@ -36,7 +36,8 @@ function setup(incoming: boolean, history = false) {
     if (path === '/api/v1/voice-calls') return json({ calls: pending ? [invitation] : [] })
     if (path === '/api/v1/voice-calls/call-1/response' && init?.method === 'POST') { pending = false; return json({ conversation_id: conversation.id }) }
     if (path === '/api/v1/conversations/conversation-1/voice-calls' && init?.method === 'POST') return json({ id: 'outgoing-1' }, 201)
-    if (path === '/api/v1/conversations/conversation-1/voice-calls') return json({ calls: history ? [{ id: 'old-call', caller_id: 'peer', caller_username: 'alice', status: 'missed', created_at: user.created_at }] : [] })
+    if (path === '/api/v1/conversations/conversation-1/voice-calls?limit=50') return json({ next_cursor: nextCursor, calls: historyCalls ?? (history ? [{ id: 'old-call', caller_id: 'peer', caller_username: 'alice', status: 'missed', created_at: user.created_at }] : []) })
+    if (path.startsWith('/api/v1/conversations/conversation-1/voice-calls?limit=50&before=')) return json({ calls: [{ id: 'earlier-call', caller_id: 'me', caller_username: 'bobby', status: 'declined', created_at: '2026-11-27T00:00:00Z' }], next_cursor: null })
     if (path === '/api/v1/voice-calls/outgoing-1' && init?.method === 'DELETE') return new Response(null, { status: 204 })
     if (path.endsWith('/messages?limit=50')) return json({ messages: [], next_before: null })
     if (path.endsWith('/members')) return json({ members: [user, { id: 'peer', username: 'alice', created_at: user.created_at }] })
@@ -80,4 +81,20 @@ it('reports a call that is no longer available from a background notification', 
 it('shows call history in the conversation', async () => {
   setup(false, true)
   expect(await screen.findByText('Missed voice call')).toBeInTheDocument()
+})
+
+it('shows call duration, group outcome and loads earlier calls', async () => {
+  setup(false, false, [{
+    id: 'long-call', caller_id: 'peer', caller_username: 'alice', status: 'answered', created_at: '2026-11-28T00:00:00Z', connected_at: '2026-11-28T00:00:20Z', duration_secs: 252,
+    outcome: { recipients: 4, accepted: [{ user_id: 'u1', username: 'bo' }, { user_id: 'u2', username: 'cy' }], declined: 1, no_answer: 1 },
+  }, {
+    id: 'unknown-length', caller_id: 'peer', caller_username: 'alice', status: 'answered', created_at: '2026-11-27T12:00:00Z', duration_secs: null,
+  }], 'cursor-2')
+  expect(await screen.findByText(/4m 12s/)).toBeInTheDocument()
+  expect(screen.getByText("2 accepted · 1 declined · 1 didn't answer")).toBeInTheDocument()
+  // A call whose audio session is not known to have ended shows no duration.
+  expect(screen.getAllByText(/alice ·/)).toHaveLength(2)
+  fireEvent.click(await screen.findByRole('button', { name: 'Load earlier calls' }))
+  expect(await screen.findByText('Voice call declined')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Load earlier calls' })).not.toBeInTheDocument()
 })

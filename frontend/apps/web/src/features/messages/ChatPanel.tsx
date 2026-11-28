@@ -18,12 +18,15 @@ type Props = {
   onStartVoice: () => void
   startingVoice?: boolean
   voiceHistory: VoiceHistoryItem[]
+  hasMoreCalls?: boolean
+  loadingOlderCalls?: boolean
+  onLoadOlderCalls?: () => void
   conversation: ConversationState
   typingUserId: string | null
   onTyping: (active: boolean) => void
 }
 
-export function ChatPanel({ user, active, hiddenOnMobile, connected, error, onDismissError, onBack, onStart, onStartVoice, startingVoice, voiceHistory, conversation, typingUserId, onTyping }: Props) {
+export function ChatPanel({ user, active, hiddenOnMobile, connected, error, onDismissError, onBack, onStart, onStartVoice, startingVoice, voiceHistory, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls, conversation, typingUserId, onTyping }: Props) {
   return (
     <section className={`chat-panel ${hiddenOnMobile ? 'mobile-hidden' : ''}`}>
       <header className="chat-header">
@@ -48,6 +51,9 @@ export function ChatPanel({ user, active, hiddenOnMobile, connected, error, onDi
           <MessageList
             user={user} title={active.title} messages={conversation.activeMessages} loading={conversation.loading}
             voiceHistory={voiceHistory}
+            hasMoreCalls={hasMoreCalls}
+            loadingOlderCalls={loadingOlderCalls}
+            onLoadOlderCalls={onLoadOlderCalls}
             olderCursor={conversation.olderCursor} loadingOlder={conversation.loadingOlder} onLoadOlder={conversation.loadOlder}
             profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions}
             readCursors={conversation.readCursors} deliveryCursors={conversation.deliveryCursors} typingUserId={typingUserId}

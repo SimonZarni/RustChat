@@ -677,6 +677,12 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
         .nest("/api/v1", api)
+        // Server-to-server: authenticated by a signed body digest, not a
+        // browser session, so it sits outside the cookie/Origin middleware.
+        .route(
+            "/webhooks/livekit",
+            post(voice::livekit_webhook).layer(DefaultBodyLimit::max(voice::MAX_WEBHOOK_BYTES)),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             collect_http_metrics,

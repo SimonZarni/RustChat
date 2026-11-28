@@ -310,7 +310,7 @@ function Shell() {
       </aside>
       <ChatPanel
         user={user} active={active} hiddenOnMobile={mobileList} connected={realtime.connected} error={error}
-        voiceHistory={voiceHistory.calls}
+        voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
         onDismissError={() => setError('')} onBack={() => setMobileList(true)} onStart={() => setShowNewConversation(true)}
         onStartVoice={() => void startVoiceCall()}
         startingVoice={startingCall}

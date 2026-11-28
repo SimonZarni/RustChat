@@ -411,25 +411,143 @@ impl NotificationRepository for PgNotificationRepository {
         &self,
         user: UserId,
         conversation: ConversationId,
-    ) -> Result<Vec<rustchat_application::ports::VoiceCallHistory>, AppError> {
+        before: Option<(OffsetDateTime, Uuid)>,
+        limit: usize,
+    ) -> Result<rustchat_application::ports::VoiceCallHistoryPage, AppError> {
+        use rustchat_application::ports::{
+            VoiceCallHistory, VoiceCallHistoryPage, VoiceCallOutcome, VoiceCallParticipant,
+        };
         let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2)")
             .bind(conversation.as_uuid()).bind(user.as_uuid()).fetch_one(&self.pool).await.map_err(db_error)?;
         if !allowed {
             return Err(AppError::NotFound);
         }
-        let rows = sqlx::query("SELECT c.id,c.caller_id,u.username AS caller_username,c.created_at,CASE WHEN c.caller_id=$2 THEN CASE WHEN EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.response='accepted') THEN 'answered' WHEN EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.response='pending') AND c.ended_at IS NULL AND c.expires_at>clock_timestamp() THEN 'calling' WHEN EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.response='declined') THEN 'declined' ELSE 'unanswered' END ELSE CASE WHEN r.response='accepted' THEN 'answered' WHEN r.response='declined' THEN 'declined' WHEN c.ended_at IS NOT NULL OR c.expires_at<=clock_timestamp() THEN 'missed' ELSE 'calling' END END AS status FROM voice_call_invitations c JOIN users u ON u.id=c.caller_id LEFT JOIN voice_call_recipients r ON r.call_id=c.id AND r.user_id=$2 WHERE c.conversation_id=$1 AND (c.caller_id=$2 OR r.user_id IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=c.caller_id) OR (b.blocker_id=c.caller_id AND b.blocked_id=$2)) ORDER BY c.created_at DESC LIMIT 100")
-            .bind(conversation.as_uuid()).bind(user.as_uuid()).fetch_all(&self.pool).await.map_err(db_error)?;
-        rows.into_iter()
-            .map(|row| {
-                Ok(rustchat_application::ports::VoiceCallHistory {
-                    id: row.try_get("id").map_err(db_error)?,
-                    caller_id: row.try_get("caller_id").map_err(db_error)?,
-                    caller_username: row.try_get("caller_username").map_err(db_error)?,
-                    status: row.try_get("status").map_err(db_error)?,
-                    created_at: row.try_get("created_at").map_err(db_error)?,
-                })
+        let take = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+        // Keyset paging on (created_at, id): rows newer than the cursor never
+        // shift older pages, so new calls cannot duplicate or skip entries.
+        let rows = sqlx::query("SELECT c.id,c.caller_id,u.username AS caller_username,c.created_at,c.connected_at,c.audio_ended_at,CASE WHEN c.caller_id=$2 THEN CASE WHEN EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.response='accepted') THEN 'answered' WHEN EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.response='pending') AND c.ended_at IS NULL AND c.expires_at>clock_timestamp() THEN 'calling' WHEN EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.response='declined') THEN 'declined' ELSE 'unanswered' END ELSE CASE WHEN r.response='accepted' THEN 'answered' WHEN r.response='declined' THEN 'declined' WHEN c.ended_at IS NOT NULL OR c.expires_at<=clock_timestamp() THEN 'missed' ELSE 'calling' END END AS status FROM voice_call_invitations c JOIN users u ON u.id=c.caller_id LEFT JOIN voice_call_recipients r ON r.call_id=c.id AND r.user_id=$2 WHERE c.conversation_id=$1 AND (c.caller_id=$2 OR r.user_id IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=c.caller_id) OR (b.blocker_id=c.caller_id AND b.blocked_id=$2)) AND ($3::timestamptz IS NULL OR (c.created_at,c.id)<($3,$4)) ORDER BY c.created_at DESC,c.id DESC LIMIT $5")
+            .bind(conversation.as_uuid()).bind(user.as_uuid())
+            .bind(before.map(|(at, _)| at)).bind(before.map(|(_, id)| id)).bind(take)
+            .fetch_all(&self.pool).await.map_err(db_error)?;
+        let has_more = rows.len() > limit;
+        let rows = &rows[..rows.len().min(limit)];
+        let ids: Vec<Uuid> = rows
+            .iter()
+            .map(|row| row.try_get("id").map_err(db_error))
+            .collect::<Result<_, _>>()?;
+        // Recipient details are limited to current members the viewer has no
+        // block relationship with, in either direction.
+        let recipients = sqlx::query("SELECT r.call_id,r.user_id,u.username,r.response FROM voice_call_recipients r JOIN users u ON u.id=r.user_id JOIN conversation_members m ON m.conversation_id=$2 AND m.user_id=r.user_id WHERE r.call_id=ANY($1) AND u.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$3 AND b.blocked_id=r.user_id) OR (b.blocker_id=r.user_id AND b.blocked_id=$3)) ORDER BY u.username,r.user_id")
+            .bind(&ids).bind(conversation.as_uuid()).bind(user.as_uuid())
+            .fetch_all(&self.pool).await.map_err(db_error)?;
+        let mut outcomes: std::collections::HashMap<Uuid, VoiceCallOutcome> =
+            std::collections::HashMap::new();
+        for row in recipients {
+            let call: Uuid = row.try_get("call_id").map_err(db_error)?;
+            let response: String = row.try_get("response").map_err(db_error)?;
+            let outcome = outcomes.entry(call).or_insert(VoiceCallOutcome {
+                recipients: 0,
+                accepted: Vec::new(),
+                declined: 0,
+                no_answer: 0,
+            });
+            outcome.recipients += 1;
+            match response.as_str() {
+                "accepted" => outcome.accepted.push(VoiceCallParticipant {
+                    user_id: row.try_get("user_id").map_err(db_error)?,
+                    username: row.try_get("username").map_err(db_error)?,
+                }),
+                "declined" => outcome.declined += 1,
+                _ => outcome.no_answer += 1,
+            }
+        }
+        let mut calls = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: Uuid = row.try_get("id").map_err(db_error)?;
+            let connected_at: Option<OffsetDateTime> =
+                row.try_get("connected_at").map_err(db_error)?;
+            let audio_ended_at: Option<OffsetDateTime> =
+                row.try_get("audio_ended_at").map_err(db_error)?;
+            calls.push(VoiceCallHistory {
+                id,
+                caller_id: row.try_get("caller_id").map_err(db_error)?,
+                caller_username: row.try_get("caller_username").map_err(db_error)?,
+                status: row.try_get("status").map_err(db_error)?,
+                created_at: row.try_get("created_at").map_err(db_error)?,
+                connected_at,
+                duration_secs: connected_at
+                    .zip(audio_ended_at)
+                    .map(|(start, end)| (end - start).whole_seconds().max(0)),
+                outcome: outcomes.remove(&id).unwrap_or(VoiceCallOutcome {
+                    recipients: 0,
+                    accepted: Vec::new(),
+                    declined: 0,
+                    no_answer: 0,
+                }),
+            });
+        }
+        let next_cursor = if has_more {
+            calls.last().map(|call| {
+                let micros = call.created_at.unix_timestamp_nanos() / 1_000;
+                format!("{micros}_{}", call.id)
             })
-            .collect()
+        } else {
+            None
+        };
+        Ok(VoiceCallHistoryPage { calls, next_cursor })
+    }
+
+    async fn record_voice_room_event(
+        &self,
+        event: rustchat_application::ports::VoiceRoomEvent,
+    ) -> Result<(), AppError> {
+        use rustchat_application::ports::VoiceRoomEvent as Event;
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        match event {
+            Event::ParticipantJoined {
+                conversation,
+                user,
+                at,
+            } => {
+                // Only the caller or a recipient who accepted can start or extend
+                // a call's audio session; anyone else in the room is ignored.
+                let call: Option<Uuid> = sqlx::query_scalar("SELECT c.id FROM voice_call_invitations c WHERE c.conversation_id=$1 AND c.audio_ended_at IS NULL AND (c.caller_id=$2 OR EXISTS(SELECT 1 FROM voice_call_recipients a WHERE a.call_id=c.id AND a.user_id=$2 AND a.response='accepted')) AND (c.connected_at IS NOT NULL OR $3<=c.expires_at+interval '2 minutes') ORDER BY c.created_at DESC,c.id DESC LIMIT 1 FOR UPDATE")
+                    .bind(conversation.as_uuid()).bind(user.as_uuid()).bind(at)
+                    .fetch_optional(&mut *tx).await.map_err(db_error)?;
+                if let Some(call) = call {
+                    sqlx::query("INSERT INTO voice_call_participants(call_id,user_id,joined_at) VALUES($1,$2,$3) ON CONFLICT(call_id,user_id) DO UPDATE SET left_at=NULL WHERE voice_call_participants.left_at IS NOT NULL AND $3>voice_call_participants.left_at")
+                        .bind(call).bind(user.as_uuid()).bind(at).execute(&mut *tx).await.map_err(db_error)?;
+                    sqlx::query("UPDATE voice_call_invitations c SET connected_at=GREATEST($2,c.created_at) WHERE c.id=$1 AND c.connected_at IS NULL AND (SELECT count(*) FROM voice_call_participants p WHERE p.call_id=c.id AND p.left_at IS NULL)>=2")
+                        .bind(call).bind(at).execute(&mut *tx).await.map_err(db_error)?;
+                }
+            }
+            Event::ParticipantLeft {
+                conversation,
+                user,
+                at,
+            } => {
+                let call: Option<Uuid> = sqlx::query_scalar("SELECT c.id FROM voice_call_invitations c JOIN voice_call_participants p ON p.call_id=c.id AND p.user_id=$2 WHERE c.conversation_id=$1 AND c.audio_ended_at IS NULL AND p.left_at IS NULL ORDER BY c.created_at DESC,c.id DESC LIMIT 1 FOR UPDATE OF c")
+                    .bind(conversation.as_uuid()).bind(user.as_uuid())
+                    .fetch_optional(&mut *tx).await.map_err(db_error)?;
+                if let Some(call) = call {
+                    sqlx::query("UPDATE voice_call_participants SET left_at=GREATEST($3,joined_at) WHERE call_id=$1 AND user_id=$2 AND left_at IS NULL")
+                        .bind(call).bind(user.as_uuid()).bind(at).execute(&mut *tx).await.map_err(db_error)?;
+                    // The session lasts until the last participant leaves.
+                    sqlx::query("UPDATE voice_call_invitations c SET audio_ended_at=GREATEST($2,c.connected_at) WHERE c.id=$1 AND c.connected_at IS NOT NULL AND c.audio_ended_at IS NULL AND NOT EXISTS(SELECT 1 FROM voice_call_participants p WHERE p.call_id=c.id AND p.left_at IS NULL)")
+                        .bind(call).bind(at).execute(&mut *tx).await.map_err(db_error)?;
+                }
+            }
+            Event::RoomFinished { conversation, at } => {
+                sqlx::query("SELECT id FROM voice_call_invitations WHERE conversation_id=$1 AND audio_ended_at IS NULL FOR UPDATE")
+                    .bind(conversation.as_uuid()).fetch_all(&mut *tx).await.map_err(db_error)?;
+                sqlx::query("UPDATE voice_call_participants p SET left_at=GREATEST($2,p.joined_at) FROM voice_call_invitations c WHERE p.call_id=c.id AND c.conversation_id=$1 AND c.audio_ended_at IS NULL AND p.left_at IS NULL")
+                    .bind(conversation.as_uuid()).bind(at).execute(&mut *tx).await.map_err(db_error)?;
+                sqlx::query("UPDATE voice_call_invitations SET audio_ended_at=GREATEST($2,connected_at) WHERE conversation_id=$1 AND connected_at IS NOT NULL AND audio_ended_at IS NULL")
+                    .bind(conversation.as_uuid()).bind(at).execute(&mut *tx).await.map_err(db_error)?;
+            }
+        }
+        tx.commit().await.map_err(db_error)?;
+        Ok(())
     }
 
     async fn materialize_missed_calls(&self) -> Result<Vec<(Uuid, UserId)>, AppError> {

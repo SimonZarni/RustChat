@@ -9,6 +9,7 @@ import { ReactionChips } from './ReactionControls'
 import { AttachmentPreview, isPreviewable } from './AttachmentPreview'
 import { useDialogs } from '../../components/dialogs-context'
 import type { VoiceHistoryItem } from '../voice/useVoiceHistory'
+import { formatCallDuration, groupOutcomeSummary } from '../voice/callSummary'
 
 const GROUPING_WINDOW_MS = 5 * 60 * 1000
 
@@ -17,6 +18,9 @@ type Props = {
   title: string
   messages: Message[]
   voiceHistory?: VoiceHistoryItem[]
+  hasMoreCalls?: boolean
+  loadingOlderCalls?: boolean
+  onLoadOlderCalls?: () => void
   loading: boolean
   olderCursor: number | null
   loadingOlder: boolean
@@ -43,7 +47,7 @@ const countReached = (cursors: Record<string, number>, userId: string, sequence:
 
 export function MessageList({
   user, title, messages, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
-  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, communityId, voiceHistory = [],
+  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, communityId, voiceHistory = [], hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
 }: Props) {
   const dialogs = useDialogs()
   const [reportStatus, setReportStatus] = useState('')
@@ -98,6 +102,7 @@ export function MessageList({
   return (
     <div className="message-scroll" ref={scrollRef} role="log" aria-label={`Messages in ${title}`} aria-live="polite" aria-relevant="additions" aria-busy={loading}>
       {reportStatus && <p role="status">{reportStatus}</p>}
+      {hasMoreCalls && onLoadOlderCalls && voiceHistory.length > 0 && (olderCursor === null || !oldestMessage || (voiceHistory[voiceHistory.length - 1]?.created_at ?? '') > oldestMessage) && <button className="load-older-button" onClick={onLoadOlderCalls} disabled={loadingOlderCalls}>{loadingOlderCalls ? 'Loading earlier calls…' : 'Load earlier calls'}</button>}
       {olderCursor !== null && <button className="load-older-button" onClick={() => void loadOlder()} disabled={loadingOlder}>{loadingOlder ? 'Loading older messages…' : 'Load older messages'}</button>}
       {olderCursor === null && <div className="history-start"><span className="history-line" /><span>THIS IS THE BEGINNING</span><span className="history-line" /></div>}
       {loading
@@ -109,7 +114,9 @@ export function MessageList({
               const call = entry.call
               const who = call.caller_id === user.id ? 'You' : call.caller_username
               const label = call.status === 'calling' ? 'Voice call started' : call.status === 'answered' ? 'Voice call answered' : call.status === 'declined' ? 'Voice call declined' : call.status === 'missed' ? 'Missed voice call' : 'Voice call unanswered'
-              return <div className="call-history-row" key={`call-${call.id}`}><span aria-hidden="true">☎</span><span><strong>{label}</strong><small>{who} · {timeLabel(call.created_at)}</small></span></div>
+              const duration = formatCallDuration(call.duration_secs)
+              const summary = groupOutcomeSummary(call)
+              return <div className="call-history-row" key={`call-${call.id}`}><span aria-hidden="true">☎</span><span><strong>{label}</strong><small>{who} · {timeLabel(call.created_at)}{duration ? ` · ${duration}` : ''}</small>{summary && <small>{summary}</small>}</span></div>
             }
             const message = entry.message
             const own = message.sender_id === user.id

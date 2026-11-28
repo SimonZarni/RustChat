@@ -381,6 +381,22 @@ pub struct VoiceCallProgress {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+pub struct VoiceCallParticipant {
+    pub user_id: uuid::Uuid,
+    pub username: String,
+}
+
+/// Who answered a call. Counts and names cover only recipients the viewer may
+/// see: current conversation members with no block in either direction.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct VoiceCallOutcome {
+    pub recipients: i64,
+    pub accepted: Vec<VoiceCallParticipant>,
+    pub declined: i64,
+    pub no_answer: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct VoiceCallHistory {
     pub id: uuid::Uuid,
     pub caller_id: uuid::Uuid,
@@ -388,6 +404,38 @@ pub struct VoiceCallHistory {
     pub status: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    /// When a second eligible participant joined the audio room.
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub connected_at: Option<OffsetDateTime>,
+    /// Seconds from `connected_at` until the last participant left. Absent
+    /// until the audio session is known to have ended.
+    pub duration_secs: Option<i64>,
+    pub outcome: VoiceCallOutcome,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct VoiceCallHistoryPage {
+    pub calls: Vec<VoiceCallHistory>,
+    pub next_cursor: Option<String>,
+}
+
+/// A trusted event from the voice server about a conversation's audio room.
+#[derive(Debug, Clone)]
+pub enum VoiceRoomEvent {
+    ParticipantJoined {
+        conversation: ConversationId,
+        user: UserId,
+        at: OffsetDateTime,
+    },
+    ParticipantLeft {
+        conversation: ConversationId,
+        user: UserId,
+        at: OffsetDateTime,
+    },
+    RoomFinished {
+        conversation: ConversationId,
+        at: OffsetDateTime,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -440,7 +488,10 @@ pub trait NotificationRepository: Send + Sync {
         &self,
         user: UserId,
         conversation: ConversationId,
-    ) -> Result<Vec<VoiceCallHistory>, AppError>;
+        before: Option<(OffsetDateTime, uuid::Uuid)>,
+        limit: usize,
+    ) -> Result<VoiceCallHistoryPage, AppError>;
+    async fn record_voice_room_event(&self, event: VoiceRoomEvent) -> Result<(), AppError>;
     async fn materialize_missed_calls(&self) -> Result<Vec<(uuid::Uuid, UserId)>, AppError>;
     async fn create_voice_call(
         &self,

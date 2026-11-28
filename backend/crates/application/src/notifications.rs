@@ -20,8 +20,18 @@ impl NotificationService {
         &self,
         user: UserId,
         conversation: rustchat_domain::identity::ConversationId,
-    ) -> Result<Vec<crate::ports::VoiceCallHistory>, AppError> {
-        self.repository.voice_call_history(user, conversation).await
+        before: Option<(time::OffsetDateTime, Uuid)>,
+        limit: usize,
+    ) -> Result<crate::ports::VoiceCallHistoryPage, AppError> {
+        self.repository
+            .voice_call_history(user, conversation, before, limit.clamp(1, 100))
+            .await
+    }
+    pub async fn record_voice_room_event(
+        &self,
+        event: crate::ports::VoiceRoomEvent,
+    ) -> Result<(), AppError> {
+        self.repository.record_voice_room_event(event).await
     }
     pub async fn materialize_missed_calls(&self) -> Result<Vec<(Uuid, UserId)>, AppError> {
         self.repository.materialize_missed_calls().await
