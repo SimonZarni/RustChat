@@ -2,7 +2,7 @@
 
 ## 1. Purpose and status
 
-This document describes the intended high-level architecture and current implementation of RustChat. Phase 0 is complete. Phase 1 implementation includes identity, editable profiles and privacy-scoped presence, authenticated password change, account lifecycle, PostgreSQL-shared authentication rate limits, conversations, communities, channels and permissions, durable messaging, emoji reactions, read and delivery cursors, WebSocket delivery (shared across server instances) for messages, presence, typing, reactions, delivery cursors, and community-scoped member/channel invalidations, plus the initial web client and instance administration. Phase 2 has begun with attachments backed by an optional S3-compatible adapter, scheduled cleanup of expired staging uploads, coordinated database/object-store snapshot scripts, friends/blocking flows, and a persistent in-app notification inbox for direct messages, mentions and friend requests. The S3 object round trip was validated against local Garage; production-provider recovery and screen-reader review remain outstanding. Later sections distinguish implemented components from planned architecture; verify details against the code and API documentation.
+This document describes the intended high-level architecture and current implementation of RustChat. Phase 0 is complete. Phase 1 implementation includes identity, editable profiles and privacy-scoped presence, authenticated password change, account lifecycle, PostgreSQL-shared authentication rate limits, conversations, communities, channels and permissions, durable messaging, emoji reactions, read and delivery cursors, WebSocket delivery (shared across server instances) for messages, presence, typing, reactions, delivery cursors, and community-scoped member/channel invalidations, plus the initial web client and instance administration. Phase 2 is well under way: attachments backed by an optional S3-compatible adapter with content checks and optional ClamAV scanning, coordinated database/object-store snapshot scripts, friends and blocking, a persistent notification inbox with optional Web Push, LiveKit voice with call invitations and history, moderation tools, message search and a settings page. The S3 object round trip was validated against local Garage; production-provider recovery, a live LiveKit rehearsal and screen-reader review remain outstanding. Later sections distinguish implemented components from planned architecture; verify details against the code and API documentation.
 
 RustChat is a self-hostable real-time communication platform with a Rust backend and a shared React frontend for web and desktop.
 
@@ -62,12 +62,12 @@ The RustChat application initially runs as a modular monolith. HTTP handling, We
 | Cache / ephemeral coordination | Authentication rate limits use shared PostgreSQL storage; WebSocket fan-out, outbox dispatch and presence are coordinated through PostgreSQL (`LISTEN/NOTIFY`, row leases and a presence table), so several server instances can share one database. Valkey is present in local development but unused by the application |
 | Realtime client transport | WebSocket |
 | Web frontend | React + TypeScript + Vite |
-| Desktop wrapper | Tauri 2 |
+| Desktop wrapper | Tauri 2 (planned; not started) |
 | UI styling | CSS |
 | Server state | React component state and fetch |
 | Local UI state | React component state |
 | Object storage | Optional S3-compatible storage behind an application port; AWS Rust SDK adapter implemented, Garage selected but not bundled |
-| Voice/media | Self-hosted LiveKit, planned for Phase 2 |
+| Voice/media | Self-hosted LiveKit (implemented: room tokens, call invitations, signed webhooks); the server is operated separately from the Compose stack |
 | Reverse proxy | Caddy |
 | Deployment | Docker Engine + Docker Compose |
 
@@ -112,7 +112,7 @@ backend/
 └── tests/
 ```
 
-**Current state:** the workspace has `crates/domain`, `crates/application`, `crates/infrastructure` and `crates/http` (the HTTP part of `interfaces`), plus `apps/server` for bootstrap. Identity, editable basic profiles and privacy-scoped presence, authenticated password change, conversations, communities, channels, roles and permissions, plain-text message persistence with same-conversation replies, member mentions and reactions, read and delivery cursors, and multi-instance WebSocket message, presence, typing, reaction and delivery-ack delivery are implemented. Fan-out across instances uses PostgreSQL (ADR 0014); a Valkey adapter is not implemented. Domain modules are flat files until there is enough code to justify the per-area directories shown above. `crates/websocket`, `protocol` and `shared` have not been created.
+**Current state:** the workspace has `crates/domain`, `crates/application`, `crates/infrastructure` and `crates/http` (the HTTP part of `interfaces`), plus `apps/server` for bootstrap. WebSocket handling, the LiveKit webhook receiver and the Prometheus-format metrics endpoint live in the `http` crate. Identity, editable basic profiles and privacy-scoped presence, authenticated password change, conversations, communities, channels, roles and permissions, plain-text message persistence with same-conversation replies, member mentions and reactions, read and delivery cursors, and multi-instance WebSocket message, presence, typing, reaction and delivery-ack delivery are implemented, as are attachments, friends and blocking, notifications and Web Push, voice rooms and call invitations, moderation (reports, bans, timeouts, slow mode), the activity-ordered conversation list and message search. Fan-out across instances uses PostgreSQL (ADR 0014); a Valkey adapter is not implemented. Domain modules are flat files until there is enough code to justify the per-area directories shown above. `crates/websocket`, `protocol` and `shared` have not been created.
 
 ### Dependency rules
 
@@ -193,7 +193,7 @@ The frontend is not a security boundary. The backend must independently validate
 - REST/HTTP for resource operations, queries and commands.
 - WebSockets for server-pushed events and realtime interaction.
 - Direct client-to-object-storage uploads using short-lived authorization where supported.
-- WebRTC clients connect to LiveKit for voice media; RustChat authorizes room access.
+- WebRTC clients connect to LiveKit for voice media; RustChat authorizes room access by issuing short-lived, room-scoped tokens, and LiveKit reports room activity back through signed webhooks (`POST /webhooks/livekit`, authenticated by an HMAC-signed body digest rather than a session) so call duration reflects the audio session.
 
 The detailed contracts belong in `API_AND_REALTIME.md`.
 
@@ -219,7 +219,8 @@ Each server instance claims pending PostgreSQL outbox rows with a short lease, p
 - PostgreSQL is the source of truth for persistent application data.
 - Valkey is a possible future cache and ephemeral coordination service; it is currently unused.
 - Attachments use an optional S3-compatible storage adapter (AWS Rust SDK). Garage is the selected backend, but operators must provision the private bucket and configure browser CORS; Compose does not start Garage.
-- LiveKit is planned for voice/media; RustChat would remain responsible for authorization and issuing short-lived room credentials.
+- LiveKit carries voice media as a separate service the operator runs; RustChat stays responsible for authorization, issuing short-lived room credentials and recording call lifecycle from LiveKit's signed webhooks. Media never passes through the RustChat server.
+- Message search uses PostgreSQL itself (a `pg_trgm` trigram index, [ADR 0015](adr/0015-message-search-with-pg-trgm.md)) rather than a separate search service.
 - Caddy terminates HTTPS and routes HTTP/WebSocket traffic.
 - Docker Compose provides an approachable self-hosted deployment.
 
@@ -240,7 +241,7 @@ Track latency percentiles, memory per connection, allocation behavior, database 
 
 ## 11. Scaling strategy
 
-**Current:** one RustChat server with PostgreSQL, the web client and Caddy. Development Compose also starts Valkey, which the application does not use. The initial attachment path is implemented and requires a separately provisioned S3-compatible store; LiveKit remains planned.
+**Current:** one RustChat server with PostgreSQL, the web client and Caddy. Development Compose also starts Valkey, which the application does not use. The attachment path is implemented and requires a separately provisioned S3-compatible store; voice requires a separately operated LiveKit server. Neither has been load-tested, and the system has not been measured at scale.
 
 **Growth:** multiple API/WebSocket instances, shared persistence and coordination, separate worker processes if needed.
 

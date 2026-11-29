@@ -1,6 +1,6 @@
 # Phase Completion Audit
 
-Last reviewed: 2026-11-18. Phase 2 includes attachments, friends and blocking, notifications, and an initial LiveKit voice implementation; see the Phase 2 progress section for remaining scope. The PRD remains the source of product scope; this file records implementation status against its Phase 0 exit criteria, Phase 1 MVP definition of done, and P0 requirements.
+Last reviewed: 2026-11-29. Phase 2 includes attachments with malware scanning, friends and blocking, notifications, LiveKit voice with call invitations, moderation tools, message search and a settings page; see the Phase 2 progress section for remaining scope. The PRD remains the source of product scope; this file records implementation status against its Phase 0 exit criteria, Phase 1 MVP definition of done, and P0 requirements.
 
 ## Phase 0 — complete
 
@@ -10,7 +10,7 @@ Last reviewed: 2026-11-18. Phase 2 includes attachments, friends and blocking, n
 | Repository and workspace setup | Complete | Rust workspace in `backend/`; React/TypeScript workspace in `frontend/` |
 | Local development environment and documented build, test, run steps | Complete | `README.md`; backend and frontend checks ran locally during this review |
 | CI quality gates | Complete | `.github/workflows/ci.yml` runs Rust formatting, Clippy and tests; frontend typecheck, lint, Vitest, Chromium Playwright accessibility/end-to-end tests and build; dependency checks |
-| Initial migration strategy | Complete | `docs/MIGRATIONS.md`; SQLx migrations 0001–0020; fresh PostgreSQL migrations exercised by integration tests |
+| Initial migration strategy | Complete | `docs/MIGRATIONS.md`; SQLx migrations 0001–0044 (0001–0020 when this criterion was first met); fresh PostgreSQL migrations exercised by integration tests |
 | Authentication and authorization threat model | Complete as an initial baseline | `docs/THREAT_MODEL_AUTH.md`, updated alongside authentication and authorization implementation |
 
 Phase 0's exit criterion is met: a contributor can follow the documented local setup and build, test, and run the minimal application. This does not imply the later MVP or production release criteria are met.
@@ -65,18 +65,19 @@ Implemented so far:
 
 Still outstanding for the PRD's Phase 2 exit criterion: additional moderation and spam controls, desktop packaging and native integrations, production-like operational monitoring and recovery rehearsal, plus production voice network validation. See [the PRD](RustChat-PRD.md) for full requirements.
 
-## Checks run during this review
+## Checks run during this review (2026-11-29)
+
+Run locally on 2026-11-29 on commit `0f37672` plus uncommitted documentation edits: `cargo fmt --check`, `cargo test --workspace`, `tsc -b`, `oxlint`, `vitest` and `vite build`. Clippy, the Playwright run and the supply-chain checks are reported from CI on `0f37672`, not re-run locally for this review (the 23 Playwright tests were listed locally).
 
 - `cargo fmt --all -- --check` — passed.
-- `cargo clippy --workspace --all-targets -- -D warnings` — passed. `cargo test -p rustchat-http --lib realtime::tests::stalled_socket_send_times_out` — passed. `cargo test -p rustchat-http --test auth_api websocket_closes_and_allows_reconnect_after_read_cursor_bus_lag` — passed against PostgreSQL 18. `cargo test -p rustchat-server config::tests` — passed (9 config tests).
-- `cargo test --workspace` against fresh PostgreSQL 18 and 17 databases — passed on both (CI runs both versions; 205 Rust tests across unit, API, rate-limit, session-lifecycle, email-verification, MFA, audit, two-instance realtime, WebSocket, and PostgreSQL integration suites; includes instance-admin suspension/audit/session revocation and a real slow-reader socket, along with recovery expiry/replay, community authorization, shared rate-limit state, and lag recovery for durable event buses).
-- `pnpm typecheck` — passed.
-- `pnpm lint` — passed with no warnings.
-- `pnpm test` — passed (55 frontend unit/component tests in 15 files covering two-step sign-in and settings, email verification, audit history,  Markdown rendering and link safety, the modal dialog focus handling, id/format helpers, password recovery, invite management, keyboard shortcut/focus handling, formatting, reconnect, theme, account/profile and message workflows; includes jsdom axe scans).
-- `pnpm test:e2e` — passed (5 Chromium tests using stateful API mocks: axe WCAG 2.1 A/AA scans of workspace/dialog/message/channel states, workspace/modal keyboard focus and restoration, workspace navigation through community/settings/admin controls, conversation/message/community/channel browser workflow, narrow viewport overflow, and dark-theme contrast). The sign-in axe scan runs in the Vitest accessibility component tests.
-- `pnpm build` — passed with no size warning: the framework (React) is a separate 426 kB chunk, the application chunk is 76 kB, and the community-management dialog loads on demand (20 kB).
-- `cargo audit` — passed; no RustSec vulnerabilities reported.
-- `cargo deny check` — passed on 2026-11-16 with warnings for duplicate transitive versions.
-- `docker compose build` with the pinned `rust:1.100.0` server image and the web image — built; a fresh stack applied migrations and reported healthy, and through the server container seven distinct forwarded client addresses each registered while one address was limited after five attempts (confirms `RUSTCHAT_TRUSTED_PROXY_HOPS=1`). Caddy answered `/readyz`.
-- `cargo deny check` and `cargo audit` were re-run after adding `totp-rs` and `aes-gcm` — passed. The CI `restore-check` job and the 24-migration fresh-database run are new; the job has not yet run on GitHub when this was written.
-- `git diff --check` — passed.
+- `cargo clippy --workspace --all-targets -- -D warnings` — passed.
+- `cargo test --workspace` — 281 tests passed, 0 failed, against a local PostgreSQL 18; CI ran the same suite on PostgreSQL 17 and 18 and passed. The suites include unit tests per crate, PostgreSQL-backed API tests (accounts, sessions, MFA, email verification, communities and permissions, moderation, voice invitations and history, conversation list, message search, attachments), two-instance realtime, WebSocket slow-reader and lag tests, and RFC 8291 Web Push encryption vectors.
+- `pnpm typecheck` (`tsc -b`) — passed.
+- `pnpm lint` (`oxlint`) — exits successfully with 20 warnings and no errors (11 are `react-hooks/exhaustive-deps` in the application shell). They are a known baseline and have not been fixed.
+- `pnpm test` (Vitest) — 167 tests in 39 files passed, including jsdom axe scans and app-level flows (search jump, mark unread, notification navigation, voice calls, account and community management).
+- `pnpm test:e2e` (Playwright, Chromium, mocked API responses) — 23 tests passed: keyboard navigation, axe WCAG 2.1 A/AA scans of the workspace, settings sections, search dialog, composer features, conversation list and dark theme in both themes, and layout and overflow checks from 320px to 1920px.
+- `vite build` — passed. Chunks: React 426 kB, application 186 kB, community-management dialog 26 kB (loaded on demand) and the voice dialog with the LiveKit client 384 kB (loaded on demand); CSS 58 kB.
+- `cargo deny check`, `cargo audit` and `pnpm audit --audit-level moderate` — passed in the CI `supply-chain` job. Ignored advisory crates (`rsa`, `libsqlite3-sys`, `sqlx-mysql`, `sqlx-sqlite`) were confirmed to stay out of the build graph.
+- CI on `0f37672` — all six jobs passed: backend on PostgreSQL 17 and 18, frontend, `supply-chain`, and `restore-check` on PostgreSQL 17 and 18 (which applies every migration as the restricted migration role, restores a backup and verifies it).
+
+Not repeated in this review (the last results are from the earlier review and may be stale): `docker compose build` of the server and web images, the fresh-volume Compose and restore rehearsal, the two-replica rehearsal, and the S3/Garage object round trip. Never exercised for real: voice media and call durations against a live LiveKit server, ClamAV against a live `clamd`, Web Push delivery to a real push service, and any browser other than Chromium.

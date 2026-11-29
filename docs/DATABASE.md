@@ -46,7 +46,7 @@ This is the original planning inventory, not the implemented schema; see **Imple
 
 ### Implemented schema
 
-The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0035_livekit_voice_channels.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
+The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0044_message_search.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
 
 **`users`**
 
@@ -89,7 +89,7 @@ Account deletion is a logical tombstone. User identity fields are replaced, prof
 
 **`conversations` and `conversation_members`**
 
-`conversations` stores a `kind` (`direct` or `group`), an optional group `name` (a check constraint allows it only on groups and requires 1-80 characters, no surrounding whitespace and no control characters), creator, creation time, and nullable canonical `direct_user_low` / `direct_user_high` IDs. A check constraint requires ordered, non-null user IDs for direct conversations and null pair columns for groups. The unique pair constraint makes direct creation idempotent under concurrent requests. `conversation_members` stores the membership relation with `(conversation_id, user_id)` as its primary key and cascading foreign keys. An index beginning with `user_id` supports a member's conversation list. Group size is enforced transactionally by the application under a row lock; the configured limit defaults to 100 and is bounded to 2ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“500.
+`conversations` stores a `kind` (`direct` or `group`), an optional group `name` (a check constraint allows it only on groups and requires 1-80 characters, no surrounding whitespace and no control characters), creator, creation time, and nullable canonical `direct_user_low` / `direct_user_high` IDs. A check constraint requires ordered, non-null user IDs for direct conversations and null pair columns for groups. The unique pair constraint makes direct creation idempotent under concurrent requests. `conversation_members` stores the membership relation with `(conversation_id, user_id)` as its primary key and cascading foreign keys. An index beginning with `user_id` supports a member's conversation list. Group size is enforced transactionally by the application under a row lock; the configured limit defaults to 100 and is bounded to 2–500.
 
 `conversations.last_sequence` is the last allocated message sequence, starting at zero. Each send locks the conversation row, checks membership and idempotency, increments this counter, then inserts the message and outbox event in the same transaction.
 
@@ -124,6 +124,16 @@ Messages may reference a parent message for replies. The composite foreign key b
 **`user_notification_dnd_schedules`** (migration `0031_notification_dnd_schedules.sql`) stores optional local quiet hours, an IANA timezone, and ISO weekday selection for each user.
 
 **`community_notification_preferences`** (migration `0033_community_notification_preferences.sql`) stores each member's toggles for member events and channel events. Missing rows default to enabled.
+
+**`community_reports`** (migration `0036_community_reports.sql`) stores a member's report of a user or message in a community: reporter, target user or message (each nulled if the account or message is later removed), a 1 to 1,000 character reason, and, once resolved, who resolved it, when, and a required 1 to 1,000 character note (a check keeps resolution time and note together). `community_reports_queue_idx` orders the review queue by `(community_id, created_at DESC, id DESC)`. Reports keep no snapshot of message text.
+
+**`community_bans`** (migration `0037_community_bans.sql`) has one row per banned member per community: who banned them, when, an optional expiry (a check requires it to be later than the creation time) and `target_rank`, the member's highest role rank when banned, which decides who may later lift the ban.
+
+**`community_timeouts`** (migration `0038_community_timeouts.sql`) has the same shape with a required `expires_at`: members under a timeout cannot send or edit channel messages until it ends. The row survives leaving and rejoining.
+
+**`channel_slow_mode_sends`** and `community_channels.slow_mode_seconds` (migration `0039_channel_slow_mode.sql`): a channel's minimum seconds between one member's messages (0 to 21,600) and the time each member last sent in it, updated in the message transaction so the interval holds across server instances.
+
+**`voice_call_invitations` and `voice_call_recipients`** (migration `0040_voice_call_invitations.sql`): an invitation records the conversation, the caller, its creation and expiry (45 seconds later) and `ended_at` (cancelled, declined by everyone, or expired); a partial unique index allows one open invitation per conversation. One recipient row per invited member stores their response (`pending`, `accepted`, `declined` or `dismissed`) and when they responded. Migration `0041_missed_call_notifications.sql` adds the `missed_call` notification kind for unanswered calls.
 
 **`web_push_subscriptions`** (migration `0034_web_push_subscriptions.sql`) stores private push-service endpoints and browser encryption keys for authenticated devices. The API never returns these values; entries are owner-scoped and capped at ten per account.
 

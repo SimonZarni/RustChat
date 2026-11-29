@@ -10,7 +10,7 @@ The project is intended to provide direct messaging, group conversations, commun
 
 See the [Phase Completion Audit](docs/PHASE_STATUS.md) for the reviewed Phase 0/1 feature inventory, outstanding P0 requirements and checks run.
 
-Phase 2 has started: attachments include optional S3-compatible storage, scoped signed upload/download URLs, scheduled expired-upload cleanup, and paired database/object-store snapshot scripts. Friends and blocking include request management, relationship controls, and server-side privacy enforcement. In-app notifications cover messages, friend requests, and configurable community events, with per-conversation/channel settings, timed mutes, quiet schedules, opt-in in-tab alerts, and optional Web Push for background browser/desktop notifications. Voice channels have channel-scoped join permissions, short-lived LiveKit tokens, and browser controls for joining muted, microphones, speakers, participants, and hold-to-talk. Storage still requires an operator-provisioned bucket; malware scanning and inline previews remain planned. See [deployment configuration](docs/DEPLOYMENT.md).
+Phase 2 is well under way. Attachments use optional S3-compatible storage with scoped signed upload and download URLs, content-signature checks, optional ClamAV malware scanning that fails closed, signed inline previews for PNG, JPEG, GIF and WebP, scheduled expired-upload cleanup, and paired database/object-store snapshot scripts. Friends and blocking include request management, relationship controls and server-side privacy enforcement. Notifications cover messages, mentions, friend requests, missed calls and community events, with per-conversation/channel settings, timed mutes, quiet schedules, opt-in in-tab alerts and optional Web Push; a bell in the sidebar header opens the inbox. Voice uses a self-hosted LiveKit server: voice channels and conversation rooms with short-lived room tokens, 45-second call invitations with ringing, accept/decline, missed calls and background call alerts, paged call history with group outcomes, and call duration recorded from signed LiveKit webhooks. Moderation covers member and message reports, bans, timeouts and per-channel slow mode, all audited. The conversation list orders chats by activity with previews and unread badges; messages can be searched (PostgreSQL trigram index) and the composer offers @mention autocomplete, an emoji picker, paste and drag-and-drop attachments, a New messages divider and Mark unread. Account settings live on a dedicated Settings page. Still outstanding: desktop packaging, video and screen sharing, threads, spam controls beyond rate limits, security headers and a Content Security Policy, production-like monitoring and a load test, and end-to-end encryption. Storage still requires an operator-provisioned bucket. See the [Phase Completion Audit](docs/PHASE_STATUS.md) and [deployment configuration](docs/DEPLOYMENT.md).
 
 The technology stack describes the intended direction. It does not imply that every listed feature or integration has already been implemented. Update this section as working functionality becomes available.
 
@@ -27,7 +27,7 @@ The technology stack describes the intended direction. It does not imply that ev
 
 ## Technology stack
 
-The lists below are the intended stack. The current frontend uses React, TypeScript, Vite, plain CSS, and React state with `fetch`, and does not yet use Tailwind CSS, shadcn/ui, TanStack Query, Zustand, Zod or MSW. LiveKit voice-channel integration is implemented, but the LiveKit server must be provisioned separately. Valkey and Tauri are not implemented; Garage is selected but not bundled or provisioned by Compose. See [ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The lists below are the intended stack. The current frontend uses React, TypeScript, Vite, plain CSS, and React state with `fetch`, and does not yet use Tailwind CSS, shadcn/ui, TanStack Query, Zustand, Zod or MSW. LiveKit voice-channel integration is implemented, but the LiveKit server must be provisioned separately. Valkey, Tauri, k6, Prometheus and Grafana are not set up (the server only exposes a small Prometheus-format `/metrics` endpoint on its private network); Garage is selected but not bundled or provisioned by Compose. See [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ### Backend
 - Rust, Tokio and Axum
@@ -57,16 +57,18 @@ The lists below are the intended stack. The current frontend uses React, TypeScr
 
 All dependencies must be reviewed for current maintenance, compatibility, security and licensing before being added. Free software does not make hosting, domains, bandwidth or storage free.
 
-## Planned capabilities
+## Capabilities
+
+Implemented unless marked planned; see the [Phase Completion Audit](docs/PHASE_STATUS.md) for detail and for what is not yet verified.
 
 1. User accounts, authentication and device/session management.
 2. Direct and group conversations.
 3. Communities, channels, memberships, roles and permissions.
 4. Realtime messaging, presence, typing indicators and read state.
-5. File attachments.
-6. Voice communication through a self-hosted media server.
-7. End-to-end encryption introduced as a separately designed and reviewed milestone.
-8. Web client and desktop application sharing the same frontend codebase.
+5. File attachments with optional malware scanning.
+6. Voice communication through a self-hosted media server (video and screen sharing are planned).
+7. End-to-end encryption introduced as a separately designed and reviewed milestone (planned; not implemented).
+8. Web client (implemented) and a desktop application sharing the same frontend codebase (planned).
 9. Self-hosted deployment and administration.
 
 ## Repository layout
@@ -75,24 +77,27 @@ The repository's current structure is summarized below; backend and frontend tes
 
 ```text
 rustchat/
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ README.md
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ LICENSE
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ CLAUDE.md
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ docs/
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ RustChat-PRD.md
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ UI-DESIGN-SPECIFICATION.md
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ ARCHITECTURE.md
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ DATABASE.md
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ API_AND_REALTIME.md
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ SECURITY.md
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ THREAT_MODEL_AUTH.md
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ MIGRATIONS.md
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ DEPENDENCIES.md
-Ã¢â€â€š   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ CONTRIBUTING.md
-Ã¢â€â€š   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ adr/
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ backend/
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ frontend/
-Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ deployment/
+├── README.md
+├── LICENSE
+├── CLAUDE.md
+├── docs/
+│   ├── RustChat-PRD.md
+│   ├── UI-DESIGN-SPECIFICATION.md
+│   ├── ARCHITECTURE.md
+│   ├── DATABASE.md
+│   ├── API_AND_REALTIME.md
+│   ├── SECURITY.md
+│   ├── THREAT_MODEL_AUTH.md
+│   ├── MIGRATIONS.md
+│   ├── PHASE_STATUS.md
+│   ├── ACCESSIBILITY_REVIEW.md
+│   ├── DEPLOYMENT.md
+│   ├── DEPENDENCIES.md
+│   ├── CONTRIBUTING.md
+│   └── adr/
+├── backend/
+├── frontend/
+├── deployment/
 ```
 
 ## Getting started
@@ -130,15 +135,15 @@ cargo run -p rustchat-server             # serves on 127.0.0.1:8080
 | `RUSTCHAT_COOKIE_SECURE` | no | `true` | Set `false` only for local HTTP development |
 | `RUSTCHAT_DB_MAX_CONNECTIONS` | no | `10` | Connection pool size |
 | `RUSTCHAT_TRUSTED_PROXY_HOPS` | no | `0` | Number of reverse proxies in front of the server. `0` uses the TCP peer address for rate limiting. Set `1` behind a single proxy such as Caddy, and only if clients cannot reach the server directly. The Compose deployment sets it to `1` |
-| `RUSTCHAT_GROUP_MEMBER_LIMIT` | no | `100` | Maximum members in a group conversation, including its creator (allowed range: 2Ã¢â‚¬â€œ500) |
+| `RUSTCHAT_GROUP_MEMBER_LIMIT` | no | `100` | Maximum members in a group conversation, including its creator (allowed range: 2–500) |
 | `RUSTCHAT_MFA_ENCRYPTION_KEY` | no | unset | 64 hexadecimal characters (32 random bytes, for example `openssl rand -hex 32`) that protect stored authenticator secrets. Setting it enables two-step verification; leave it unset to keep that off. Keep it secret and back it up separately from the database: without it, enrolled authenticators cannot be verified and users must sign in with recovery codes |
 | `RUSTCHAT_MFA_ISSUER` | no | `RustChat` | Service name shown in authenticator apps (up to 64 characters, no colon) |
-| `RUSTCHAT_SESSION_IDLE_TIMEOUT_DAYS` | no | `7` | Sessions end after this many days without activity (1Ã¢â‚¬â€œ30); the absolute lifetime stays 30 days |
+| `RUSTCHAT_SESSION_IDLE_TIMEOUT_DAYS` | no | `7` | Sessions end after this many days without activity (1–30); the absolute lifetime stays 30 days |
 | `RUSTCHAT_ADMIN_USER_IDS` | no | empty | Comma-separated UUIDs of instance administrators; community roles do not grant this authority |
 | `RUSTCHAT_LOGIN_PER_IP_LIMIT` | no | `30` | Login attempts of any outcome per network per 15 minutes |
 | `RUSTCHAT_LOGIN_PER_USERNAME_LIMIT` | no | `10` | Failed login attempts per username per 15 minutes |
 | `RUSTCHAT_REGISTER_PER_IP_LIMIT` | no | `5` | Registration attempts per network per hour |
-| `RUSTCHAT_API_READ_LIMIT` | no | `600` | Authenticated read requests per user per minute (1Ã¢â‚¬â€œ100000; per server process) |
+| `RUSTCHAT_API_READ_LIMIT` | no | `600` | Authenticated read requests per user per minute (1–100000; per server process) |
 | `RUSTCHAT_API_WRITE_LIMIT` | no | `120` | Other authenticated write requests per user per minute |
 | `RUSTCHAT_MESSAGE_SEND_LIMIT` | no | `60` | Messages sent per user per minute |
 | `RUSTCHAT_CREATE_LIMIT` | no | `30` | Conversations, communities, channels, categories, roles and invites created per user per hour |
