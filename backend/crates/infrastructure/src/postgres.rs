@@ -53,6 +53,17 @@ pub async fn ready(pool: &PgPool) -> bool {
         .is_ok()
 }
 
+/// Whether the trigram index that makes message search fast exists. Search works
+/// without it, only more slowly on large histories.
+pub async fn search_index_present(pool: &PgPool) -> Result<bool, AppError> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'messages_content_trgm_idx')",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(db_error)
+}
+
 /// Apply all pending migrations.
 pub async fn migrate(pool: &PgPool) -> Result<(), AppError> {
     crate::MIGRATOR.run(pool).await.map_err(AppError::internal)

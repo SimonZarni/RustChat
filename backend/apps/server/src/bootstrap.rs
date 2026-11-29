@@ -48,6 +48,15 @@ pub async fn migrate(database_url: &DatabaseUrl) -> Result<(), AppError> {
 
 pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let pool = postgres::connect(config.database_url.expose(), config.db_max_connections).await?;
+    // Search works without its trigram index but is slower on large histories, so say so
+    // at startup instead of failing silently.
+    match postgres::search_index_present(&pool).await {
+        Ok(true) => {}
+        Ok(false) => tracing::warn!(
+            "message search index is missing: searches work but are slower on large histories; an administrator can create it (see docs/DEPLOYMENT.md)"
+        ),
+        Err(error) => tracing::warn!(%error, "could not check for the message search index"),
+    }
     let (event_sender, _) = tokio::sync::broadcast::channel(512);
 
     let users = Arc::new(PgUserRepository::new(pool.clone()));

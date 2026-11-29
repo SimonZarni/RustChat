@@ -96,6 +96,8 @@ Upgrade in this order:
 2. Create a database backup with `./deployment/backup.ps1` and confirm that the backup file exists and is readable.
 3. Stop the running API to avoid serving requests while applying schema changes: `docker compose --env-file deployment/.env -f deployment/compose.yml stop server`.
 4. Apply the new schema with `docker compose --env-file deployment/.env -f deployment/compose.yml --profile operations run --rm migrate`.
+
+   **Message search index (upgrading an existing install).** Message search uses PostgreSQL's `pg_trgm` extension for a fast index. The migration role cannot create extensions, so new installs get it from `deployment/postgres-init.sh`; on an install created before search existed, run this once as the database superuser, before or after step 4: `docker compose --env-file deployment/.env -f deployment/compose.yml exec db psql -U rustchat -d rustchat -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"`. Do it **before** step 4 and the migration builds the index itself. If you do it after, either run the migration again or create the index by hand: `CREATE INDEX IF NOT EXISTS messages_content_trgm_idx ON messages USING gin (content gin_trgm_ops) WHERE deleted_at IS NULL;` (as the role that owns `messages`, `rustchat_migrator`). Without the extension the upgrade still succeeds and search still works, only more slowly on large histories, and the server logs a warning at startup until the index exists.
 5. Start the release: `docker compose --env-file deployment/.env -f deployment/compose.yml up -d server web`.
 6. Check `https://$RUSTCHAT_DOMAIN/healthz`, sign-in, and a representative conversation workflow. Retain the previous images and backup until the release has been accepted.
 

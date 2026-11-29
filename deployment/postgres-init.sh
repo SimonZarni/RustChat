@@ -5,6 +5,9 @@ case "${RUSTCHAT_MIGRATOR_DB_PASSWORD:?}" in *[!A-Za-z0-9_-]*|'') echo "MIGRATOR
 psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
     --set=app_password="$RUSTCHAT_APP_DB_PASSWORD" \
     --set=migrator_password="$RUSTCHAT_MIGRATOR_DB_PASSWORD" <<'SQL'
+-- Message search uses trigram matching. The restricted migration role cannot create
+-- extensions, so it is created here, as the superuser, for new installs.
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE ROLE rustchat_migrator LOGIN PASSWORD :'migrator_password';
 CREATE ROLE rustchat_app LOGIN PASSWORD :'app_password';
 GRANT CONNECT ON DATABASE rustchat TO rustchat_migrator, rustchat_app;
