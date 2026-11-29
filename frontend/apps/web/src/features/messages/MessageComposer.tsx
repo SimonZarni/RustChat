@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { api, errorMessage } from '../../lib/api'
 import { initial } from '../../lib/ids'
 import type { Message, User } from '../../types'
@@ -17,6 +18,10 @@ function writeDraft(key: string, value: string) {
     else localStorage.removeItem(key)
   } catch { /* Drafts are a convenience; storage may be unavailable. */ }
 }
+
+/** File types the server accepts as attachments; anything else is declined up front with an explanation. */
+const ATTACHABLE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain'])
+const MAX_ATTACHMENTS = 10
 
 type Props = {
   userId: string
@@ -51,6 +56,8 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
   const [activeIndex, setActiveIndex] = useState(0)
   const pendingCaret = useRef<number | null>(null)
   const pendingFocus = useRef(false)
+  const [attachNotice, setAttachNotice] = useState('')
+  const [draggingFiles, setDraggingFiles] = useState(false)
   const mention = findMentionQuery(draft, caret)
   const matches = mention && dismissedAt !== mention.start ? rankMembers(mention.query, members) : []
   const suggesting = matches.length > 0
@@ -137,11 +144,55 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
     setUploads((current) => current.filter((item) => item.localId !== localId))
   }
 
-  function chooseFiles(files: FileList | null) {
+  /** Starts uploading the files that can be attached and explains, in a status line, about any that cannot. */
+  function chooseFiles(files: FileList | File[] | null) {
     const picked = Array.from(files ?? [])
-    if (picked.length + uploads.length > 10) return
-    for (const file of picked) void uploadFile(file)
+    if (picked.length === 0) return
+    const allowed = picked.filter((file) => ATTACHABLE_TYPES.has(file.type))
+    const room = Math.max(0, MAX_ATTACHMENTS - uploads.length)
+    const accepted = allowed.slice(0, room)
+    const notes: string[] = []
+    if (allowed.length < picked.length) notes.push(`${picked.length - allowed.length === 1 ? 'One file was' : `${picked.length - allowed.length} files were`} not attached: only images, PDFs and text files can be attached.`)
+    if (allowed.length > accepted.length) notes.push(`You can attach up to ${MAX_ATTACHMENTS} files to one message.`)
+    setAttachNotice(notes.join(' '))
+    for (const file of accepted) void uploadFile(file)
   }
+  // The latest chooser, for the window-level drop listener below, which is registered only once.
+  const chooseFilesRef = useRef(chooseFiles)
+  useLayoutEffect(() => { chooseFilesRef.current = chooseFiles })
+
+  useEffect(() => {
+    if (!attachNotice) return
+    const timer = window.setTimeout(() => setAttachNotice(''), 8000)
+    return () => window.clearTimeout(timer)
+  }, [attachNotice])
+
+  // Dropping a file anywhere attaches it. The browser's own reaction (opening the file in place of the app) is always
+  // cancelled while a conversation is open, even when it is read-only and nothing is attached.
+  useEffect(() => {
+    let depth = 0
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files')
+    const onDragEnter = (event: DragEvent) => { if (hasFiles(event)) { event.preventDefault(); depth += 1; if (!readOnly) setDraggingFiles(true) } }
+    const onDragOver = (event: DragEvent) => { if (hasFiles(event)) { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = readOnly ? 'none' : 'copy' } }
+    const onDragLeave = (event: DragEvent) => { if (hasFiles(event)) { depth = Math.max(0, depth - 1); if (depth === 0) setDraggingFiles(false) } }
+    const onDrop = (event: DragEvent) => {
+      if (!hasFiles(event)) return
+      event.preventDefault()
+      depth = 0
+      setDraggingFiles(false)
+      if (!readOnly) chooseFilesRef.current(event.dataTransfer?.files ?? null)
+    }
+    window.addEventListener('dragenter', onDragEnter)
+    window.addEventListener('dragover', onDragOver)
+    window.addEventListener('dragleave', onDragLeave)
+    window.addEventListener('drop', onDrop)
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter)
+      window.removeEventListener('dragover', onDragOver)
+      window.removeEventListener('dragleave', onDragLeave)
+      window.removeEventListener('drop', onDrop)
+    }
+  }, [readOnly])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -203,6 +254,13 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
           if (findMentionQuery(value, position)?.start !== dismissedAt) setDismissedAt(null)
         }}
         onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
+        onPaste={(event) => {
+          // A pasted screenshot or file becomes an attachment; if the clipboard also carries text (a copied spreadsheet range, say) the text wins.
+          const files = Array.from(event.clipboardData?.files ?? [])
+          if (files.length === 0 || readOnly || event.clipboardData?.getData('text/plain')) return
+          event.preventDefault()
+          chooseFiles(files)
+        }}
         onBlur={() => onTyping(false)}
         onKeyDown={(event) => {
           if (suggesting && mention) {
@@ -222,6 +280,8 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
           if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
         }}
       />
+      {attachNotice && <p className="attach-notice" role="status">{attachNotice}</p>}
+      {draggingFiles && createPortal(<div className="drop-overlay" aria-hidden="true"><span>Drop files to attach</span></div>, document.body)}
       <div className="composer-footer">
         <span className="composer-hint"><kbd>Enter</kbd> to send <span className="dot-separator">·</span> <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
         <div className="composer-actions">
