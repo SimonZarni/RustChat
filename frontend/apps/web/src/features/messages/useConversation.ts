@@ -25,6 +25,8 @@ export function useConversation(
   const [loadingOlder, setLoadingOlder] = useState(false)
   const [reply, setReplyTo] = useState<Message | null>(null)
   const [profiles, setProfiles] = useState<Record<string, User>>({})
+  // The people in the open conversation itself (profiles also keeps everyone seen in earlier ones).
+  const [memberState, setMemberState] = useState<{ conversationId: string; members: User[] } | null>(null)
   const [reactions, setReactions] = useState<Record<string, MessageReaction[]>>({})
   const [pendingReactions, setPendingReactions] = useState<Record<string, boolean>>({})
   const [readCursors, setReadCursors] = useState<Record<string, number>>({})
@@ -157,6 +159,7 @@ export function useConversation(
         setReactions({})
         setOlder({ conversationId: activeId, cursor: page.next_before })
         setProfiles((current) => ({ ...current, ...Object.fromEntries(memberPage.members.map((member) => [member.id, member])) }))
+        setMemberState({ conversationId: activeId, members: memberPage.members })
         setReadCursors(toCursorMap(cursorPage.cursors))
         setDeliveryCursors(toCursorMap(deliveryPage.cursors))
         setLoadedConversationId(activeId)
@@ -248,11 +251,12 @@ export function useConversation(
   }, [activeId, pendingReactions, reactions, replaceReactionsForMessages, onError])
 
   const reset = useCallback(() => {
-    setMessages([]); setLoadedConversationId(null); setProfiles({}); setReactions({})
+    setMessages([]); setLoadedConversationId(null); setProfiles({}); setMemberState(null); setReactions({})
     setPendingReactions({}); setReadCursors({}); setDeliveryCursors({}); setReplyTo(null)
     setOlder({ conversationId: null, cursor: null }); seenReactionEventIds.current.clear()
   }, [])
 
+  const members = useMemo(() => memberState?.conversationId === activeId ? memberState.members : [], [memberState, activeId])
   const activeMessages = useMemo(() => loadedConversationId === activeId ? messages : [], [loadedConversationId, activeId, messages])
 
   return {
@@ -260,7 +264,7 @@ export function useConversation(
     loading: activeId !== null && loadedConversationId !== activeId,
     olderCursor, loadingOlder, loadOlder,
     replyTo, setReplyTo,
-    profiles,
+    profiles, members,
     reactions, pendingReactions, toggleReaction,
     readCursors, deliveryCursors,
     send, edit, remove,

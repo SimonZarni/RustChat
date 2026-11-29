@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { api, errorMessage } from '../../lib/api'
-import type { Message } from '../../types'
+import { initial } from '../../lib/ids'
+import type { Message, User } from '../../types'
+import { findMentionQuery, insertMention, rankMembers } from './mentions'
 
 const draftKey = (userId: string, conversationId: string) => `rustchat:draft:${userId}:${conversationId}`
 
@@ -22,6 +24,8 @@ type Props = {
   readOnly: boolean
   replyTo: Message | null
   replyAuthor: string
+  /** People who can be @mentioned in this conversation (not the signed-in user). */
+  members?: User[]
   onCancelReply: () => void
   /** Rejects when the message could not be sent, so the draft is restored. */
   onSend: (content: string, attachmentIds: string[]) => Promise<void>
@@ -29,7 +33,7 @@ type Props = {
 }
 
 /** Per-conversation composer. Mount it with a `key` per conversation so each keeps its own unsent draft. */
-export function MessageComposer({ userId, conversationId, placeholder, readOnly, replyTo, replyAuthor, onCancelReply, onSend, onTyping }: Props) {
+export function MessageComposer({ userId, conversationId, placeholder, readOnly, replyTo, replyAuthor, members = [], onCancelReply, onSend, onTyping }: Props) {
   const key = draftKey(userId, conversationId)
   const [draft, setDraft] = useState(() => readDraft(key))
   const [uploads, setUploads] = useState<{ localId: string; attachmentId?: string; name: string; size: number; progress: number; status: 'uploading' | 'ready' | 'failed'; error?: string }[]>([])
@@ -37,6 +41,36 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
   const attachmentIds = useRef(new Map<string, string>())
   const typingCallback = useRef(onTyping)
   typingCallback.current = onTyping
+
+  // @mention suggestions for the name being typed at the caret.
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const listId = useId()
+  const [caret, setCaret] = useState(0)
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const pendingCaret = useRef<number | null>(null)
+  const mention = findMentionQuery(draft, caret)
+  const matches = mention && dismissedAt !== mention.start ? rankMembers(mention.query, members) : []
+  const suggesting = matches.length > 0
+  const selected = Math.min(activeIndex, Math.max(matches.length - 1, 0))
+  useLayoutEffect(() => {
+    if (pendingCaret.current !== null && textareaRef.current) {
+      textareaRef.current.setSelectionRange(pendingCaret.current, pendingCaret.current)
+      pendingCaret.current = null
+    }
+  }, [draft])
+
+  function chooseMention(member: User) {
+    if (!mention) return
+    const next = insertMention(draft, mention, member.username)
+    if (next.text.length > 4000) return
+    setDraft(next.text)
+    writeDraft(key, next.text)
+    setCaret(next.caret)
+    setActiveIndex(0)
+    pendingCaret.current = next.caret
+    onTyping(true)
+  }
 
   useEffect(() => () => {
     typingCallback.current(false)
@@ -125,15 +159,49 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
           <button type="button" className="attachment-cancel" onClick={() => cancelUpload(item.localId)} aria-label={`Remove ${item.name}`}>×</button>
         </li>)}
       </ul>}
+      {suggesting && (
+        <ul id={listId} className="mention-suggestions" role="listbox" aria-label="Mention a member">
+          {matches.map((member, index) => (
+            <li key={member.id} id={`${listId}-${index}`} role="option" aria-selected={index === selected} className={index === selected ? 'selected' : ''}
+              onMouseDown={(event) => { event.preventDefault(); chooseMention(member) }}>
+              <span className="mention-avatar" aria-hidden="true">{initial(member.username)}</span>@{member.username}
+            </li>
+          ))}
+        </ul>
+      )}
+      <span className="visually-hidden" role="status">{suggesting ? `${matches.length} ${matches.length === 1 ? 'member' : 'members'} to mention. Use the up and down arrow keys, then Enter to choose.` : ''}</span>
       <textarea
+        ref={textareaRef} aria-controls={suggesting ? listId : undefined} aria-activedescendant={suggesting ? `${listId}-${selected}` : undefined}
         aria-label="Write a message" placeholder={placeholder} disabled={readOnly} rows={1} maxLength={4000} value={draft}
         onChange={(event) => {
-          setDraft(event.target.value)
-          writeDraft(key, event.target.value)
-          onTyping(Boolean(event.target.value.trim()))
+          const value = event.target.value
+          setDraft(value)
+          writeDraft(key, value)
+          onTyping(Boolean(value.trim()))
+          const position = event.target.selectionStart
+          setCaret(position)
+          setActiveIndex(0)
+          if (findMentionQuery(value, position)?.start !== dismissedAt) setDismissedAt(null)
         }}
+        onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
         onBlur={() => onTyping(false)}
-        onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() } }}
+        onKeyDown={(event) => {
+          if (suggesting && mention) {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setActiveIndex((selected + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+              return
+            }
+            if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+              event.preventDefault()
+              const member = matches[selected]
+              if (member) chooseMention(member)
+              return
+            }
+            if (event.key === 'Escape') { event.preventDefault(); setDismissedAt(mention.start); return }
+          }
+          if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit() }
+        }}
       />
       <div className="composer-footer">
         <span className="composer-hint"><kbd>Enter</kbd> to send <span className="dot-separator">·</span> <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
