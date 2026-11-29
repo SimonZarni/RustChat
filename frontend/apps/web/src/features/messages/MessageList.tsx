@@ -146,9 +146,10 @@ export function MessageList({
             }
             const message = entry.message
             const own = message.sender_id === user.id
+            const authorName = message.webhook_name ?? (message.sender_id ? profiles[message.sender_id]?.username : undefined)
             const preceding = entries[index - 1]
             const prior = preceding?.kind === 'message' ? preceding.message : undefined
-            const grouped = prior?.sender_id === message.sender_id && new Date(message.created_at).getTime() - new Date(prior.created_at).getTime() < GROUPING_WINDOW_MS
+            const grouped = prior?.sender_id === message.sender_id && prior?.webhook_name === message.webhook_name && new Date(message.created_at).getTime() - new Date(prior.created_at).getTime() < GROUPING_WINDOW_MS
             const deliveredTo = countReached(deliveryCursors, user.id, message.sequence)
             const readBy = countReached(readCursors, user.id, message.sequence)
             const quoted = message.reply_to_message_id ? messages.find((item) => item.id === message.reply_to_message_id) : undefined
@@ -156,11 +157,12 @@ export function MessageList({
               <Fragment key={message.id}>
               {message.id === firstUnreadId && <div className="unread-divider" role="separator" aria-label="New messages" data-unread-divider><span>New messages</span></div>}
               <article className={`message-row ${own ? 'own' : ''} ${grouped ? 'grouped' : ''} ${activeId === message.id ? 'active' : ''} ${highlightMessageId === message.id ? 'search-hit' : ''}`} data-message-id={message.id} onClick={() => setActiveId(message.id)}>
-                <div className="message-avatar">{own ? initial(user.username) : initial(profiles[message.sender_id]?.username ?? '?')}</div>
+                <div className="message-avatar">{own ? initial(user.username) : initial(authorName ?? '?')}</div>
                 <div className="message-content">
                   {!grouped && (
                     <div className="message-meta">
-                      <strong>{own ? user.username : (profiles[message.sender_id]?.username ?? `Member ${shortId(message.sender_id)}`)}</strong>
+                      <strong>{own ? user.username : (authorName ?? `Member ${shortId(message.sender_id ?? '')}`)}</strong>
+                      {message.webhook_name && <span className="bot-badge">Bot</span>}
                       <time>{timeLabel(message.created_at)}</time>
                     </div>
                   )}

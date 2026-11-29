@@ -43,6 +43,7 @@ id_type!(RoleId);
 id_type!(InviteId);
 id_type!(AuditEventId);
 id_type!(AttachmentId);
+id_type!(WebhookId);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EmailAddressError {

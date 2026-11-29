@@ -4,14 +4,24 @@ use std::sync::Arc;
 
 use rustchat_domain::{
     community::{Category, Channel, ChannelType, Community, Role},
-    identity::{CategoryId, ChannelId, CommunityId, RoleId, User, UserId},
+    identity::{CategoryId, ChannelId, CommunityId, RoleId, User, UserId, WebhookId},
+    message::{Message, MessageContent},
 };
 use time::Duration;
 
 use crate::{
     error::AppError,
-    ports::{Clock, CommunityRepository, TokenService},
+    ports::{Clock, CommunityRepository, TokenService, Webhook},
 };
+
+/// Longest webhook name; the name is shown as the author of its messages.
+pub const WEBHOOK_NAME_MAX_CHARS: usize = 80;
+
+/// A webhook together with its secret, which is only ever shown at creation.
+pub struct CreatedWebhook {
+    pub webhook: Webhook,
+    pub token: String,
+}
 
 pub const VIEW: u64 = 1;
 pub const MANAGE_COMMUNITY: u64 = 2;
@@ -45,6 +55,87 @@ impl CommunityService {
         channel: ChannelId,
     ) -> Result<i32, AppError> {
         self.repo.get_slow_mode(caller, community, channel).await
+    }
+
+    /// Creates an incoming webhook for a text channel. The returned secret is
+    /// not stored (only its digest is) and cannot be shown again.
+    pub async fn create_webhook(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        name: String,
+    ) -> Result<CreatedWebhook, AppError> {
+        let name = name.trim().to_owned();
+        if name.is_empty()
+            || name.chars().count() > WEBHOOK_NAME_MAX_CHARS
+            || name.chars().any(char::is_control)
+        {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        let token = self.tokens.generate();
+        let webhook = self
+            .repo
+            .create_webhook(
+                caller,
+                community,
+                channel,
+                name,
+                token.digest,
+                self.clock.now(),
+            )
+            .await?;
+        Ok(CreatedWebhook {
+            webhook,
+            token: token.raw,
+        })
+    }
+
+    pub async fn list_webhooks(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+    ) -> Result<Vec<Webhook>, AppError> {
+        self.repo.list_webhooks(caller, community, channel).await
+    }
+
+    pub async fn delete_webhook(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        webhook: WebhookId,
+    ) -> Result<(), AppError> {
+        self.repo
+            .delete_webhook(caller, community, channel, webhook)
+            .await
+    }
+
+    /// Whether `secret` belongs to this webhook, without posting anything.
+    pub async fn verify_webhook(&self, webhook: WebhookId, secret: &str) -> Result<bool, AppError> {
+        self.repo
+            .verify_webhook(webhook, self.tokens.digest(secret))
+            .await
+    }
+
+    /// Posts a message as a webhook. Whether the webhook exists, the secret is
+    /// wrong or the channel is gone, the caller only learns `NotFound`.
+    pub async fn post_webhook_message(
+        &self,
+        webhook: WebhookId,
+        secret: &str,
+        content: String,
+    ) -> Result<Message, AppError> {
+        let content = MessageContent::parse(content)?;
+        self.repo
+            .post_webhook_message(
+                webhook,
+                self.tokens.digest(secret),
+                content,
+                self.clock.now(),
+            )
+            .await
     }
 
     pub async fn set_slow_mode(

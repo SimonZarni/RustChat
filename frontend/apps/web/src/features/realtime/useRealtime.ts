@@ -11,7 +11,8 @@ type RealtimeEvent = {
   occurred_at?: string
   payload?: {
     message_id?: string
-    sender_id?: string
+    sender_id?: string | null
+    webhook_name?: string | null
     client_message_id?: string
     reply_to_message_id?: string | null
     mentioned_user_ids?: string[]
@@ -117,11 +118,12 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
         setTypingUserId(Array.from(typingTimers.current.keys()).at(-1) ?? null)
         return
       }
-      if (!MESSAGE_EVENTS.includes(data.type ?? '') || !payload?.message_id || !payload.sender_id || !payload.client_message_id || payload.content === undefined || !data.conversation_id || data.conversation_id !== activeConversationId) return
+      if (!MESSAGE_EVENTS.includes(data.type ?? '') || !payload?.message_id || (!payload.sender_id && !payload.webhook_name) || !payload.client_message_id || payload.content === undefined || !data.conversation_id || data.conversation_id !== activeConversationId) return
       convo.mergeMessages([{
         id: payload.message_id,
         conversation_id: data.conversation_id,
-        sender_id: payload.sender_id,
+        sender_id: payload.sender_id ?? null,
+        webhook_name: payload.webhook_name ?? null,
         sequence: data.sequence ?? 0,
         client_message_id: payload.client_message_id,
         reply_to_message_id: payload.reply_to_message_id,

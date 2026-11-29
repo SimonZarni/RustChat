@@ -3750,7 +3750,8 @@ async fn websocket_closes_and_allows_resubscribe_after_message_bus_lag(pool: PgP
             .send(Message {
                 id: MessageId::from_uuid(Uuid::now_v7()),
                 conversation_id: ConversationId::from_uuid(conversation_id),
-                sender_id: UserId::from_uuid(bobby_id),
+                sender_id: Some(UserId::from_uuid(bobby_id)),
+                webhook_name: None,
                 sequence,
                 client_message_id: Uuid::now_v7(),
                 reply_to_message_id: None,
@@ -3867,7 +3868,8 @@ async fn websocket_disconnects_a_real_slow_reader_after_send_timeout(pool: PgPoo
             .send(Message {
                 id: MessageId::from_uuid(Uuid::now_v7()),
                 conversation_id: ConversationId::from_uuid(conversation_id),
-                sender_id: UserId::from_uuid(bobby_id),
+                sender_id: Some(UserId::from_uuid(bobby_id)),
+                webhook_name: None,
                 sequence,
                 client_message_id: Uuid::now_v7(),
                 reply_to_message_id: None,

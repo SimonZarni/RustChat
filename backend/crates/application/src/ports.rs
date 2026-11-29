@@ -10,7 +10,7 @@ use rustchat_domain::{
     identity::{
         AttachmentId, CategoryId, ChannelId, CommunityId, ConversationId, EmailAddress, MessageId,
         PlainPassword, ProfilePrivacy, RoleId, Session, SessionId, User, UserId, UserProfile,
-        Username,
+        Username, WebhookId,
     },
     message::{
         DeliveryCursor, Message, MessageContent, MessagePage, MessageReaction, ReactionEmoji,
@@ -24,6 +24,18 @@ use crate::error::AppError;
 /// SHA-256 digest of a session token. Only digests are persisted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TokenDigest(pub [u8; 32]);
+
+/// An incoming webhook as managers see it. The secret is never part of it.
+#[derive(Debug, Clone)]
+pub struct Webhook {
+    pub id: WebhookId,
+    pub community_id: CommunityId,
+    pub channel_id: ChannelId,
+    pub name: String,
+    pub created_by: Option<UserId>,
+    pub created_at: OffsetDateTime,
+    pub last_used_at: Option<OffsetDateTime>,
+}
 
 /// A freshly generated secret session token and its digest.
 pub struct NewToken {
@@ -755,7 +767,8 @@ pub struct MessageSearchHit {
     /// Set when the message was sent in a community channel.
     pub channel: Option<SearchChannelInfo>,
     pub sequence: i64,
-    pub sender_id: UserId,
+    /// `None` for a webhook post, whose name is then `sender_username`.
+    pub sender_id: Option<UserId>,
     pub sender_username: String,
     pub created_at: OffsetDateTime,
     pub edited_at: Option<OffsetDateTime>,
@@ -1112,6 +1125,46 @@ pub trait CommunityRepository: Send + Sync {
         community: CommunityId,
         member: UserId,
     ) -> Result<(), AppError>;
+    /// Creates a webhook for a text channel; the caller needs the manage-channels
+    /// permission. Records an audit event.
+    async fn create_webhook(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        name: String,
+        token_digest: TokenDigest,
+        now: OffsetDateTime,
+    ) -> Result<Webhook, AppError>;
+    async fn list_webhooks(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+    ) -> Result<Vec<Webhook>, AppError>;
+    async fn delete_webhook(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        webhook: WebhookId,
+    ) -> Result<(), AppError>;
+    /// Whether `token_digest` is the secret of this live webhook. Lets a caller
+    /// spend a rate-limit budget only for requests that know the secret.
+    async fn verify_webhook(
+        &self,
+        webhook: WebhookId,
+        token_digest: TokenDigest,
+    ) -> Result<bool, AppError>;
+    /// Posts as the webhook when `token_digest` matches. A wrong secret, an
+    /// unknown webhook and a deleted channel all return `NotFound`.
+    async fn post_webhook_message(
+        &self,
+        webhook: WebhookId,
+        token_digest: TokenDigest,
+        content: MessageContent,
+        now: OffsetDateTime,
+    ) -> Result<Message, AppError>;
     async fn create_invite(
         &self,
         caller: UserId,

@@ -46,7 +46,7 @@ This is the original planning inventory, not the implemented schema; see **Imple
 
 ### Implemented schema
 
-The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0044_message_search.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
+The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0045_incoming_webhooks.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
 
 **`users`**
 
@@ -134,6 +134,8 @@ Messages may reference a parent message for replies. The composite foreign key b
 **`channel_slow_mode_sends`** and `community_channels.slow_mode_seconds` (migration `0039_channel_slow_mode.sql`): a channel's minimum seconds between one member's messages (0 to 21,600) and the time each member last sent in it, updated in the message transaction so the interval holds across server instances.
 
 **`voice_call_invitations` and `voice_call_recipients`** (migration `0040_voice_call_invitations.sql`): an invitation records the conversation, the caller, its creation and expiry (45 seconds later) and `ended_at` (cancelled, declined by everyone, or expired); a partial unique index allows one open invitation per conversation. One recipient row per invited member stores their response (`pending`, `accepted`, `declined` or `dismissed`) and when they responded. Migration `0041_missed_call_notifications.sql` adds the `missed_call` notification kind for unanswered calls.
+
+**`channel_webhooks`** (migration `0045_incoming_webhooks.sql`) has one row per incoming webhook: the community and text channel it posts to (deleting either removes it), a 1 to 80 character name, `token_digest` (the 32-byte SHA-256 of the secret; the secret itself is never stored), who created it, and `last_used_at`. `messages.sender_id` became nullable and `messages` gained `webhook_id` (set to null if the webhook is deleted) and `webhook_name` (the name at posting time). The `messages_author_shape` check allows exactly two shapes: a member with no webhook name, or a webhook name with no member.
 
 **`web_push_subscriptions`** (migration `0034_web_push_subscriptions.sql`) stores private push-service endpoints and browser encryption keys for authenticated devices. The API never returns these values; entries are owner-scoped and capped at ten per account.
 

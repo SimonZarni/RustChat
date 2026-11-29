@@ -64,7 +64,9 @@ struct OutboundEvent<'a> {
 #[derive(Serialize)]
 struct EventPayload<'a> {
     message_id: Uuid,
-    sender_id: Uuid,
+    sender_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    webhook_name: Option<&'a str>,
     client_message_id: Uuid,
     reply_to_message_id: Option<Uuid>,
     mentioned_user_ids: Vec<Uuid>,
@@ -659,7 +661,8 @@ fn event_for(message: &DomainMessage) -> OutboundEvent<'_> {
         occurred_at: message.created_at,
         payload: EventPayload {
             message_id: message.id.as_uuid(),
-            sender_id: message.sender_id.as_uuid(),
+            sender_id: message.sender_id.map(|id| id.as_uuid()),
+            webhook_name: message.webhook_name.as_deref(),
             client_message_id: message.client_message_id,
             reply_to_message_id: message.reply_to_message_id.map(|id| id.as_uuid()),
             mentioned_user_ids: message
@@ -784,7 +787,8 @@ mod tests {
         let message = DomainMessage {
             id: MessageId::new(),
             conversation_id: ConversationId::new(),
-            sender_id: UserId::new(),
+            sender_id: Some(UserId::new()),
+            webhook_name: None,
             sequence: 17,
             client_message_id: Uuid::now_v7(),
             reply_to_message_id: Some(reply_to_message_id),

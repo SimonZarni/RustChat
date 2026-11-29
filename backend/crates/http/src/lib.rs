@@ -14,6 +14,7 @@ mod presence;
 mod realtime;
 mod social;
 mod voice;
+mod webhooks;
 
 use std::future::Future;
 use std::sync::{
@@ -603,6 +604,14 @@ pub fn router(state: AppState) -> Router {
             patch(communities::update_channel).delete(communities::delete_channel),
         )
         .route(
+            "/communities/{community_id}/channels/{channel_id}/webhooks",
+            get(webhooks::list).post(webhooks::create),
+        )
+        .route(
+            "/communities/{community_id}/channels/{channel_id}/webhooks/{webhook_id}",
+            delete(webhooks::delete),
+        )
+        .route(
             "/communities/{community_id}/channels/{channel_id}/slow-mode",
             get(communities::get_slow_mode).put(communities::set_slow_mode),
         )
@@ -687,6 +696,13 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/webhooks/livekit",
             post(voice::livekit_webhook).layer(DefaultBodyLimit::max(voice::MAX_WEBHOOK_BYTES)),
+        )
+        // Incoming webhooks are called by other systems, not browsers: the
+        // secret in the path is the credential, so there is no cookie or
+        // `Origin` check, and the body has its own bound.
+        .route(
+            "/api/v1/webhooks/{webhook_id}/{secret}",
+            post(webhooks::post).layer(DefaultBodyLimit::max(webhooks::MAX_POST_BYTES)),
         )
         .layer(middleware::from_fn_with_state(
             state.clone(),

@@ -220,7 +220,7 @@ Both routes require the session cookie. Sending also requires an allowed `Origin
 | `PUT /api/v1/conversations/{id}/messages/{message_id}/reactions` | `200 {"sequence":...,"changed":...,"reactions":[...]}` | Body `{"emoji":"👍"}`; adds the caller's reaction idempotently. Supported built-ins: 👍 ❤️ 😂 🎉 😮 😢 |
 | `DELETE /api/v1/conversations/{id}/messages/{message_id}/reactions` | `200 {"sequence":...,"changed":...,"reactions":[...]}` | Body `{"emoji":"👍"}`; removes only the caller's matching reaction; repeated removal is idempotent |
 
-`message` is `{id, conversation_id, sender_id, sequence, client_message_id, reply_to_message_id, mentioned_user_ids, content, attachments, created_at, edited_at, deleted_at}`. Each attachment is `{id, file_name, media_type, byte_size}`; storage keys and signed URLs are never included in message history. `reply_to_message_id` is null for a root message and otherwise references a message in the same conversation. `mentioned_user_ids` contains distinct current members matched by case-insensitive `@username` tokens in the text (up to 100 unique names); unknown names and users outside the conversation remain ordinary text. Editing a message recomputes these IDs. Content is plain text, up to 4,000 Unicode characters and 16,000 UTF-8 bytes. Sequence numbers are allocated transactionally per conversation. `next_before` is the oldest sequence in the returned page when another page exists; pass it as `before_sequence` to continue. Unknown conversations and non-members both receive `404`.
+`message` is `{id, conversation_id, sender_id, webhook_name, sequence, client_message_id, reply_to_message_id, mentioned_user_ids, content, attachments, created_at, edited_at, deleted_at}`. Each attachment is `{id, file_name, media_type, byte_size}`; storage keys and signed URLs are never included in message history. `reply_to_message_id` is null for a root message and otherwise references a message in the same conversation. `mentioned_user_ids` contains distinct current members matched by case-insensitive `@username` tokens in the text (up to 100 unique names); unknown names and users outside the conversation remain ordinary text. Editing a message recomputes these IDs. Content is plain text, up to 4,000 Unicode characters and 16,000 UTF-8 bytes. Sequence numbers are allocated transactionally per conversation. `next_before` is the oldest sequence in the returned page when another page exists; pass it as `before_sequence` to continue. Unknown conversations and non-members both receive `404`.
 
 ### Implemented: attachments (initial slice)
 
@@ -463,3 +463,27 @@ Access is the same rule message history uses: the caller must be a conversation 
 
 Matching uses a PostgreSQL trigram index (`pg_trgm`, migration `0044_message_search.sql`). The newest matches are returned first, so very broad two-character searches in a large history are the slowest case; the page size is capped at 50.
 
+## 21. Incoming webhooks
+
+An incoming webhook lets another system post into one community text channel by calling a secret URL. Voice channels cannot have webhooks.
+
+**Managing webhooks** needs the session cookie, an allowed `Origin` and the manage-channels permission; anyone else, including a plain member, receives `404`.
+
+| Method and path | Success | Notes |
+|---|---|---|
+| `GET /api/v1/communities/{id}/channels/{channel_id}/webhooks` | `200 {"webhooks":[{"id","channel_id","name","created_by","created_at","last_used_at"}]}` | Never includes secrets |
+| `POST /api/v1/communities/{id}/channels/{channel_id}/webhooks` | `201 {"webhook":{...},"token":"...","url_path":"/api/v1/webhooks/{id}/{token}"}` | Body `{"name":"Deploy bot"}`, 1 to 80 characters after trimming, no control characters (`422` otherwise). The token is returned only here; only its SHA-256 digest is stored |
+| `DELETE /api/v1/communities/{id}/channels/{channel_id}/webhooks/{webhook_id}` | `204` | The URL stops working immediately; messages it posted stay |
+
+**Posting** is `POST /api/v1/webhooks/{webhook_id}/{token}` with body `{"content":"text"}` (1 to 4,000 characters like any message; unknown fields are rejected; the request body is capped at 64 KiB). It needs no cookie and no `Origin`, because the secret in the path is the credential. It answers `201 {"message_id":"...","sequence":N}`. A malformed ID, an unknown webhook, a wrong secret and a deleted webhook or channel all return the same `404`.
+
+Behaviour of a webhook message:
+
+- It is an ordinary channel message with a sequence number, delivered to readers by the normal realtime events, history and search. `sender_id` is `null` and `webhook_name` holds the webhook's name as it was when posted. Search results carry `sender_id: null` and the name in `sender_username`. Clients must handle a `null` sender (the web client shows the name with a "Bot" badge).
+- It never mentions or notifies anyone: the text is stored as written and `mentioned_user_ids` is empty.
+- Nobody can edit it as the author. Moderators with message-management permission can delete it like any message.
+- Read-only channels still accept webhook posts, since a manager chose to create the webhook.
+
+**Limits.** Each webhook shares the per-user message budget (60 per minute by default, `RUSTCHAT_MESSAGE_SEND_LIMIT`) but counts it separately, so one noisy integration cannot starve another. The budget is spent only after the secret has been checked. A request with a wrong secret spends the caller's per-network failed-authentication budget (`RUSTCHAT_UNAUTHENTICATED_LIMIT`) and receives `429` once that is used up.
+
+Creating and deleting webhooks are written to the community audit log as `webhook.created` and `webhook.deleted`. The secret is never logged.

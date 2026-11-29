@@ -868,3 +868,10 @@ button.sidebar-search:hover { background: var(--subtle); }
 .unread-divider { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .04em; }
 .unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--accent); opacity: .6; }
 .unread-divider span { padding: 2px 10px; border: 1px solid var(--accent); border-radius: 999px; }
+
+/* Incoming webhooks */
+.bot-badge { margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--ink); border: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; }
+.webhooks-panel { margin-top: 12px; }
+.webhooks-panel h3 { flex: 1; margin: 0; }
+.webhook-secret { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
+.webhook-secret input { width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: 12px; }

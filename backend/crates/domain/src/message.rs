@@ -56,7 +56,10 @@ impl MessageContent {
 pub struct Message {
     pub id: MessageId,
     pub conversation_id: ConversationId,
-    pub sender_id: UserId,
+    /// The member who wrote the message; `None` for a webhook post.
+    pub sender_id: Option<UserId>,
+    /// The posting webhook's name at the time, set exactly when `sender_id` is not.
+    pub webhook_name: Option<String>,
     pub sequence: i64,
     pub client_message_id: Uuid,
     pub reply_to_message_id: Option<MessageId>,

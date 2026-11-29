@@ -325,7 +325,10 @@ pub struct HistoryQuery {
 pub struct MessageDto {
     id: Uuid,
     conversation_id: Uuid,
-    sender_id: Uuid,
+    /// `null` when a webhook posted the message; see `webhook_name`.
+    sender_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    webhook_name: Option<String>,
     sequence: i64,
     client_message_id: Uuid,
     reply_to_message_id: Option<Uuid>,
@@ -345,7 +348,8 @@ impl From<Message> for MessageDto {
         Self {
             id: message.id.as_uuid(),
             conversation_id: message.conversation_id.as_uuid(),
-            sender_id: message.sender_id.as_uuid(),
+            sender_id: message.sender_id.map(|id| id.as_uuid()),
+            webhook_name: message.webhook_name,
             sequence: message.sequence,
             client_message_id: message.client_message_id,
             reply_to_message_id: message.reply_to_message_id.map(|id| id.as_uuid()),
@@ -593,7 +597,7 @@ pub struct SearchHitDto {
     conversation_name: Option<String>,
     channel: Option<SearchChannelDto>,
     sequence: i64,
-    sender_id: Uuid,
+    sender_id: Option<Uuid>,
     sender_username: String,
     #[serde(with = "time::serde::rfc3339")]
     created_at: time::OffsetDateTime,
@@ -665,7 +669,7 @@ pub async fn search(
                     community_name: channel.community_name,
                 }),
                 sequence: hit.sequence,
-                sender_id: hit.sender_id.as_uuid(),
+                sender_id: hit.sender_id.map(|id| id.as_uuid()),
                 sender_username: hit.sender_username,
                 created_at: hit.created_at,
                 edited_at: hit.edited_at,

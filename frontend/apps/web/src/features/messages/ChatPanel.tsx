@@ -72,7 +72,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, in
           <MessageComposer
             key={`${user.id}:${active.id}`} userId={user.id} conversationId={active.id}
             placeholder={active.placeholder} readOnly={active.readOnly} members={conversation.members.filter((member) => member.id !== user.id)}
-            replyTo={conversation.replyTo} replyAuthor={conversation.replyTo ? conversation.profiles[conversation.replyTo.sender_id]?.username ?? 'member' : ''}
+            replyTo={conversation.replyTo} replyAuthor={conversation.replyTo ? (conversation.replyTo.sender_id ? conversation.profiles[conversation.replyTo.sender_id]?.username : conversation.replyTo.webhook_name) ?? 'member' : ''}
             onCancelReply={() => conversation.setReplyTo(null)} onSend={conversation.send} onTyping={onTyping}
           />
         </>

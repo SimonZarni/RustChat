@@ -110,6 +110,8 @@ Do not advertise RustChat as E2EE until the complete key lifecycle and relevant 
 - Per-conversation notification settings are readable and writable only through the caller's current conversation/channel visibility; message and mention preferences are enforced in the message transaction and do not suppress message delivery.
 - Web Push subscriptions are owner-scoped, limited to ten per account, and accept only HTTPS endpoints from known browser push services to prevent using the server as an arbitrary URL fetcher. Subscription endpoints and encryption keys are never returned by the API; push content is generic and contains no message text.
 
+- Incoming webhook URLs are bearer credentials for posting into one channel. The secret is 256 bits from the operating system's random source, shown once, and stored only as a SHA-256 digest. Wrong, unknown and deleted webhooks are indistinguishable (`404`), the secret is checked before any per-webhook budget is spent, failures count against the caller's network, and webhook posts never mention or notify members. Only members with the manage-channels permission can create, list or delete them, and both create and delete are audited. A leaked URL lets an attacker post into that channel until it is deleted, so treat it like a password and delete it if exposed. Webhooks only receive messages; the server never fetches a URL on their behalf.
+
 ## 12. Threats to test
 
 At minimum, consider:

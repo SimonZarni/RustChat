@@ -8,7 +8,8 @@ export type SearchHit = {
   conversation_name: string | null
   channel: { id: string; name: string; community_id: string; community_name: string } | null
   sequence: number
-  sender_id: string
+  /** `null` for a webhook post; `sender_username` is then the webhook's name. */
+  sender_id: string | null
   sender_username: string
   created_at: string
   edited_at: string | null

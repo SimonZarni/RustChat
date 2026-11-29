@@ -14,7 +14,9 @@ export type Conversation = {
 export type Message = {
   id: string
   conversation_id: string
-  sender_id: string
+  /** `null` when a webhook posted the message; `webhook_name` is then its author. */
+  sender_id: string | null
+  webhook_name?: string | null
   sequence: number
   client_message_id: string
   reply_to_message_id?: string | null

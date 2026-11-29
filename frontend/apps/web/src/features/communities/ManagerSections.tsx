@@ -2,6 +2,7 @@ import { useState, type Dispatch, type FormEvent, type SetStateAction } from 're
 import { useDialogs } from '../../components/dialogs-context'
 import { api, errorMessage } from '../../lib/api'
 import type { Category, Channel, CommunityInvite, User } from '../../types'
+import { WebhooksPanel } from './WebhooksPanel'
 
 type ErrorProps = { onError: (message: string) => void }
 
@@ -101,6 +102,8 @@ export function ChannelsSection({ communityId, channels, categories, setChannels
 }) {
   const dialogs = useDialogs()
   const [slowModeStatus, setSlowModeStatus] = useState('')
+  const [webhookChannelId, setWebhookChannelId] = useState<string | null>(null)
+  const webhookChannel = channels.find((item) => item.id === webhookChannelId)
   async function update(channel: Channel, changes: Partial<Pick<Channel, 'name' | 'category_id'>>, failure: string) {
     try {
       const updated = await api<{ channel: Channel }>(`/api/v1/communities/${communityId}/channels/${channel.id}`, {
@@ -151,9 +154,11 @@ export function ChannelsSection({ communityId, channels, categories, setChannels
           </select>
           <button type="button" onClick={() => void rename(channel)}>Rename</button>
           {channel.channel_type !== 'voice' && <button type="button" onClick={() => void slowMode(channel)} aria-label={`Slow mode for ${channel.name}`}>Slow mode</button>}
+          {channel.channel_type !== 'voice' && <button type="button" onClick={() => setWebhookChannelId(channel.id)} aria-label={`Webhooks for ${channel.name}`}>Webhooks</button>}
           <button type="button" onClick={() => void remove(channel)}>Delete</button>
         </div>
       ))}
+      {webhookChannel && <WebhooksPanel key={webhookChannel.id} communityId={communityId} channel={webhookChannel} onClose={() => setWebhookChannelId(null)} onError={onError} />}
     </section>
   )
 }

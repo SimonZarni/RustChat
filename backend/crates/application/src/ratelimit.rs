@@ -145,6 +145,17 @@ impl ApiRateLimiter {
         self.spend(&key, rule).await
     }
 
+    /// Spend one post of an incoming webhook, which shares the per-user message
+    /// budget but is counted per webhook so one noisy integration cannot starve
+    /// another.
+    pub async fn enforce_webhook(
+        &self,
+        webhook: rustchat_domain::identity::WebhookId,
+    ) -> Result<(), AppError> {
+        let key = format!("api:webhook:{}", webhook.as_uuid());
+        self.spend(&key, self.config.messages_per_user).await
+    }
+
     /// Spend one failed-authentication request for a client network.
     pub async fn enforce_unauthenticated(&self, client_ip: IpAddr) -> Result<(), AppError> {
         let key = format!("api:unauthenticated:{}", ip_bucket(client_ip));

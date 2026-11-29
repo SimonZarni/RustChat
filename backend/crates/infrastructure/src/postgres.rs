@@ -14,6 +14,7 @@ use rustchat_application::{
         FriendRequest, MessageRepository, MfaRepository, NewSession, NewUser, NotificationRecord,
         NotificationRepository, SessionRepository, SocialRepository, SocialUser, TokenDigest,
         TotpRecord, UserCredentials, UserRepository, VerifyEmailOutcome, WebPushSubscription,
+        Webhook,
     },
 };
 use rustchat_domain::{
@@ -23,7 +24,7 @@ use rustchat_domain::{
     identity::{
         AttachmentId, CategoryId, ChannelId, CommunityId, ConversationId, MessageId,
         ProfilePrivacy, ProfileVisibility, RoleId, Session, SessionId, User, UserId, UserProfile,
-        Username,
+        Username, WebhookId,
     },
     message::{
         DeliveryCursor, Message, MessageContent, MessagePage, MessageReaction, ReactionEmoji,
@@ -2902,6 +2903,166 @@ impl CommunityRepository for PgCommunityRepository {
         Ok(())
     }
 
+    async fn create_webhook(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        name: String,
+        token_digest: TokenDigest,
+        now: OffsetDateTime,
+    ) -> Result<Webhook, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let id = Uuid::now_v7();
+        // Only a text channel of this community, and only for a manager.
+        let created = sqlx::query("INSERT INTO channel_webhooks (id, community_id, channel_id, name, token_digest, created_by, created_at) SELECT $1, ch.community_id, ch.id, $4, $5, $3, $6 FROM community_channels ch WHERE ch.id = $2 AND ch.community_id = $7 AND ch.channel_type = 'text' AND community_has_permission($3, ch.community_id, 4)")
+            .bind(id).bind(channel.as_uuid()).bind(caller.as_uuid()).bind(&name).bind(token_digest.0.to_vec()).bind(now).bind(community.as_uuid())
+            .execute(&mut *tx).await.map_err(db_error)?;
+        if created.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'webhook.created',$4,$5)")
+            .bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(serde_json::json!({"webhook_id":id,"channel_id":channel.as_uuid(),"name":name})).bind(now)
+            .execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(Webhook {
+            id: WebhookId::from_uuid(id),
+            community_id: community,
+            channel_id: channel,
+            name,
+            created_by: Some(caller),
+            created_at: now,
+            last_used_at: None,
+        })
+    }
+
+    async fn list_webhooks(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+    ) -> Result<Vec<Webhook>, AppError> {
+        let allowed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.id = $1 AND ch.community_id = $2 AND community_has_permission($3, ch.community_id, 4))")
+            .bind(channel.as_uuid()).bind(community.as_uuid()).bind(caller.as_uuid()).fetch_one(&self.pool).await.map_err(db_error)?;
+        if !allowed {
+            return Err(AppError::NotFound);
+        }
+        let rows = sqlx::query("SELECT id, name, created_by, created_at, last_used_at FROM channel_webhooks WHERE channel_id = $1 ORDER BY created_at, id")
+            .bind(channel.as_uuid()).fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.iter()
+            .map(|row| {
+                Ok(Webhook {
+                    id: WebhookId::from_uuid(row.try_get("id").map_err(db_error)?),
+                    community_id: community,
+                    channel_id: channel,
+                    name: row.try_get("name").map_err(db_error)?,
+                    created_by: row
+                        .try_get::<Option<Uuid>, _>("created_by")
+                        .map_err(db_error)?
+                        .map(UserId::from_uuid),
+                    created_at: row.try_get("created_at").map_err(db_error)?,
+                    last_used_at: row.try_get("last_used_at").map_err(db_error)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn delete_webhook(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        webhook: WebhookId,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let removed = sqlx::query("DELETE FROM channel_webhooks w USING community_channels ch WHERE w.id = $1 AND w.channel_id = $2 AND ch.id = w.channel_id AND ch.community_id = $3 AND community_has_permission($4, ch.community_id, 4)")
+            .bind(webhook.as_uuid()).bind(channel.as_uuid()).bind(community.as_uuid()).bind(caller.as_uuid())
+            .execute(&mut *tx).await.map_err(db_error)?;
+        if removed.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'webhook.deleted',$4,now())")
+            .bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(serde_json::json!({"webhook_id":webhook.as_uuid(),"channel_id":channel.as_uuid()}))
+            .execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(())
+    }
+
+    async fn verify_webhook(
+        &self,
+        webhook: WebhookId,
+        token_digest: TokenDigest,
+    ) -> Result<bool, AppError> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channel_webhooks w JOIN community_channels ch ON ch.id = w.channel_id WHERE w.id = $1 AND w.token_digest = $2 AND ch.channel_type = 'text')")
+            .bind(webhook.as_uuid())
+            .bind(token_digest.0.to_vec())
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db_error)
+    }
+
+    async fn post_webhook_message(
+        &self,
+        webhook: WebhookId,
+        token_digest: TokenDigest,
+        content: MessageContent,
+        now: OffsetDateTime,
+    ) -> Result<Message, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let found = sqlx::query("SELECT w.name, ch.conversation_id FROM channel_webhooks w JOIN community_channels ch ON ch.id = w.channel_id WHERE w.id = $1 AND w.token_digest = $2 AND ch.channel_type = 'text'")
+            .bind(webhook.as_uuid()).bind(token_digest.0.to_vec()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        let Some(found) = found else {
+            return Err(AppError::NotFound);
+        };
+        let name: String = found.try_get("name").map_err(db_error)?;
+        let conversation =
+            ConversationId::from_uuid(found.try_get("conversation_id").map_err(db_error)?);
+        let now = now
+            .replace_nanosecond(now.nanosecond() / 1000 * 1000)
+            .unwrap_or(now);
+        let sequence: i64 = sqlx::query_scalar("UPDATE conversations SET last_sequence = last_sequence + 1, last_message_at = GREATEST(last_message_at, $2) WHERE id = $1 RETURNING last_sequence")
+            .bind(conversation.as_uuid()).bind(now).fetch_one(&mut *tx).await.map_err(db_error)?;
+        let id = MessageId::new();
+        let client_message_id = Uuid::now_v7();
+        let fingerprint: [u8; 32] = Sha256::digest(content.as_str().as_bytes()).into();
+        sqlx::query("INSERT INTO messages (id, conversation_id, sequence, sender_id, webhook_id, webhook_name, client_message_id, content, request_fingerprint, created_at) VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9)")
+            .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(sequence).bind(webhook.as_uuid()).bind(&name).bind(client_message_id).bind(content.as_str()).bind(fingerprint.as_slice()).bind(now)
+            .execute(&mut *tx).await.map_err(db_error)?;
+        let payload = serde_json::json!({
+            "type": "message.created",
+            "version": 1,
+            "event_id": id.as_uuid(),
+            "conversation_id": conversation.as_uuid(),
+            "sequence": sequence,
+            "occurred_at": now.format(&time::format_description::well_known::Rfc3339).map_err(AppError::internal)?,
+            "payload": { "message_id": id.as_uuid(), "sender_id": serde_json::Value::Null, "webhook_name": name, "client_message_id": client_message_id, "reply_to_message_id": serde_json::Value::Null, "mentioned_user_ids": Vec::<Uuid>::new(), "content": content.as_str() }
+        });
+        sqlx::query("INSERT INTO outbox_events (id, conversation_id, sequence, event_type, payload, created_at) VALUES ($1, $2, $3, 'message.created', $4, $5)")
+            .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(sequence).bind(payload).bind(now)
+            .execute(&mut *tx).await.map_err(db_error)?;
+        sqlx::query("UPDATE channel_webhooks SET last_used_at = $2 WHERE id = $1")
+            .bind(webhook.as_uuid())
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(Message {
+            id,
+            conversation_id: conversation,
+            sender_id: None,
+            webhook_name: Some(name),
+            sequence,
+            client_message_id,
+            reply_to_message_id: None,
+            mentioned_user_ids: Vec::new(),
+            content,
+            created_at: now,
+            edited_at: None,
+            deleted_at: None,
+        })
+    }
+
     async fn create_invite(
         &self,
         caller: UserId,
@@ -3494,7 +3655,11 @@ fn message_from_row(row: &PgRow) -> Result<Message, AppError> {
         conversation_id: ConversationId::from_uuid(
             row.try_get("conversation_id").map_err(db_error)?,
         ),
-        sender_id: UserId::from_uuid(row.try_get("sender_id").map_err(db_error)?),
+        sender_id: row
+            .try_get::<Option<Uuid>, _>("sender_id")
+            .map_err(db_error)?
+            .map(UserId::from_uuid),
+        webhook_name: row.try_get("webhook_name").map_err(db_error)?,
         sequence: row.try_get("sequence").map_err(db_error)?,
         client_message_id: row.try_get("client_message_id").map_err(db_error)?,
         reply_to_message_id: row
@@ -3686,7 +3851,7 @@ impl MessageRepository for PgMessageRepository {
         // member of the conversation and, for community channels, still hold the
         // read permission. Deleted messages and senders the caller has a block
         // relationship with, in either direction, never match.
-        let rows = sqlx::query("SELECT m.id, m.conversation_id, m.sequence, m.sender_id, u.username AS sender_username, m.content, m.created_at, m.edited_at, c.kind, c.name AS conversation_name, ch.id AS channel_id, ch.name AS channel_name, ch.community_id, cmn.name AS community_name FROM messages m JOIN conversation_members mem ON mem.conversation_id = m.conversation_id AND mem.user_id = $1 JOIN conversations c ON c.id = m.conversation_id JOIN users u ON u.id = m.sender_id LEFT JOIN community_channels ch ON ch.conversation_id = m.conversation_id LEFT JOIN communities cmn ON cmn.id = ch.community_id WHERE m.deleted_at IS NULL AND m.content ILIKE $2 ESCAPE '\\' AND (ch.id IS NULL OR channel_has_permission($1, ch.id, 129)) AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = m.sender_id) OR (b.blocker_id = m.sender_id AND b.blocked_id = $1)) AND ($3::uuid IS NULL OR m.conversation_id = $3) AND ($4::text IS NULL OR lower(u.username) = lower($4)) AND ($5::timestamptz IS NULL OR m.created_at >= $5) AND ($6::timestamptz IS NULL OR m.created_at < $6) AND ($7::timestamptz IS NULL OR (m.created_at, m.id) < ($7, $8)) ORDER BY m.created_at DESC, m.id DESC LIMIT $9")
+        let rows = sqlx::query("SELECT m.id, m.conversation_id, m.sequence, m.sender_id, COALESCE(u.username, m.webhook_name) AS sender_username, m.content, m.created_at, m.edited_at, c.kind, c.name AS conversation_name, ch.id AS channel_id, ch.name AS channel_name, ch.community_id, cmn.name AS community_name FROM messages m JOIN conversation_members mem ON mem.conversation_id = m.conversation_id AND mem.user_id = $1 JOIN conversations c ON c.id = m.conversation_id LEFT JOIN users u ON u.id = m.sender_id LEFT JOIN community_channels ch ON ch.conversation_id = m.conversation_id LEFT JOIN communities cmn ON cmn.id = ch.community_id WHERE m.deleted_at IS NULL AND m.content ILIKE $2 ESCAPE '\\' AND (ch.id IS NULL OR channel_has_permission($1, ch.id, 129)) AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = m.sender_id) OR (b.blocker_id = m.sender_id AND b.blocked_id = $1)) AND ($3::uuid IS NULL OR m.conversation_id = $3) AND ($4::text IS NULL OR lower(u.username) = lower($4)) AND ($5::timestamptz IS NULL OR m.created_at >= $5) AND ($6::timestamptz IS NULL OR m.created_at < $6) AND ($7::timestamptz IS NULL OR (m.created_at, m.id) < ($7, $8)) ORDER BY m.created_at DESC, m.id DESC LIMIT $9")
             .bind(caller.as_uuid())
             .bind(&pattern)
             .bind(query.conversation.map(|id| id.as_uuid()))
@@ -3727,7 +3892,10 @@ impl MessageRepository for PgMessageRepository {
                 conversation_name: row.try_get("conversation_name").map_err(db_error)?,
                 channel,
                 sequence: row.try_get("sequence").map_err(db_error)?,
-                sender_id: UserId::from_uuid(row.try_get("sender_id").map_err(db_error)?),
+                sender_id: row
+                    .try_get::<Option<Uuid>, _>("sender_id")
+                    .map_err(db_error)?
+                    .map(UserId::from_uuid),
                 sender_username: row.try_get("sender_username").map_err(db_error)?,
                 created_at: row.try_get("created_at").map_err(db_error)?,
                 edited_at: row.try_get("edited_at").map_err(db_error)?,
@@ -3808,7 +3976,7 @@ impl MessageRepository for PgMessageRepository {
             return Err(AppError::NotFound);
         }
 
-        let existing = sqlx::query("SELECT id, conversation_id, sender_id, sequence, client_message_id, reply_to_message_id, content, request_fingerprint, created_at, edited_at, deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = messages.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages WHERE conversation_id = $1 AND sender_id = $2 AND client_message_id = $3")
+        let existing = sqlx::query("SELECT id, conversation_id, sender_id, webhook_name, sequence, client_message_id, reply_to_message_id, content, request_fingerprint, created_at, edited_at, deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = messages.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages WHERE conversation_id = $1 AND sender_id = $2 AND client_message_id = $3")
             .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(client_message_id.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
         if let Some(row) = existing {
             let stored_fingerprint: Vec<u8> =
@@ -3899,7 +4067,8 @@ impl MessageRepository for PgMessageRepository {
         Ok(Message {
             id,
             conversation_id: conversation,
-            sender_id: caller,
+            sender_id: Some(caller),
+            webhook_name: None,
             sequence,
             client_message_id: client_message_id.as_uuid(),
             reply_to_message_id,
@@ -3921,10 +4090,10 @@ impl MessageRepository for PgMessageRepository {
     ) -> Result<MessagePage, AppError> {
         let take = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
         let (rows, is_after) = if let Some(after) = after_sequence {
-            (sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.conversation_id = $1 AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = m.conversation_id AND cm.user_id = $2) AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND NOT channel_has_permission($2, ch.id, 129)) AND m.sequence > $3 ORDER BY m.sequence ASC LIMIT $4")
+            (sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.conversation_id = $1 AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = m.conversation_id AND cm.user_id = $2) AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND NOT channel_has_permission($2, ch.id, 129)) AND m.sequence > $3 ORDER BY m.sequence ASC LIMIT $4")
                 .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(after).bind(take).fetch_all(&self.pool).await.map_err(db_error)?, true)
         } else {
-            (sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.conversation_id = $1 AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = m.conversation_id AND cm.user_id = $2) AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND NOT channel_has_permission($2, ch.id, 129)) AND ($3::bigint IS NULL OR m.sequence < $3) ORDER BY m.sequence DESC LIMIT $4")
+            (sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.conversation_id = $1 AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = m.conversation_id AND cm.user_id = $2) AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND NOT channel_has_permission($2, ch.id, 129)) AND ($3::bigint IS NULL OR m.sequence < $3) ORDER BY m.sequence DESC LIMIT $4")
                 .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(before_sequence).bind(take).fetch_all(&self.pool).await.map_err(db_error)?, false)
         };
         // An empty history and a non-member must have distinct outcomes only for members; check
@@ -3979,7 +4148,7 @@ impl MessageRepository for PgMessageRepository {
             .await
             .map_err(db_error)?;
         insert_mentions(&mut tx, message, conversation, &mentioned_user_ids).await?;
-        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
+        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
             .bind(updated.try_get::<Uuid, _>("id").map_err(db_error)?)
             .fetch_one(&mut *tx)
             .await
@@ -4008,7 +4177,7 @@ impl MessageRepository for PgMessageRepository {
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
-        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
+        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
             .bind(updated.try_get::<Uuid, _>("id").map_err(db_error)?)
             .fetch_one(&mut *tx)
             .await
@@ -4558,7 +4727,7 @@ impl PgOutboxRepository {
 #[async_trait]
 impl rustchat_application::ports::OutboxRepository for PgOutboxRepository {
     async fn message_by_id(&self, message_id: MessageId) -> Result<Option<Message>, AppError> {
-        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
+        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
             .bind(message_id.as_uuid())
             .fetch_optional(&self.pool)
             .await
@@ -4584,7 +4753,7 @@ impl rustchat_application::ports::OutboxRepository for PgOutboxRepository {
         if claimed.is_empty() {
             return Ok(Vec::new());
         }
-        let rows = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM outbox_events o JOIN messages m ON m.id = COALESCE(NULLIF(o.payload->>'message_id', '')::uuid, NULLIF(o.payload->'payload'->>'message_id', '')::uuid, o.id) WHERE o.id = ANY($1) ORDER BY o.created_at, o.id")
+        let rows = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM outbox_events o JOIN messages m ON m.id = COALESCE(NULLIF(o.payload->>'message_id', '')::uuid, NULLIF(o.payload->'payload'->>'message_id', '')::uuid, o.id) WHERE o.id = ANY($1) ORDER BY o.created_at, o.id")
             .bind(&claimed).fetch_all(&self.pool).await.map_err(db_error)?;
         rows.iter().map(message_from_row).collect()
     }
