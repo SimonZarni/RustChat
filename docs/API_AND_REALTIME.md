@@ -441,3 +441,23 @@ Each entry also carries:
 - `unread_count`: messages from other members after the caller's read cursor, excluding the caller's own messages, deleted messages and blocked senders, capped at 100 (clients show `99+`). Deleting a message therefore lowers the count, and a deletion never changes list order because `last_activity_at` only moves forward. Single-conversation reads (`GET /conversations/{id}`, create responses) do not include these fields.
 
 Previews and counts are read from the database on each list request. The web client refreshes the list (coalesced over 800 ms) after reading or sending, on notifications, focus and reconnect, and every 30 seconds while visible, because realtime message events are only delivered for the open conversation; a group message without a mention in a conversation that is not open can therefore take up to 30 seconds to appear.
+
+## 20. Message search
+
+`GET /api/v1/search/messages` finds messages the caller may read. It requires a session and returns `{"results":[...],"next_cursor":"..."|null}`, newest first.
+
+| Query parameter | Meaning |
+|---|---|
+| `q` | Required text, trimmed, 2 to 100 characters. Matched case-insensitively as a substring (so partial words and languages written without spaces work); `%`, `_` and `\` are matched literally |
+| `conversation_id` | Only this conversation or channel. A conversation the caller cannot read simply returns nothing, so it cannot be probed |
+| `from` | Only messages from this username (case-insensitive) |
+| `since`, `until` | RFC 3339 instants; `since` is inclusive, `until` exclusive, and `since` must not be after `until` |
+| `limit` | 1 to 50, default 20 |
+| `before` | Opaque cursor from `next_cursor`: `<created_at unix microseconds>_<message id>`, ordered by `(created_at, id)`, so messages sent while a client is paging cannot repeat or skip an entry |
+
+Each result has `message_id`, `conversation_id`, `conversation_kind` (`direct` or `group`), `conversation_name` (named groups), `channel` (`id`, `name`, `community_id`, `community_name` for community channel messages, otherwise `null`), `sequence`, `sender_id`, `sender_username`, `created_at`, `edited_at` and `snippet`: the text around the first match, with whitespace collapsed and `…` where it was cut. A malformed or out-of-range parameter returns `422 INVALID_SEARCH` (a malformed `conversation_id` returns `400`).
+
+Access is the same rule message history uses: the caller must be a conversation member and, for community channels, must still hold the read permission. Deleted messages are never found, edited messages are found by their current text, and messages from a sender the caller has a block relationship with, in either direction, are skipped. Attachment file names are not searched. The ordinary per-user read rate limit applies. Search does not cover end-to-end encrypted content; RustChat has none today.
+
+Matching uses a PostgreSQL trigram index (`pg_trgm`, migration `0044_message_search.sql`). The newest matches are returned first, so very broad two-character searches in a large history are the slowest case; the page size is capped at 50.
+

@@ -3660,6 +3660,80 @@ async fn enforce_channel_slow_mode(
 
 #[async_trait]
 impl MessageRepository for PgMessageRepository {
+    async fn search(
+        &self,
+        caller: UserId,
+        query: rustchat_application::ports::MessageSearchQuery,
+    ) -> Result<rustchat_application::ports::MessageSearchPage, AppError> {
+        use rustchat_application::{
+            ports::{MessageSearchCursor, MessageSearchHit, MessageSearchPage, SearchChannelInfo},
+            search::{escape_like, snippet},
+        };
+        let take = i64::try_from(query.limit.saturating_add(1)).unwrap_or(i64::MAX);
+        let pattern = format!("%{}%", escape_like(&query.text));
+        // Access is exactly what message history enforces: the caller must be a
+        // member of the conversation and, for community channels, still hold the
+        // read permission. Deleted messages and senders the caller has a block
+        // relationship with, in either direction, never match.
+        let rows = sqlx::query("SELECT m.id, m.conversation_id, m.sequence, m.sender_id, u.username AS sender_username, m.content, m.created_at, m.edited_at, c.kind, c.name AS conversation_name, ch.id AS channel_id, ch.name AS channel_name, ch.community_id, cmn.name AS community_name FROM messages m JOIN conversation_members mem ON mem.conversation_id = m.conversation_id AND mem.user_id = $1 JOIN conversations c ON c.id = m.conversation_id JOIN users u ON u.id = m.sender_id LEFT JOIN community_channels ch ON ch.conversation_id = m.conversation_id LEFT JOIN communities cmn ON cmn.id = ch.community_id WHERE m.deleted_at IS NULL AND m.content ILIKE $2 ESCAPE '\\' AND (ch.id IS NULL OR channel_has_permission($1, ch.id, 129)) AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = m.sender_id) OR (b.blocker_id = m.sender_id AND b.blocked_id = $1)) AND ($3::uuid IS NULL OR m.conversation_id = $3) AND ($4::text IS NULL OR lower(u.username) = lower($4)) AND ($5::timestamptz IS NULL OR m.created_at >= $5) AND ($6::timestamptz IS NULL OR m.created_at < $6) AND ($7::timestamptz IS NULL OR (m.created_at, m.id) < ($7, $8)) ORDER BY m.created_at DESC, m.id DESC LIMIT $9")
+            .bind(caller.as_uuid())
+            .bind(&pattern)
+            .bind(query.conversation.map(|id| id.as_uuid()))
+            .bind(query.sender_username.as_deref())
+            .bind(query.since)
+            .bind(query.until)
+            .bind(query.before.map(|cursor| cursor.created_at))
+            .bind(query.before.map(|cursor| cursor.message.as_uuid()))
+            .bind(take)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_error)?;
+        let has_more = rows.len() > query.limit;
+        let mut hits = Vec::with_capacity(rows.len().min(query.limit));
+        for row in rows.iter().take(query.limit) {
+            let content: String = row.try_get("content").map_err(db_error)?;
+            let kind: String = row.try_get("kind").map_err(db_error)?;
+            let channel_id: Option<Uuid> = row.try_get("channel_id").map_err(db_error)?;
+            let channel = match channel_id {
+                Some(channel_id) => Some(SearchChannelInfo {
+                    channel_id,
+                    channel_name: row.try_get("channel_name").map_err(db_error)?,
+                    community_id: row.try_get("community_id").map_err(db_error)?,
+                    community_name: row.try_get("community_name").map_err(db_error)?,
+                }),
+                None => None,
+            };
+            hits.push(MessageSearchHit {
+                message_id: MessageId::from_uuid(row.try_get("id").map_err(db_error)?),
+                conversation_id: ConversationId::from_uuid(
+                    row.try_get("conversation_id").map_err(db_error)?,
+                ),
+                conversation_kind: if kind == "direct" {
+                    ConversationKind::Direct
+                } else {
+                    ConversationKind::Group
+                },
+                conversation_name: row.try_get("conversation_name").map_err(db_error)?,
+                channel,
+                sequence: row.try_get("sequence").map_err(db_error)?,
+                sender_id: UserId::from_uuid(row.try_get("sender_id").map_err(db_error)?),
+                sender_username: row.try_get("sender_username").map_err(db_error)?,
+                created_at: row.try_get("created_at").map_err(db_error)?,
+                edited_at: row.try_get("edited_at").map_err(db_error)?,
+                snippet: snippet(&content, &query.text),
+            });
+        }
+        let next_cursor = if has_more {
+            hits.last().map(|hit| MessageSearchCursor {
+                created_at: hit.created_at,
+                message: hit.message_id,
+            })
+        } else {
+            None
+        };
+        Ok(MessageSearchPage { hits, next_cursor })
+    }
+
     async fn send(
         &self,
         caller: UserId,

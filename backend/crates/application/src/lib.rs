@@ -9,6 +9,7 @@ pub mod messages;
 pub mod notifications;
 pub mod ports;
 pub mod ratelimit;
+pub mod search;
 pub mod social;
 
 #[cfg(test)]

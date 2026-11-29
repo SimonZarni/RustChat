@@ -10,7 +10,17 @@ use rustchat_domain::{
     },
 };
 
-use crate::{error::AppError, ports::MessageRepository};
+use crate::{
+    error::AppError,
+    ports::{
+        MAX_SEARCH_TEXT_CHARS, MIN_SEARCH_TEXT_CHARS, MessageRepository, MessageSearchPage,
+        MessageSearchQuery,
+    },
+};
+
+/// Most results returned in one search page.
+const MAX_SEARCH_PAGE: usize = 50;
+const MAX_SEARCH_SENDER_CHARS: usize = 64;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MessageConfig {
@@ -70,6 +80,42 @@ impl MessageService {
                 attachments,
             )
             .await
+    }
+
+    /// Searches the messages `caller` may read. The text is trimmed and must be
+    /// 2 to 100 characters; the repository enforces access, so a conversation
+    /// filter for somewhere the caller cannot read simply finds nothing.
+    pub async fn search(
+        &self,
+        caller: UserId,
+        mut query: MessageSearchQuery,
+    ) -> Result<MessageSearchPage, AppError> {
+        query.text = query.text.trim().to_owned();
+        let length = query.text.chars().count();
+        if !(MIN_SEARCH_TEXT_CHARS..=MAX_SEARCH_TEXT_CHARS).contains(&length) {
+            return Err(AppError::InvalidSearch);
+        }
+        query.sender_username = match query.sender_username.take() {
+            None => None,
+            Some(name) => {
+                let name = name.trim().to_owned();
+                if name.is_empty() || name.chars().count() > MAX_SEARCH_SENDER_CHARS {
+                    return Err(AppError::InvalidSearch);
+                }
+                Some(name)
+            }
+        };
+        if query
+            .since
+            .zip(query.until)
+            .is_some_and(|(since, until)| since > until)
+        {
+            return Err(AppError::InvalidSearch);
+        }
+        query.limit = query
+            .limit
+            .clamp(1, self.config.max_page_size.min(MAX_SEARCH_PAGE));
+        self.messages.search(caller, query).await
     }
 
     pub async fn list(

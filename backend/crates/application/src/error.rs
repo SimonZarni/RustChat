@@ -91,6 +91,8 @@ pub enum AppError {
     InvalidDeliveryCursor,
     #[error("reaction request is invalid")]
     InvalidReactionRequest,
+    #[error("search request is invalid")]
+    InvalidSearch,
     #[error("attachment request is invalid")]
     InvalidAttachmentRequest,
     #[error("attachment quota or size limit was exceeded")]

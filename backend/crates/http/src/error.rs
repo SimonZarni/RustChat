@@ -284,6 +284,11 @@ impl IntoResponse for ApiError {
                     "INVALID_REACTION_REQUEST",
                     "Provide at most 100 valid message IDs.",
                 ),
+                AppError::InvalidSearch => body(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "INVALID_SEARCH",
+                    "Search for 2 to 100 characters, with a valid sender, dates and page size.",
+                ),
                 AppError::InvalidAttachmentRequest => body(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "INVALID_ATTACHMENT_REQUEST",

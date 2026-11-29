@@ -398,6 +398,7 @@ pub fn router(state: AppState) -> Router {
             post(conversations::create).get(conversations::list),
         )
         .route("/friends", get(social::friends))
+        .route("/search/messages", get(messages::search))
         .route("/notifications", get(notifications::inbox))
         .route(
             "/notifications/push-config",

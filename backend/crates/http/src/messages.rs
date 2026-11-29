@@ -542,3 +542,113 @@ pub(crate) fn parse_id(raw: &str) -> Result<ConversationId, ApiError> {
         .map(ConversationId::from_uuid)
         .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))
 }
+
+#[derive(Deserialize)]
+pub struct SearchParams {
+    q: Option<String>,
+    conversation_id: Option<Uuid>,
+    from: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    before: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Serialize)]
+pub struct SearchChannelDto {
+    id: Uuid,
+    name: String,
+    community_id: Uuid,
+    community_name: String,
+}
+
+#[derive(Serialize)]
+pub struct SearchHitDto {
+    message_id: Uuid,
+    conversation_id: Uuid,
+    conversation_kind: &'static str,
+    conversation_name: Option<String>,
+    channel: Option<SearchChannelDto>,
+    sequence: i64,
+    sender_id: Uuid,
+    sender_username: String,
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: time::OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    edited_at: Option<time::OffsetDateTime>,
+    snippet: String,
+}
+
+#[derive(Serialize)]
+pub struct SearchEnvelope {
+    results: Vec<SearchHitDto>,
+    next_cursor: Option<String>,
+}
+
+fn parse_instant(raw: Option<String>) -> Result<Option<time::OffsetDateTime>, ApiError> {
+    raw.map(|value| {
+        time::OffsetDateTime::parse(&value, &time::format_description::well_known::Rfc3339)
+            .map_err(|_| rustchat_application::error::AppError::InvalidSearch.into())
+    })
+    .transpose()
+}
+
+/// `GET /api/v1/search/messages`: messages the caller may read that contain the text.
+pub async fn search(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Query(params): Query<SearchParams>,
+) -> Result<Json<SearchEnvelope>, ApiError> {
+    use rustchat_application::{
+        error::AppError,
+        ports::{MessageSearchCursor, MessageSearchQuery},
+    };
+    let before = params
+        .before
+        .as_deref()
+        .map(|raw| MessageSearchCursor::decode(raw).ok_or(AppError::InvalidSearch))
+        .transpose()?;
+    let query = MessageSearchQuery {
+        text: params.q.unwrap_or_default(),
+        conversation: params.conversation_id.map(ConversationId::from_uuid),
+        sender_username: params.from,
+        since: parse_instant(params.since)?,
+        until: parse_instant(params.until)?,
+        before,
+        // An explicit limit outside 1..=50 is a client error, not silently clamped.
+        limit: match params.limit {
+            None => 20,
+            Some(limit) if (1..=50).contains(&limit) => limit,
+            Some(_) => return Err(AppError::InvalidSearch.into()),
+        },
+    };
+    let page = state.messages.search(auth.user.id, query).await?;
+    Ok(Json(SearchEnvelope {
+        results: page
+            .hits
+            .into_iter()
+            .map(|hit| SearchHitDto {
+                message_id: hit.message_id.as_uuid(),
+                conversation_id: hit.conversation_id.as_uuid(),
+                conversation_kind: match hit.conversation_kind {
+                    rustchat_domain::conversation::ConversationKind::Direct => "direct",
+                    rustchat_domain::conversation::ConversationKind::Group => "group",
+                },
+                conversation_name: hit.conversation_name,
+                channel: hit.channel.map(|channel| SearchChannelDto {
+                    id: channel.channel_id,
+                    name: channel.channel_name,
+                    community_id: channel.community_id,
+                    community_name: channel.community_name,
+                }),
+                sequence: hit.sequence,
+                sender_id: hit.sender_id.as_uuid(),
+                sender_username: hit.sender_username,
+                created_at: hit.created_at,
+                edited_at: hit.edited_at,
+                snippet: hit.snippet,
+            })
+            .collect(),
+        next_cursor: page.next_cursor.map(|cursor| cursor.encode()),
+    }))
+}

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use rustchat_domain::{
     attachment::Attachment,
     community::{Category, Channel, ChannelType, Community, Role},
-    conversation::{Conversation, ConversationName},
+    conversation::{Conversation, ConversationKind, ConversationName},
     identity::{
         AttachmentId, CategoryId, ChannelId, CommunityId, ConversationId, EmailAddress, MessageId,
         PlainPassword, ProfilePrivacy, RoleId, Session, SessionId, User, UserId, UserProfile,
@@ -690,8 +690,93 @@ pub trait ConversationRepository: Send + Sync {
     async fn share_conversation(&self, first: UserId, second: UserId) -> Result<bool, AppError>;
 }
 
+/// Longest search text accepted, in characters.
+pub const MAX_SEARCH_TEXT_CHARS: usize = 100;
+/// Shortest search text accepted, in characters (after trimming).
+pub const MIN_SEARCH_TEXT_CHARS: usize = 2;
+
+/// Keyset position in search results, newest first. Carries the sort key itself,
+/// so messages sent while a client pages cannot shift the boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageSearchCursor {
+    pub created_at: OffsetDateTime,
+    pub message: MessageId,
+}
+
+impl MessageSearchCursor {
+    /// `<created_at unix microseconds>_<message id>`.
+    pub fn encode(&self) -> String {
+        format!(
+            "{}_{}",
+            self.created_at.unix_timestamp_nanos() / 1_000,
+            self.message.as_uuid()
+        )
+    }
+
+    pub fn decode(raw: &str) -> Option<Self> {
+        let (micros, id) = raw.split_once('_')?;
+        let micros: i128 = micros.parse().ok()?;
+        Some(Self {
+            created_at: OffsetDateTime::from_unix_timestamp_nanos(micros.checked_mul(1_000)?)
+                .ok()?,
+            message: MessageId::from_uuid(uuid::Uuid::parse_str(id).ok()?),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct MessageSearchQuery {
+    /// Trimmed text to find, matched case-insensitively anywhere in a message.
+    pub text: String,
+    pub conversation: Option<ConversationId>,
+    /// Only messages from this username (case-insensitive).
+    pub sender_username: Option<String>,
+    pub since: Option<OffsetDateTime>,
+    pub until: Option<OffsetDateTime>,
+    pub before: Option<MessageSearchCursor>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct SearchChannelInfo {
+    pub channel_id: uuid::Uuid,
+    pub channel_name: String,
+    pub community_id: uuid::Uuid,
+    pub community_name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MessageSearchHit {
+    pub message_id: MessageId,
+    pub conversation_id: ConversationId,
+    pub conversation_kind: ConversationKind,
+    /// Group name, when the conversation is a named group.
+    pub conversation_name: Option<String>,
+    /// Set when the message was sent in a community channel.
+    pub channel: Option<SearchChannelInfo>,
+    pub sequence: i64,
+    pub sender_id: UserId,
+    pub sender_username: String,
+    pub created_at: OffsetDateTime,
+    pub edited_at: Option<OffsetDateTime>,
+    /// The message text around the first match, whitespace-collapsed.
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MessageSearchPage {
+    pub hits: Vec<MessageSearchHit>,
+    pub next_cursor: Option<MessageSearchCursor>,
+}
+
 #[async_trait]
 pub trait MessageRepository: Send + Sync {
+    /// Messages the caller may read that contain the query text, newest first.
+    async fn search(
+        &self,
+        caller: UserId,
+        query: MessageSearchQuery,
+    ) -> Result<MessageSearchPage, AppError>;
     async fn send(
         &self,
         caller: UserId,
