@@ -843,3 +843,18 @@ button.sidebar-search:hover { background: var(--subtle); }
 .mention-suggestions li { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px; border-radius: 7px; color: var(--ink); font-size: 14px; cursor: pointer; }
 .mention-suggestions li.selected, .mention-suggestions li:hover { background: var(--accent-soft); }
 .mention-avatar { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--subtle); color: var(--ink); font-size: 11px; font-weight: 700; }
+
+/* --- Emoji picker --- */
+.composer-actions { position: relative; }
+.emoji-wrapper { position: relative; display: inline-flex; }
+.emoji-button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 18px; line-height: 1; cursor: pointer; }
+.emoji-button:hover:not(:disabled) { background: var(--subtle); }
+.emoji-button:disabled { opacity: .5; cursor: not-allowed; }
+.emoji-picker { position: absolute; z-index: 7; right: 0; bottom: calc(100% + 8px); width: min(340px, calc(100vw - 32px)); display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 34px rgb(0 0 0 / 16%); }
+.emoji-picker input[type='search'] { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.emoji-scroll { max-height: 260px; overflow-y: auto; }
+.emoji-group-name { margin: 8px 0 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
+.emoji-grid button { aspect-ratio: 1; min-height: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; font-size: 20px; cursor: pointer; }
+.emoji-grid button:hover, .emoji-grid button:focus-visible { background: var(--accent-soft); }
+.emoji-empty { margin: 8px 0; color: var(--muted); font-size: 13px; }

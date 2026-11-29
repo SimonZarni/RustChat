@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } f
 import { api, errorMessage } from '../../lib/api'
 import { initial } from '../../lib/ids'
 import type { Message, User } from '../../types'
+import { EmojiPicker } from './EmojiPicker'
 import { findMentionQuery, insertMention, rankMembers } from './mentions'
 
 const draftKey = (userId: string, conversationId: string) => `rustchat:draft:${userId}:${conversationId}`
@@ -49,6 +50,7 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
   const [dismissedAt, setDismissedAt] = useState<number | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const pendingCaret = useRef<number | null>(null)
+  const pendingFocus = useRef(false)
   const mention = findMentionQuery(draft, caret)
   const matches = mention && dismissedAt !== mention.start ? rankMembers(mention.query, members) : []
   const suggesting = matches.length > 0
@@ -57,8 +59,25 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
     if (pendingCaret.current !== null && textareaRef.current) {
       textareaRef.current.setSelectionRange(pendingCaret.current, pendingCaret.current)
       pendingCaret.current = null
+      if (pendingFocus.current) { textareaRef.current.focus(); pendingFocus.current = false }
     }
   }, [draft])
+
+  /** Inserts an emoji at the caret (or over the selection) and returns focus to the text field. */
+  function insertEmoji(emoji: string) {
+    const box = textareaRef.current
+    const start = box?.selectionStart ?? draft.length
+    const end = box?.selectionEnd ?? start
+    const next = draft.slice(0, start) + emoji + draft.slice(end)
+    if (next.length > 4000) return
+    setDraft(next)
+    writeDraft(key, next)
+    onTyping(true)
+    const position = start + emoji.length
+    setCaret(position)
+    pendingCaret.current = position
+    pendingFocus.current = true
+  }
 
   function chooseMention(member: User) {
     if (!mention) return
@@ -206,6 +225,7 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
       <div className="composer-footer">
         <span className="composer-hint"><kbd>Enter</kbd> to send <span className="dot-separator">·</span> <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line</span>
         <div className="composer-actions">
+          <EmojiPicker onPick={insertEmoji} disabled={readOnly} />
           <label className="attach-button" aria-label="Add attachments">Attach<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain" disabled={readOnly || uploads.length >= 10} onChange={(event) => { chooseFiles(event.currentTarget.files); event.currentTarget.value = '' }} /></label>
           <button className="send-button" disabled={(!draft.trim() && !uploads.some((item) => item.status === 'ready')) || readOnly || uploads.some((item) => item.status === 'uploading' || item.status === 'failed')} aria-label="Send message">↑</button>
         </div>
