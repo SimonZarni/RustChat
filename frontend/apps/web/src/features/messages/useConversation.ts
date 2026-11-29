@@ -30,6 +30,8 @@ export function useConversation(
   const [reactions, setReactions] = useState<Record<string, MessageReaction[]>>({})
   const [pendingReactions, setPendingReactions] = useState<Record<string, boolean>>({})
   const [readCursors, setReadCursors] = useState<Record<string, number>>({})
+  // Everyone's read positions as they were when the conversation opened, before this device moved its own: where "new messages" begin.
+  const [openedReadState, setOpenedReadState] = useState<{ conversationId: string; cursors: Record<string, number> } | null>(null)
   const [deliveryCursors, setDeliveryCursors] = useState<Record<string, number>>({})
   const activeIdRef = useRef<string | null>(activeId)
   useLayoutEffect(() => { activeIdRef.current = activeId })
@@ -145,6 +147,7 @@ export function useConversation(
   // Load the first page and positions whenever the open conversation changes.
   useEffect(() => {
     if (!activeId) return
+    const openedId: string = activeId
     let alive = true
     Promise.all([
       api<{ messages: Message[]; next_before: number | null }>(`/api/v1/conversations/${activeId}/messages?limit=50`),
@@ -161,6 +164,7 @@ export function useConversation(
         setProfiles((current) => ({ ...current, ...Object.fromEntries(memberPage.members.map((member) => [member.id, member])) }))
         setMemberState({ conversationId: activeId, members: memberPage.members })
         setReadCursors(toCursorMap(cursorPage.cursors))
+        setOpenedReadState({ conversationId: openedId, cursors: toCursorMap(cursorPage.cursors) })
         setDeliveryCursors(toCursorMap(deliveryPage.cursors))
         setLoadedConversationId(activeId)
         if (chronological.length) {
@@ -251,11 +255,12 @@ export function useConversation(
   }, [activeId, pendingReactions, reactions, replaceReactionsForMessages, onError])
 
   const reset = useCallback(() => {
-    setMessages([]); setLoadedConversationId(null); setProfiles({}); setMemberState(null); setReactions({})
+    setMessages([]); setLoadedConversationId(null); setProfiles({}); setMemberState(null); setOpenedReadState(null); setReactions({})
     setPendingReactions({}); setReadCursors({}); setDeliveryCursors({}); setReplyTo(null)
     setOlder({ conversationId: null, cursor: null }); seenReactionEventIds.current.clear()
   }, [])
 
+  const openedReadCursors = openedReadState?.conversationId === activeId ? openedReadState.cursors : null
   const members = useMemo(() => memberState?.conversationId === activeId ? memberState.members : [], [memberState, activeId])
   const activeMessages = useMemo(() => loadedConversationId === activeId ? messages : [], [loadedConversationId, activeId, messages])
 
@@ -264,7 +269,7 @@ export function useConversation(
     loading: activeId !== null && loadedConversationId !== activeId,
     olderCursor, loadingOlder, loadOlder,
     replyTo, setReplyTo,
-    profiles, members,
+    profiles, members, openedReadCursors,
     reactions, pendingReactions, toggleReaction,
     readCursors, deliveryCursors,
     send, edit, remove,

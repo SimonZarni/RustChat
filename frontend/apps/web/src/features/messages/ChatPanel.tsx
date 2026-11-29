@@ -54,6 +54,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, in
         <>
           <MessageList
             user={user} title={active.title} messages={conversation.activeMessages} loading={conversation.loading}
+            conversationId={active.id} readPositionAtOpen={conversation.openedReadCursors?.[user.id] ?? null}
             voiceHistory={voiceHistory} highlightMessageId={highlightMessageId}
             hasMoreCalls={hasMoreCalls}
             loadingOlderCalls={loadingOlderCalls}

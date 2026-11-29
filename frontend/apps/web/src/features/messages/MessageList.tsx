@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { initial, shortId } from '../../lib/ids'
 import { timeLabel } from '../../lib/format'
 import { api } from '../../lib/api'
@@ -17,6 +17,10 @@ type Props = {
   user: User
   title: string
   messages: Message[]
+  /** The open conversation, so the list knows when it has switched to another. */
+  conversationId?: string
+  /** The caller's read position when the conversation opened; messages from others after it are "new". */
+  readPositionAtOpen?: number | null
   voiceHistory?: VoiceHistoryItem[]
   highlightMessageId?: string | null
   hasMoreCalls?: boolean
@@ -47,7 +51,7 @@ const countReached = (cursors: Record<string, number>, userId: string, sequence:
   Object.entries(cursors).filter(([reader, position]) => reader !== userId && position >= sequence).length
 
 export function MessageList({
-  user, title, messages, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
+  user, title, messages, conversationId, readPositionAtOpen = null, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
   readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, communityId, voiceHistory = [], highlightMessageId, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
 }: Props) {
   const dialogs = useDialogs()
@@ -66,6 +70,8 @@ export function MessageList({
   const highlightRef = useRef<string | null>(null)
   // The message last touched keeps its action buttons visible (essential on touch screens).
   const [activeId, setActiveId] = useState<string | null>(null)
+  // The first message from someone else that was unread when the conversation opened; a divider sits above it.
+  const firstUnreadId = readPositionAtOpen === null ? null : messages.find((item) => item.sequence > readPositionAtOpen && item.sender_id !== user.id && !item.deleted_at)?.id ?? null
   const lastOwnId = [...messages].reverse().find((item) => item.sender_id === user.id && !item.deleted_at)?.id
   const oldestMessage = messages[0]?.created_at
   const entries = [
@@ -104,6 +110,15 @@ export function MessageList({
     row?.scrollIntoView?.({ behavior: 'auto', block: 'center' })
   }, [highlightMessageId, messages])
 
+  // Opening a conversation with unread messages lands on the divider instead of the bottom, once per opening.
+  const unreadScrolledFor = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (loading) { unreadScrolledFor.current = null; return }
+    if (!firstUnreadId || unreadScrolledFor.current === (conversationId ?? '')) return
+    unreadScrolledFor.current = conversationId ?? ''
+    scrollRef.current?.querySelector('[data-unread-divider]')?.scrollIntoView?.({ behavior: 'auto', block: 'start' })
+  }, [loading, firstUnreadId, conversationId])
+
   async function loadOlder() {
     heightBeforePrepend.current = scrollRef.current?.scrollHeight ?? null
     if (!await onLoadOlder()) heightBeforePrepend.current = null
@@ -137,7 +152,9 @@ export function MessageList({
             const readBy = countReached(readCursors, user.id, message.sequence)
             const quoted = message.reply_to_message_id ? messages.find((item) => item.id === message.reply_to_message_id) : undefined
             return (
-              <article className={`message-row ${own ? 'own' : ''} ${grouped ? 'grouped' : ''} ${activeId === message.id ? 'active' : ''} ${highlightMessageId === message.id ? 'search-hit' : ''}`} key={message.id} data-message-id={message.id} onClick={() => setActiveId(message.id)}>
+              <Fragment key={message.id}>
+              {message.id === firstUnreadId && <div className="unread-divider" role="separator" aria-label="New messages" data-unread-divider><span>New messages</span></div>}
+              <article className={`message-row ${own ? 'own' : ''} ${grouped ? 'grouped' : ''} ${activeId === message.id ? 'active' : ''} ${highlightMessageId === message.id ? 'search-hit' : ''}`} data-message-id={message.id} onClick={() => setActiveId(message.id)}>
                 <div className="message-avatar">{own ? initial(user.username) : initial(profiles[message.sender_id]?.username ?? '?')}</div>
                 <div className="message-content">
                   {!grouped && (
@@ -172,6 +189,7 @@ export function MessageList({
                   )}
                 </div>
               </article>
+              </Fragment>
             )
           })}
       <div ref={endRef} />
