@@ -46,7 +46,17 @@ function setup(delayRefresh = false, initialReceived = false) {
   render(<App />)
   return {
     fetchMock,
-    receive: () => { received = true; act(() => FakeWebSocket.latest?.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'notification.created' }) }))) },
+    // Waits until the app has opened its socket and issued its first conversation request. Sending the event earlier races
+    // with that first load, which would then see the new conversation and open it as if nothing had happened yet.
+    receive: async () => {
+      await waitFor(() => {
+        expect(FakeWebSocket.latest).not.toBeNull()
+        expect(fetchMock.mock.calls.some(([input]) => String(input) === '/api/v1/conversations?limit=100')).toBe(true)
+      })
+      await act(async () => { await Promise.resolve() })
+      received = true
+      act(() => FakeWebSocket.latest?.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'notification.created' }) })))
+    },
     release: () => releaseRefresh?.(),
   }
 }
@@ -54,7 +64,7 @@ function setup(delayRefresh = false, initialReceived = false) {
 it('shows a newly received direct conversation without opening it automatically', async () => {
   const { receive } = setup()
   expect(await screen.findByText('No conversations yet')).toBeInTheDocument()
-  receive()
+  await receive()
   await waitFor(() => expect(screen.queryByText('No conversations yet')).not.toBeInTheDocument())
   expect(await within(screen.getByLabelText('Conversations')).findByText('chatone')).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Your messages' })).toBeInTheDocument()
@@ -63,7 +73,7 @@ it('shows a newly received direct conversation without opening it automatically'
 it('opens a new direct message even while the conversation-list refresh is delayed', async () => {
   const { receive, release } = setup(true)
   expect(await screen.findByText('No conversations yet')).toBeInTheDocument()
-  receive()
+  await receive()
   fireEvent.click(await screen.findByRole('button', { name: /Notifications, 1 unread/ }))
   fireEvent.click(await screen.findByRole('button', { name: /@chatone sent you a message/ }))
   expect(await screen.findByText('Hello from chatone')).toBeInTheDocument()
@@ -125,7 +135,7 @@ it('opens a new direct message when its in-tab browser alert is clicked', async 
   localStorage.setItem('rustchat.browserNotifications', 'true')
   const { receive } = setup()
   expect(await screen.findByText('No conversations yet')).toBeInTheDocument()
-  receive()
+  await receive()
   await waitFor(() => expect(BrowserNotification.latest).not.toBeNull())
   act(() => BrowserNotification.latest?.onclick?.())
   expect(await screen.findByText('Hello from chatone')).toBeInTheDocument()

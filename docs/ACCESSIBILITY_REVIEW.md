@@ -25,8 +25,9 @@ For each step, note whether the spoken output identifies **what** the control is
 10. **Edit and delete.** The prompts are announced; a deleted message is announced as removed or tombstoned.
 11. **Communities.** Create, join, channel list and the Manage dialog: group labels (categories) are announced, the dialog traps focus, and every row action names its target (for example "Suspend bobby").
 12. **Settings and notifications.** The bell in the sidebar header is announced with its unread count and opens the notifications dialog. The Settings button opens a full settings page: focus moves to its heading, the section list announces the current section, choosing a section moves focus to its heading, Escape or Close returns focus to the Settings button, and on a phone "All settings" returns to the list. Profile, Appearance, Notifications, Privacy, Security, Email, Two-step verification, Account and (for administrators) Instance administration are all reachable by keyboard; destructive actions require the typed confirmation and say so.
-13. **Reconnect.** Turn the network off and on: the "Reconnecting" / "Live" status is announced and does not steal focus.
-14. **Zoom and reduced motion.** At 200 % zoom and with "reduce motion" enabled, nothing is clipped or animates.
+13. **Message search.** The "Search messages" button (or Ctrl/⌘ + Shift + F) opens a dialog with the search field focused. Typing announces progress politely ("Searching…", then the number of results or "No messages found."); results are a named list of buttons, each reading its conversation, sender, time and snippet with matches marked; Filters expands and collapses with state announced; Escape closes the dialog and returns focus to the button. Choosing a result closes the dialog, opens the conversation and moves the view to the message, which is highlighted for a few seconds.
+14. **Reconnect.** Turn the network off and on: the "Reconnecting" / "Live" status is announced and does not steal focus.
+15. **Zoom and reduced motion.** At 200 % zoom and with "reduce motion" enabled, nothing is clipped or animates.
 
 ## Recording the result
 

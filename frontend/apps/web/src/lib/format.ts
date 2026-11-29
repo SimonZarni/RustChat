@@ -1,6 +1,7 @@
 import type { Conversation, User } from '../types'
 import { shortId } from './ids'
 
+export const searchShortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ ⇧ F' : 'Ctrl Shift F'
 export const conversationShortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 
 export function displayName(conversation: Conversation, currentUserId: string, profiles: Record<string, User> = {}): string {

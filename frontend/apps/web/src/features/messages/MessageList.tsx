@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { initial, shortId } from '../../lib/ids'
 import { timeLabel } from '../../lib/format'
 import { api } from '../../lib/api'
@@ -18,6 +18,7 @@ type Props = {
   title: string
   messages: Message[]
   voiceHistory?: VoiceHistoryItem[]
+  highlightMessageId?: string | null
   hasMoreCalls?: boolean
   loadingOlderCalls?: boolean
   onLoadOlderCalls?: () => void
@@ -47,7 +48,7 @@ const countReached = (cursors: Record<string, number>, userId: string, sequence:
 
 export function MessageList({
   user, title, messages, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
-  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, communityId, voiceHistory = [], hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
+  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, communityId, voiceHistory = [], highlightMessageId, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
 }: Props) {
   const dialogs = useDialogs()
   const [reportStatus, setReportStatus] = useState('')
@@ -62,6 +63,7 @@ export function MessageList({
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
   const heightBeforePrepend = useRef<number | null>(null)
+  const highlightRef = useRef<string | null>(null)
   // The message last touched keeps its action buttons visible (essential on touch screens).
   const [activeId, setActiveId] = useState<string | null>(null)
   const lastOwnId = [...messages].reverse().find((item) => item.sender_id === user.id && !item.deleted_at)?.id
@@ -89,10 +91,18 @@ export function MessageList({
     if (container && heightBeforePrepend.current !== null) {
       container.scrollTop += container.scrollHeight - heightBeforePrepend.current
       heightBeforePrepend.current = null
-    } else {
+    } else if (!highlightRef.current) {
       endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
     }
   }, [messages, voiceHistory])
+
+  // Bring a requested message (a search result) into view and flash it; new messages do not pull the view away meanwhile.
+  useEffect(() => {
+    highlightRef.current = highlightMessageId ?? null
+    if (!highlightMessageId) return
+    const row = Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? []).find((element) => element.dataset.messageId === highlightMessageId)
+    row?.scrollIntoView?.({ behavior: 'auto', block: 'center' })
+  }, [highlightMessageId, messages])
 
   async function loadOlder() {
     heightBeforePrepend.current = scrollRef.current?.scrollHeight ?? null
@@ -127,7 +137,7 @@ export function MessageList({
             const readBy = countReached(readCursors, user.id, message.sequence)
             const quoted = message.reply_to_message_id ? messages.find((item) => item.id === message.reply_to_message_id) : undefined
             return (
-              <article className={`message-row ${own ? 'own' : ''} ${grouped ? 'grouped' : ''} ${activeId === message.id ? 'active' : ''}`} key={message.id} onClick={() => setActiveId(message.id)}>
+              <article className={`message-row ${own ? 'own' : ''} ${grouped ? 'grouped' : ''} ${activeId === message.id ? 'active' : ''} ${highlightMessageId === message.id ? 'search-hit' : ''}`} key={message.id} data-message-id={message.id} onClick={() => setActiveId(message.id)}>
                 <div className="message-avatar">{own ? initial(user.username) : initial(profiles[message.sender_id]?.username ?? '?')}</div>
                 <div className="message-content">
                   {!grouped && (

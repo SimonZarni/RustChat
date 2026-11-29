@@ -11,12 +11,14 @@ import { PeopleDialog } from './features/social/PeopleDialog'
 import { NotificationDialog } from './features/notifications/NotificationDialog'
 import { useNotifications } from './features/notifications/useNotifications'
 import { SettingsPage } from './features/settings/SettingsPage'
+import { SearchDialog } from './features/search/SearchDialog'
+import type { SearchHit } from './features/search/useMessageSearch'
 import { useProfile } from './features/account/useProfile'
 import { ChatPanel } from './features/messages/ChatPanel'
 import { useConversation } from './features/messages/useConversation'
 import { useRealtime } from './features/realtime/useRealtime'
 import { api, errorMessage } from './lib/api'
-import { conversationShortcut, displayName } from './lib/format'
+import { conversationShortcut, displayName, searchShortcut } from './lib/format'
 import { readVerifyEmailToken } from './lib/links'
 import { useTheme } from './lib/useTheme'
 import type { Category, Channel, Conversation, User } from './types'
@@ -31,6 +33,9 @@ const VoiceRoomDialog = lazy(() => import('./features/voice/VoiceRoomDialog').th
 const CONVERSATION_REFRESH_DELAY_MS = 800
 /** Fallback for activity that has no realtime signal, such as group messages in conversations that are not open. */
 const CONVERSATION_POLL_MS = 30_000
+/** Pages of 50 messages searched back through when opening a search result. */
+const MAX_JUMP_PAGES = 20
+const HIGHLIGHT_MS = 3000
 
 export default function App() {
   return <DialogProvider><Shell /></DialogProvider>
@@ -50,6 +55,10 @@ function Shell() {
   const [showPeople, setShowPeople] = useState(false)
   const [showNotifications, setShowNotifications] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showSearch, setShowSearch] = useState(false)
+  // A search result being opened: wait for its conversation, load history until the message is there, then highlight it.
+  const [pendingJump, setPendingJump] = useState<{ conversationId: string; messageId: string; pages: number } | null>(null)
+  const [highlightId, setHighlightId] = useState<string | null>(null)
   const settingsButtonRef = useRef<HTMLButtonElement | null>(null)
   const settingsWasOpen = useRef(false)
   // Return focus to the Settings button once the page has closed and the sidebar is interactive again.
@@ -153,6 +162,35 @@ function Shell() {
     }
   }, [communities.setSelectedCommunityId, communities.setChannels, communities.setCategories, openConversation])
 
+  const loadOlderMessages = conversation.loadOlder
+  function openSearchHit(hit: SearchHit) {
+    setShowSearch(false)
+    setHighlightId(null)
+    setPendingJump({ conversationId: hit.conversation_id, messageId: hit.message_id, pages: 0 })
+    void openNotifiedConversation(hit.conversation_id, hit.channel?.community_id ?? null)
+  }
+
+  // Finish opening a search result: once its conversation has loaded, page back through history until the message is
+  // present (bounded), then highlight it. A message that was deleted since the search is reported instead of waited for.
+  useEffect(() => {
+    if (!pendingJump || activeId !== pendingJump.conversationId || conversation.loading || conversation.loadingOlder) return
+    if (conversation.activeMessages.some((message) => message.id === pendingJump.messageId)) {
+      setHighlightId(pendingJump.messageId)
+      setPendingJump(null)
+    } else if (conversation.olderCursor !== null && pendingJump.pages < MAX_JUMP_PAGES) {
+      setPendingJump({ ...pendingJump, pages: pendingJump.pages + 1 })
+      void loadOlderMessages()
+    } else {
+      setError('Could not find that message in the conversation. It may have been deleted.')
+      setPendingJump(null)
+    }
+  }, [pendingJump, activeId, conversation.loading, conversation.loadingOlder, conversation.activeMessages, conversation.olderCursor, loadOlderMessages])
+  useEffect(() => {
+    if (!highlightId) return
+    const timer = window.setTimeout(() => setHighlightId(null), HIGHLIGHT_MS)
+    return () => window.clearTimeout(timer)
+  }, [highlightId])
+
   useEffect(() => {
     if (!pendingCallPush || !userId) return
     let alive = true
@@ -219,7 +257,7 @@ function Shell() {
     }
   }, [userId, refreshConversations])
 
-  // Ctrl/⌘ + K opens the new-conversation dialog unless the user is typing.
+  // Ctrl/⌘ + K opens the new-conversation dialog unless the user is typing; Ctrl/⌘ + Shift + F opens search.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const target = event.target
@@ -227,6 +265,11 @@ function Shell() {
       if (!typing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setShowNewConversation(true)
+      }
+      // Ctrl/⌘ + Shift + F opens message search, including from inside the composer.
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setShowSearch(true)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -321,10 +364,10 @@ function Shell() {
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" /><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
               {notifications.unreadCount > 0 && <span className="bell-badge" aria-hidden="true">{notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}</span>}
             </button>
-            <button className="new-button" onClick={() => setShowNewConversation(true)} aria-label="New conversation" title="New conversation">+</button>
+            <button className="new-button" onClick={() => setShowNewConversation(true)} aria-label="New conversation" title={`New conversation (${conversationShortcut})`}>+</button>
           </div>
         </header>
-        <div className="sidebar-search"><span aria-hidden="true">⌕</span><span>Conversations</span><kbd>{conversationShortcut}</kbd></div>
+        <button type="button" className="sidebar-search" onClick={() => setShowSearch(true)} title={`Search messages (${searchShortcut})`}><span aria-hidden="true">⌕</span><span>Search messages</span><kbd aria-hidden="true">{searchShortcut}</kbd></button>
         <button className="people-entry" onClick={() => setShowPeople(true)}><span aria-hidden="true">◎</span> Friends &amp; blocked</button>
         {missedCalls.map((call) => <div className="notification-entry" key={call.id} role="status"><span>Missed call from {call.caller_username}</span><button type="button" onClick={() => void voiceCalls.respond(call, 'dismissed')}>Dismiss</button></div>)}
         <CommunitySection
@@ -343,7 +386,7 @@ function Shell() {
       </aside>
       <ChatPanel
         user={user} active={active} hiddenOnMobile={mobileList} inert={showSettings} connected={realtime.connected} error={error}
-        voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
+        highlightMessageId={highlightId} voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
         onDismissError={() => setError('')} onBack={() => setMobileList(true)} onStart={() => setShowNewConversation(true)}
         onStartVoice={() => void startVoiceCall()}
         startingVoice={startingCall}
@@ -355,6 +398,7 @@ function Shell() {
           onCreated={(created) => { setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)]); openConversation(created.id) }}
         />
       )}
+      {showSearch && <SearchDialog conversations={notificationTargets} onClose={() => setShowSearch(false)} onOpen={openSearchHit} />}
       {showPeople && <PeopleDialog onClose={() => setShowPeople(false)} onError={setError} />}
       {showNotifications && <NotificationDialog
         items={notifications.items} unreadCount={notifications.unreadCount} onClose={() => setShowNotifications(false)}

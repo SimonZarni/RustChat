@@ -10,6 +10,8 @@ type Props = {
   /** Null when nothing is selected. */
   active: { id: string; title: string; subtitle: string; avatar: string; placeholder: string; readOnly: boolean; voiceCapable: boolean; communityId?: string } | null
   hiddenOnMobile: boolean
+  /** A message to scroll to and flash, for example after opening a search result. */
+  highlightMessageId?: string | null
   /** Set while a full-page view (settings) covers the chat so it cannot be reached by keyboard or screen reader. */
   inert?: boolean
   connected: boolean
@@ -28,7 +30,7 @@ type Props = {
   onTyping: (active: boolean) => void
 }
 
-export function ChatPanel({ user, active, hiddenOnMobile, inert, connected, error, onDismissError, onBack, onStart, onStartVoice, startingVoice, voiceHistory, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls, conversation, typingUserId, onTyping }: Props) {
+export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, inert, connected, error, onDismissError, onBack, onStart, onStartVoice, startingVoice, voiceHistory, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls, conversation, typingUserId, onTyping }: Props) {
   return (
     <section className={`chat-panel ${hiddenOnMobile ? 'mobile-hidden' : ''}`} inert={inert}>
       <header className="chat-header">
@@ -52,7 +54,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, inert, connected, erro
         <>
           <MessageList
             user={user} title={active.title} messages={conversation.activeMessages} loading={conversation.loading}
-            voiceHistory={voiceHistory}
+            voiceHistory={voiceHistory} highlightMessageId={highlightMessageId}
             hasMoreCalls={hasMoreCalls}
             loadingOlderCalls={loadingOlderCalls}
             onLoadOlderCalls={onLoadOlderCalls}

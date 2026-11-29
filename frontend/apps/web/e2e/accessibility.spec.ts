@@ -175,7 +175,7 @@ test('keyboard reaches workspace navigation, community join, settings, and admin
 
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Sign out alice' })).toBeFocused()
-  for (const name of ['Notifications', 'New conversation', 'Friends & blocked']) {
+  for (const name of ['Notifications', 'New conversation', 'Search messages', 'Friends & blocked']) {
     await page.keyboard.press('Tab')
     await expect(page.getByRole('button', { name }).first()).toBeFocused()
   }
@@ -378,6 +378,46 @@ for (const theme of ['light', 'dark']) {
         const scan = await new AxeBuilder({ page }).include('.settings-page').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
         expect(scan.violations.map(({ id, nodes }) => ({ section, id, targets: nodes.map(({ target }) => target.join(' ')) })), `${section} at ${width}px`).toEqual([])
       }
+    }
+  })
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`message search dialog passes axe, fits and returns focus in the ${theme} theme`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('rustchat-theme', value), theme)
+    const result = (id: string, snippet: string) => ({
+      message_id: id, conversation_id: 'dm-1', conversation_kind: 'direct', conversation_name: null, channel: null, sequence: 3,
+      sender_id: 'user-2', sender_username: 'bobby', created_at: '2026-11-15T10:30:00Z', edited_at: null, snippet,
+    })
+    await page.route('**/api/v1/search/messages**', (route) => route.fulfill({ json: {
+      results: [
+        result('m1', 'Lunch at the Harbour cafe tomorrow, then the harbour walk'),
+        { ...result('m2', 'A very long unbroken snippet harbourharbourharbourharbourharbourharbourharbourharbourharbourharbourharbourharbourharbour'), channel: { id: 'c1', name: 'general', community_id: 'co', community_name: 'A community with a fairly long name' } },
+      ],
+      next_cursor: 'cursor-1',
+    } }))
+    for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(viewport)
+      await page.goto('/')
+      const trigger = page.getByRole('button', { name: 'Search messages', exact: true })
+      await trigger.click()
+      const dialog = page.getByRole('dialog', { name: 'Search messages' })
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByLabel('Search text')).toBeFocused()
+      await dialog.getByLabel('Search text').fill('harbour')
+      await expect(dialog.getByRole('list', { name: 'Search results' })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'Show more results' })).toBeVisible()
+      await dialog.getByText('Filters').click()
+      const bounds = await dialog.boundingBox()
+      expect(bounds!.x, `dialog left at ${viewport.width}px`).toBeGreaterThanOrEqual(0)
+      expect(bounds!.x + bounds!.width, `dialog right at ${viewport.width}px`).toBeLessThanOrEqual(viewport.width + 1)
+      expect(bounds!.y + bounds!.height, `dialog bottom at ${viewport.width}px`).toBeLessThanOrEqual(viewport.height + 1)
+      expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), `dialog overflows at ${viewport.width}px`).toBe(true)
+      const scan = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(scan.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target.join(' ')) })), `axe at ${viewport.width}px`).toEqual([])
+      await page.keyboard.press('Escape')
+      await expect(dialog).not.toBeVisible()
+      await expect(trigger).toBeFocused()
     }
   })
 }

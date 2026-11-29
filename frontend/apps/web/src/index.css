@@ -814,3 +814,24 @@ html[data-theme='dark'] .bell-badge { color: #11151a; }
 .secondary-button:hover { background: var(--subtle); }
 .settings-card .current-session { color: var(--ink); font-size: 12px; font-weight: 600; }
 .settings-card .current-session::before { content: '●'; margin-right: 6px; color: #3f8f66; }
+
+/* --- Message search --- */
+button.sidebar-search { width: calc(100% - 26px); font: inherit; font-size: 11px; text-align: left; cursor: pointer; background: transparent; }
+button.sidebar-search:hover { background: var(--subtle); }
+.dialog.search-dialog { width: min(100%, 680px); max-height: min(780px, calc(100dvh - 36px)); overflow-y: auto; }
+.search-form { display: grid; gap: 12px; margin-top: 14px; }
+.search-form label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.search-form input, .search-form select { width: 100%; min-width: 0; min-height: 42px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.search-filters summary { display: flex; align-items: center; min-height: 36px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.search-filter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
+.search-status { min-height: 18px; margin: 12px 0 6px; color: var(--muted); font-size: 13px; }
+.search-results { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.search-result { width: 100%; display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.search-result:hover { background: var(--subtle); }
+.search-result-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+.search-result-meta strong { color: var(--ink); font-size: 13px; }
+.search-snippet { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.search-snippet mark { padding: 0 2px; border-radius: 3px; background: var(--accent-soft); color: var(--ink); box-shadow: inset 0 -2px var(--accent); }
+.search-more { margin-top: 12px; }
+.message-row.search-hit { border-radius: 8px; background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 540px) { .search-filter-grid { grid-template-columns: 1fr; } }
