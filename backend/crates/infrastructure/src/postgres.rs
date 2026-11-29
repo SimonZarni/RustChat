@@ -4057,6 +4057,41 @@ impl MessageRepository for PgMessageRepository {
         })
     }
 
+    async fn rewind_read_cursor(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        sequence: i64,
+        now: OffsetDateTime,
+    ) -> Result<ReadCursor, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let row = sqlx::query("SELECT c.last_sequence FROM conversations c JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = $2 WHERE c.id = $1 AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = c.id AND NOT channel_has_permission($2, ch.id, 129)) FOR UPDATE OF c")
+            .bind(conversation.as_uuid())
+            .bind(caller.as_uuid())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_error)?
+            .ok_or(AppError::NotFound)?;
+        let last_sequence: i64 = row.try_get("last_sequence").map_err(db_error)?;
+        if sequence < 0 || sequence > last_sequence {
+            return Err(AppError::InvalidReadCursor);
+        }
+        let row = sqlx::query("INSERT INTO read_cursors (conversation_id, user_id, sequence, updated_at) VALUES ($1, $2, $3, $4) ON CONFLICT (conversation_id, user_id) DO UPDATE SET sequence = LEAST(read_cursors.sequence, EXCLUDED.sequence), updated_at = CASE WHEN EXCLUDED.sequence < read_cursors.sequence THEN EXCLUDED.updated_at ELSE read_cursors.updated_at END RETURNING user_id, sequence, updated_at")
+            .bind(conversation.as_uuid())
+            .bind(caller.as_uuid())
+            .bind(sequence)
+            .bind(now)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(ReadCursor {
+            user_id: UserId::from_uuid(row.try_get("user_id").map_err(db_error)?),
+            sequence: row.try_get("sequence").map_err(db_error)?,
+            updated_at: row.try_get("updated_at").map_err(db_error)?,
+        })
+    }
+
     async fn read_cursors_for_member(
         &self,
         caller: UserId,

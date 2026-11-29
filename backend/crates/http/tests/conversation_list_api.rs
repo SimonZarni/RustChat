@@ -528,3 +528,104 @@ async fn migration_backfill_derives_last_message_at_from_existing_messages(pool:
             .unwrap();
     assert_eq!(stored, newest);
 }
+
+async fn rewind(api: &Router, cookie: &str, conversation: &str, sequence: i64) -> common::Reply {
+    call(
+        api,
+        Method::POST,
+        &format!("/api/v1/conversations/{conversation}/read-cursor/rewind"),
+        Some(json!({"sequence": sequence})),
+        Some(cookie),
+    )
+    .await
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn marking_unread_moves_the_read_position_back_and_restores_the_unread_count(pool: PgPool) {
+    let api = app(pool, Options::default());
+    let alice = sign_in(&api, "unralice").await;
+    let bob = sign_in(&api, "unrbob").await;
+    let outsider = sign_in(&api, "unroutsider").await;
+    let dm = direct(&api, &alice, "unrbob").await;
+    for text in ["one", "two", "three", "four"] {
+        send(&api, &bob, &dm, text).await;
+    }
+    mark_read(&api, &alice, &dm, 4).await;
+    assert_eq!(
+        entry(&list(&api, &alice, "").await.json, &dm)["unread_count"],
+        0
+    );
+
+    // Marking from message 3 unread leaves the two newest unread again.
+    let moved = rewind(&api, &alice, &dm, 2).await;
+    assert_eq!(moved.status, StatusCode::OK, "{:?}", moved.json);
+    assert_eq!(moved.json["cursor"]["sequence"], 2);
+    assert_eq!(
+        entry(&list(&api, &alice, "").await.json, &dm)["unread_count"],
+        2
+    );
+    let cursors = call(
+        &api,
+        Method::GET,
+        &format!("/api/v1/conversations/{dm}/read-cursors"),
+        None,
+        Some(&alice),
+    )
+    .await;
+    assert!(
+        cursors.json["cursors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cursor| cursor["sequence"] == 2)
+    );
+
+    // It only ever moves backwards: a higher value changes nothing, and reading still advances.
+    assert_eq!(
+        rewind(&api, &alice, &dm, 3).await.json["cursor"]["sequence"],
+        2
+    );
+    assert_eq!(
+        rewind(&api, &alice, &dm, 0).await.json["cursor"]["sequence"],
+        0
+    );
+    assert_eq!(
+        entry(&list(&api, &alice, "").await.json, &dm)["unread_count"],
+        4
+    );
+    mark_read(&api, &alice, &dm, 4).await;
+    assert_eq!(
+        entry(&list(&api, &alice, "").await.json, &dm)["unread_count"],
+        0
+    );
+
+    // Positions outside what exists are rejected, and the position is the caller's own.
+    for sequence in [-1, 5] {
+        let rejected = rewind(&api, &alice, &dm, sequence).await;
+        assert_eq!(
+            rejected.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{sequence}: {:?}",
+            rejected.json
+        );
+        assert_eq!(rejected.json["error"]["code"], "INVALID_READ_CURSOR");
+    }
+    assert_eq!(
+        entry(&list(&api, &bob, "").await.json, &dm)["unread_count"],
+        0,
+        "bob's own position is untouched"
+    );
+    assert_eq!(
+        rewind(&api, &outsider, &dm, 1).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let anonymous = call(
+        &api,
+        Method::POST,
+        &format!("/api/v1/conversations/{dm}/read-cursor/rewind"),
+        Some(json!({"sequence": 1})),
+        None,
+    )
+    .await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+}

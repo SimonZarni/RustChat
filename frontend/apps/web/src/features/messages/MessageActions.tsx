@@ -19,6 +19,8 @@ type Props = {
   onEdit: (message: Message) => void
   onDelete: (message: Message) => void
   onReport?: () => void
+  /** Offered in the More menu on any message; marks the conversation unread from that message. */
+  onMarkUnread?: (message: Message) => void
 }
 
 /**
@@ -26,18 +28,18 @@ type Props = {
  * The group stays in the DOM (so keyboard and screen-reader users always reach it) and is only
  * made visible while the message is hovered, focused or last touched.
  */
-export function MessageActions({ message, own, reactions, pendingReactions, onToggleReaction, onReply, onEdit, onDelete, onReport }: Props) {
+export function MessageActions({ message, own, reactions, pendingReactions, onToggleReaction, onReply, onEdit, onDelete, onReport, onMarkUnread }: Props) {
   return (
     <div className="message-toolbar" role="group" aria-label="Message actions">
       <ReactButton className="toolbar-button" message={message} reactions={reactions} pending={pendingReactions} onToggle={onToggleReaction}><SmileIcon /></ReactButton>
       <button type="button" className="toolbar-button" aria-label="Reply" title="Reply" onClick={() => onReply(message)}><ReplyIcon /></button>
       {onReport && <button type="button" className="toolbar-button" onClick={onReport} aria-label="Report message" title="Report message">Report</button>}
-      {own && <MoreMenu onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} />}
+      {(own || onMarkUnread) && <MoreMenu own={own} onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onMarkUnread={onMarkUnread ? () => onMarkUnread(message) : undefined} />}
     </div>
   )
 }
 
-function MoreMenu({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
+function MoreMenu({ own, onEdit, onDelete, onMarkUnread }: { own: boolean; onEdit: () => void; onDelete: () => void; onMarkUnread?: () => void }) {
   const [open, setOpen] = useState(false)
   const wrapper = useRef<HTMLSpanElement | null>(null)
   const toggle = useRef<HTMLButtonElement | null>(null)
@@ -73,8 +75,9 @@ function MoreMenu({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => vo
       <button type="button" className="toolbar-button" ref={toggle} aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((current) => !current)}><MoreIcon /></button>
       {open && (
         <div className="message-menu" role="menu" aria-label="More message actions" ref={menu} onKeyDown={onKeyDown}>
-          <button type="button" role="menuitem" onClick={choose(onEdit)}>Edit</button>
-          <button type="button" role="menuitem" className="danger" onClick={choose(onDelete)}>Delete</button>
+          {own && <button type="button" role="menuitem" onClick={choose(onEdit)}>Edit</button>}
+          {onMarkUnread && <button type="button" role="menuitem" onClick={choose(onMarkUnread)}>Mark unread from here</button>}
+          {own && <button type="button" role="menuitem" className="danger" onClick={choose(onDelete)}>Delete</button>}
         </div>
       )}
     </span>

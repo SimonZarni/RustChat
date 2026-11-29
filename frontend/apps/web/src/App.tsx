@@ -387,7 +387,7 @@ function Shell() {
       <ChatPanel
         user={user} active={active} hiddenOnMobile={mobileList} inert={showSettings} connected={realtime.connected} error={error}
         highlightMessageId={highlightId} voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
-        onDismissError={() => setError('')} onBack={() => setMobileList(true)} onStart={() => setShowNewConversation(true)}
+        onDismissError={() => setError('')} onBack={() => setMobileList(true)} onMarkedUnread={() => { navigationRequestRef.current += 1; setActiveId(null); setMobileList(true) }} onStart={() => setShowNewConversation(true)}
         onStartVoice={() => void startVoiceCall()}
         startingVoice={startingCall}
         conversation={conversation} typingUserId={realtime.typingUserId} onTyping={realtime.sendTyping}

@@ -182,6 +182,26 @@ impl MessageService {
             .await
     }
 
+    /// Marks messages after `sequence` as unread again for the caller.
+    pub async fn rewind_read_cursor(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        sequence: i64,
+    ) -> Result<ReadCursor, AppError> {
+        if sequence < 0 {
+            return Err(AppError::InvalidReadCursor);
+        }
+        self.messages
+            .rewind_read_cursor(
+                caller,
+                conversation,
+                sequence,
+                time::OffsetDateTime::now_utc(),
+            )
+            .await
+    }
+
     pub async fn read_cursors(
         &self,
         caller: UserId,

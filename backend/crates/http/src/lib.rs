@@ -506,6 +506,10 @@ pub fn router(state: AppState) -> Router {
             put(messages::advance_read_cursor),
         )
         .route(
+            "/conversations/{conversation_id}/read-cursor/rewind",
+            post(messages::rewind_read_cursor),
+        )
+        .route(
             "/conversations/{conversation_id}/read-cursors",
             get(messages::read_cursors),
         )

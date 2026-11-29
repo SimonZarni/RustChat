@@ -40,6 +40,7 @@ type Props = {
   onReply: (message: Message) => void
   onEdit: (message: Message) => void
   onDelete: (message: Message) => void
+  onMarkUnread?: (message: Message) => void
   communityId?: string
 }
 
@@ -52,7 +53,7 @@ const countReached = (cursors: Record<string, number>, userId: string, sequence:
 
 export function MessageList({
   user, title, messages, conversationId, readPositionAtOpen = null, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
-  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, communityId, voiceHistory = [], highlightMessageId, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
+  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, onMarkUnread, communityId, voiceHistory = [], highlightMessageId, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
 }: Props) {
   const dialogs = useDialogs()
   const [reportStatus, setReportStatus] = useState('')
@@ -183,7 +184,7 @@ export function MessageList({
                   {!message.deleted_at && (
                     <MessageActions
                       message={message} own={own} reactions={reactions[message.id]} pendingReactions={pendingReactions}
-                      onToggleReaction={onToggleReaction} onReply={onReply} onEdit={onEdit} onDelete={onDelete}
+                      onToggleReaction={onToggleReaction} onReply={onReply} onEdit={onEdit} onDelete={onDelete} onMarkUnread={onMarkUnread}
                       onReport={communityId && !own ? () => void report(message) : undefined}
                     />
                   )}

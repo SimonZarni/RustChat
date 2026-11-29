@@ -845,8 +845,8 @@ button.sidebar-search:hover { background: var(--subtle); }
 .mention-avatar { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--subtle); color: var(--ink); font-size: 11px; font-weight: 700; }
 
 /* --- Emoji picker --- */
-.composer-actions { position: relative; }
-.emoji-wrapper { position: relative; display: inline-flex; }
+/* The picker is positioned against the whole composer, not its small button, so it can never hang off a narrow screen. */
+.emoji-wrapper { display: inline-flex; }
 .emoji-button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 18px; line-height: 1; cursor: pointer; }
 .emoji-button:hover:not(:disabled) { background: var(--subtle); }
 .emoji-button:disabled { opacity: .5; cursor: not-allowed; }

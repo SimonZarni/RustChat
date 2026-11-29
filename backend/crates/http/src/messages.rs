@@ -153,6 +153,29 @@ pub async fn advance_read_cursor(
     }))
 }
 
+/// `POST /conversations/{id}/read-cursor/rewind`: mark messages after `sequence` unread again.
+pub async fn rewind_read_cursor(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    ApiJson(body): ApiJson<UpdateReadCursor>,
+) -> Result<Json<ReadCursorEnvelope>, ApiError> {
+    let conversation = parse_id(&raw)?;
+    let cursor = state
+        .messages
+        .rewind_read_cursor(auth.user.id, conversation, body.sequence)
+        .await?;
+    state.publish_read_cursor(crate::ReadCursorEvent {
+        conversation_id: conversation.as_uuid(),
+        user_id: cursor.user_id.as_uuid(),
+        sequence: cursor.sequence,
+        occurred_at: cursor.updated_at,
+    });
+    Ok(Json(ReadCursorEnvelope {
+        cursor: cursor.into(),
+    }))
+}
+
 pub async fn read_cursors(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,

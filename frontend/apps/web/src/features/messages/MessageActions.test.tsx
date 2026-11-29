@@ -68,4 +68,28 @@ describe('MessageActions', () => {
     fireEvent.pointerDown(document.body)
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
+
+  describe('mark unread', () => {
+    function withMarkUnread(own: boolean) {
+      const onMarkUnread = vi.fn()
+      render(<MessageActions message={message} own={own} reactions={[]} pendingReactions={{}} onToggleReaction={vi.fn()} onReply={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onMarkUnread={onMarkUnread} />)
+      return onMarkUnread
+    }
+
+    it("adds a More menu with only Mark unread to other people's messages", () => {
+      const onMarkUnread = withMarkUnread(false)
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+      const items = screen.getAllByRole('menuitem').map((item) => item.textContent)
+      expect(items).toEqual(['Mark unread from here'])
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Mark unread from here' }))
+      expect(onMarkUnread).toHaveBeenCalledWith(message)
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    })
+
+    it('lists it between Edit and Delete on your own messages', () => {
+      withMarkUnread(true)
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Edit', 'Mark unread from here', 'Delete'])
+    })
+  })
 })

@@ -18,6 +18,8 @@ type Props = {
   error: string
   onDismissError: () => void
   onBack: () => void
+  /** Called after the conversation was marked unread, so the app can close it and show the unread badge in the list. */
+  onMarkedUnread?: () => void
   onStart: () => void
   onStartVoice: () => void
   startingVoice?: boolean
@@ -30,7 +32,7 @@ type Props = {
   onTyping: (active: boolean) => void
 }
 
-export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, inert, connected, error, onDismissError, onBack, onStart, onStartVoice, startingVoice, voiceHistory, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls, conversation, typingUserId, onTyping }: Props) {
+export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, inert, connected, error, onDismissError, onBack, onMarkedUnread, onStart, onStartVoice, startingVoice, voiceHistory, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls, conversation, typingUserId, onTyping }: Props) {
   return (
     <section className={`chat-panel ${hiddenOnMobile ? 'mobile-hidden' : ''}`} inert={inert}>
       <header className="chat-header">
@@ -65,6 +67,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, in
             communityId={active.communityId}
             onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)}
             onReply={conversation.setReplyTo} onEdit={(message) => void conversation.edit(message)} onDelete={(message) => void conversation.remove(message)}
+            onMarkUnread={(message) => void conversation.markUnreadFrom(message).then((done) => { if (done) onMarkedUnread?.() })}
           />
           <MessageComposer
             key={`${user.id}:${active.id}`} userId={user.id} conversationId={active.id}

@@ -79,9 +79,12 @@ export function useConversation(
     })
   }, [])
 
+  // While a conversation is marked unread from a message it stays that way: opening it again, not new messages arriving, reads it.
+  const markedUnreadIn = useRef<string | null>(null)
+
   const markRead = useCallback(async (sequence: number) => {
     const conversationId = activeIdRef.current
-    if (!conversationId || sequence <= 0) return
+    if (!conversationId || sequence <= 0 || markedUnreadIn.current === conversationId) return
     try {
       const result = await api<{ cursor: ReadCursor }>(`/api/v1/conversations/${conversationId}/read-cursor`, { method: 'PUT', body: JSON.stringify({ sequence }) })
       const { user_id: who, sequence: position } = result.cursor
@@ -89,6 +92,22 @@ export function useConversation(
       onNotificationsRead()
     } catch { /* A later message or reconnect retries cursor synchronization. */ }
   }, [onNotificationsRead])
+
+  /** Moves your read position to just before `message`, so it and everything after count as unread. Resolves true on success. */
+  const markUnreadFrom = useCallback(async (message: Message): Promise<boolean> => {
+    const conversationId = activeIdRef.current
+    if (!conversationId) return false
+    try {
+      const result = await api<{ cursor: ReadCursor }>(`/api/v1/conversations/${conversationId}/read-cursor/rewind`, { method: 'POST', body: JSON.stringify({ sequence: Math.max(0, message.sequence - 1) }) })
+      markedUnreadIn.current = conversationId
+      setReadCursors((current) => ({ ...current, [result.cursor.user_id]: result.cursor.sequence }))
+      onNotificationsRead()
+      return true
+    } catch (cause) {
+      onError(errorMessage(cause, 'Could not mark as unread'))
+      return false
+    }
+  }, [onNotificationsRead, onError])
 
   const recordDelivered = useCallback((sequence: number) => {
     const conversationId = activeIdRef.current
@@ -148,6 +167,7 @@ export function useConversation(
   useEffect(() => {
     if (!activeId) return
     const openedId: string = activeId
+    markedUnreadIn.current = null
     let alive = true
     Promise.all([
       api<{ messages: Message[]; next_before: number | null }>(`/api/v1/conversations/${activeId}/messages?limit=50`),
@@ -272,7 +292,7 @@ export function useConversation(
     profiles, members, openedReadCursors,
     reactions, pendingReactions, toggleReaction,
     readCursors, deliveryCursors,
-    send, edit, remove,
+    send, edit, remove, markUnreadFrom,
     mergeMessages, markRead, recordDelivered, resync, refreshAttachments,
     applyReactionEvent, applyReadCursor, applyDeliveryCursor,
     activeIdRef, reset,
