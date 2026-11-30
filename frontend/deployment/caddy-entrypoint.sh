@@ -22,7 +22,7 @@ origin() {
     printf '%s%s' "$expected" "$authority"
 }
 
-connect="'self' wss://{host}"
+connect="'self' wss://{http.request.hostport}"
 images="'self' data:"
 if [ -n "${RUSTCHAT_LIVEKIT_URL:-}" ]; then
     livekit=$(origin "$RUSTCHAT_LIVEKIT_URL" 'wss://')
