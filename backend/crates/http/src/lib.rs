@@ -708,6 +708,7 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             collect_http_metrics,
         ))
+        .layer(middleware::map_response(security_headers))
         .with_state(state)
 }
 
@@ -796,4 +797,36 @@ async fn no_store(mut response: Response) -> Response {
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+async fn security_headers(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers
+        .entry(header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert(HeaderValue::from_static("nosniff"));
+    headers
+        .entry(header::REFERRER_POLICY)
+        .or_insert(HeaderValue::from_static("no-referrer"));
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(
+            "default-src 'none'; frame-ancestors 'none'",
+        ));
+    response
+}
+
+#[cfg(test)]
+mod security_header_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn handler_headers_are_preserved() {
+        let mut response = StatusCode::OK.into_response();
+        response.headers_mut().insert(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("same-origin"),
+        );
+        let response = security_headers(response).await;
+        assert_eq!(response.headers()[header::REFERRER_POLICY], "same-origin");
+    }
 }
