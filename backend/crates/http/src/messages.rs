@@ -391,6 +391,7 @@ pub struct MessagesEnvelope {
 
 #[derive(Serialize)]
 pub struct ThreadEnvelope {
+    following: bool,
     root: MessageDto,
     replies: Vec<MessageDto>,
     next_before: Option<i64>,
@@ -459,12 +460,36 @@ pub async fn thread(
         })
         .collect();
     Ok(Json(ThreadEnvelope {
+        following: page.following,
         root,
         replies,
         next_before: page.replies.next_before,
         read_sequence: page.read_sequence,
         unread_count,
     }))
+}
+
+#[derive(Deserialize)]
+pub struct ThreadFollowRequest {
+    following: bool,
+}
+
+pub async fn follow_thread(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((conversation, root)): Path<(String, String)>,
+    ApiJson(body): ApiJson<ThreadFollowRequest>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .messages
+        .set_thread_following(
+            auth.user.id,
+            parse_id(&conversation)?,
+            parse_message_id(&root)?,
+            body.following,
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Serialize)]

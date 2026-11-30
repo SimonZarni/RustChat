@@ -797,6 +797,7 @@ pub struct ThreadMessageRequest {
 }
 
 pub struct ThreadPage {
+    pub following: bool,
     pub root: Message,
     pub replies: MessagePage,
     pub read_sequence: Option<i64>,
@@ -816,6 +817,13 @@ pub trait MessageRepository: Send + Sync {
         before_sequence: Option<i64>,
         limit: usize,
     ) -> Result<ThreadPage, AppError>;
+    async fn set_thread_following(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: MessageId,
+        following: bool,
+    ) -> Result<(), AppError>;
     async fn mark_thread_read(
         &self,
         caller: UserId,

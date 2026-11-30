@@ -132,3 +132,21 @@ it('cannot send replies in a read-only channel', async () => {
   expect(screen.getByLabelText('Write a message')).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
 })
+
+it('updates following and leaves it unchanged on failure', async () => {
+  let fail = false
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes('/thread?')) return json({ root, replies: [], next_before: null, read_sequence: null, following: false })
+    if (String(input).endsWith('/thread/follow')) return fail ? json({ error: { message: 'Failed' } }, 503) : new Response(null, { status: 204 })
+    return json({ reactions: [] })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  panel()
+  await screen.findByText('Root message')
+  fireEvent.click(screen.getByRole('button', { name: 'Follow' }))
+  await screen.findByRole('button', { name: 'Unfollow' })
+  fail = true
+  fireEvent.click(screen.getByRole('button', { name: 'Unfollow' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed')
+  expect(screen.getByRole('button', { name: 'Unfollow' })).toBeEnabled()
+})

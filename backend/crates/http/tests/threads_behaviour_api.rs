@@ -604,3 +604,89 @@ async fn slow_mode_and_webhooks_follow_the_channel_rules(pool: PgPool) {
     .await;
     assert!(posted.status.is_client_error(), "got {}", posted.status);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn explicit_follow_choice_survives_replies_and_enforces_membership(pool: PgPool) {
+    let w = world(pool).await;
+    let root = w.send(&w.owner, "root", None).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = format!("{}/{root}/thread", w.messages());
+    let follow = format!("{path}/follow");
+    assert_eq!(
+        call(
+            &w.app,
+            Method::PUT,
+            &follow,
+            Some(json!({"following":true})),
+            Some(&w.outsider)
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(
+            &w.app,
+            Method::PUT,
+            &follow,
+            Some(json!({"following":true})),
+            Some(&w.bob)
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&w.app, Method::GET, &path, None, Some(&w.bob))
+            .await
+            .json["following"],
+        true
+    );
+    assert_eq!(
+        call(
+            &w.app,
+            Method::PUT,
+            &follow,
+            Some(json!({"following":false})),
+            Some(&w.bob)
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    w.send(&w.bob, "reply after unfollow", Some(&root)).await;
+    w.send(&w.alice, "another reply", Some(&root)).await;
+    assert_eq!(
+        call(&w.app, Method::GET, &path, None, Some(&w.bob))
+            .await
+            .json["following"],
+        false
+    );
+    assert!(
+        !w.kinds(&w.bob)
+            .await
+            .iter()
+            .any(|kind| kind == "thread_reply")
+    );
+    assert_eq!(
+        call(
+            &w.app,
+            Method::PUT,
+            &follow,
+            Some(json!({"following":true})),
+            Some(&w.bob)
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    w.send(&w.alice, "after refollow", Some(&root)).await;
+    assert!(
+        w.kinds(&w.bob)
+            .await
+            .iter()
+            .any(|kind| kind == "thread_reply")
+    );
+}

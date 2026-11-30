@@ -7,12 +7,14 @@ import { MessageComposer } from './MessageComposer'
 import { MessageList } from './MessageList'
 import type { ConversationState } from './useConversation'
 
-type ThreadResponse = { root: Message; replies: Message[]; next_before: number | null; read_sequence: number | null }
+type ThreadResponse = { root: Message; replies: Message[]; next_before: number | null; read_sequence: number | null; following?: boolean }
 
 export function ThreadPanel({ user, conversationId, rootId, readOnly, communityId, conversation, onClose }: {
   user: User; conversationId: string; rootId: string; readOnly: boolean; communityId: string
   conversation: ConversationState; onClose: () => void
 }) {
+  const [following, setFollowing] = useState(false)
+  const [followPending, setFollowPending] = useState(false)
   const [root, setRoot] = useState<Message | null>(null)
   const [replies, setReplies] = useState<Message[]>([])
   const [cursor, setCursor] = useState<number | null>(null)
@@ -71,6 +73,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
     try {
       const result = await api<ThreadResponse>(`${path}?limit=50${before ? `&before_sequence=${before}` : ''}`)
       if (generation !== request.current) return false
+      setFollowing(result.following ?? (result.read_sequence !== null || result.root.sender_id === user.id))
       setRoot(result.root)
       setReplies((current) => mergeBySequence(current, result.replies))
       if (before !== undefined || !initialized.current) { setCursor(result.next_before); initialized.current = true }
@@ -82,7 +85,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
         if (generation === request.current) replaceReactions(ids, reactions.reactions)
       }
       const latest = Math.max(0, ...result.replies.map((message) => message.sequence))
-      if (latest && (result.read_sequence !== null || result.root.sender_id === user.id)) void api(`${path}/read`, { method: 'PUT', body: JSON.stringify({ sequence: latest }) }).then(() => clearUnread(rootId)).catch(() => {})
+      if (latest && (result.following ?? (result.read_sequence !== null || result.root.sender_id === user.id))) void api(`${path}/read`, { method: 'PUT', body: JSON.stringify({ sequence: latest }) }).then(() => clearUnread(rootId)).catch(() => {})
       return true
     } catch (cause) { if (generation === request.current) { setError(errorMessage(cause, 'Could not load thread')); setUnavailable(true) }; return false }
     finally { if (generation === request.current) setLoading(false) }
@@ -98,6 +101,15 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
     return () => { request.current += 1; window.removeEventListener('rustchat:thread-updated', update); window.removeEventListener('rustchat:thread-reconnected', reconnect) }
   }, [load, rootId, conversationId])
 
+  async function toggleFollow() {
+    setFollowPending(true)
+    try {
+      await api(`${path}/follow`, { method: 'PUT', body: JSON.stringify({ following: !following }) })
+      setFollowing(!following)
+      if (following) clearUnread(rootId)
+    } catch (cause) { setError(errorMessage(cause, 'Could not update thread following')) }
+    finally { setFollowPending(false) }
+  }
   async function older() {
     if (!cursor || loadingOlder) return false
     setLoadingOlder(true)
@@ -117,7 +129,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   }
 
   return <aside ref={panel} className="thread-panel" role={isMobile ? 'dialog' : 'region'} aria-modal={isMobile ? true : undefined} aria-labelledby="thread-heading">
-    <header className="thread-header"><h2 id="thread-heading" ref={heading} tabIndex={-1}>Thread</h2><button type="button" onClick={onClose} aria-label="Close thread">×</button></header>
+    <header className="thread-header"><h2 id="thread-heading" ref={heading} tabIndex={-1}>Thread</h2><button type="button" disabled={!root || followPending || unavailable} onClick={() => void toggleFollow()}>{following ? 'Unfollow' : 'Follow'}</button><button type="button" onClick={onClose} aria-label="Close thread">×</button></header>
     {error && <p role="alert">{error} {unavailable && <button type="button" onClick={() => void load()}>Retry</button>}</p>}
     {root && <MessageList user={user} title="thread" messages={[root, ...replies]} loading={loading} olderCursor={cursor} loadingOlder={loadingOlder} onLoadOlder={older} profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions} readCursors={{}} deliveryCursors={{}} typingUserId={null} communityId={communityId}
       onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)} onReply={setQuote}

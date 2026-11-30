@@ -503,6 +503,10 @@ pub fn router(state: AppState) -> Router {
             get(messages::thread),
         )
         .route(
+            "/conversations/{conversation_id}/messages/{message_id}/thread/follow",
+            put(messages::follow_thread),
+        )
+        .route(
             "/conversations/{conversation_id}/messages/{message_id}/thread/read",
             put(messages::read_thread),
         )

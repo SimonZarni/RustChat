@@ -57,6 +57,17 @@ impl MessageService {
             )
             .await
     }
+    pub async fn set_thread_following(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: MessageId,
+        following: bool,
+    ) -> Result<(), AppError> {
+        self.messages
+            .set_thread_following(caller, conversation, root, following)
+            .await
+    }
     pub async fn mark_thread_read(
         &self,
         caller: UserId,
