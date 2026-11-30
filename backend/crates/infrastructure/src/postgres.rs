@@ -3845,6 +3845,19 @@ async fn enforce_channel_slow_mode(
 
 #[async_trait]
 impl MessageRepository for PgMessageRepository {
+    async fn thread_notification_recipients(
+        &self,
+        message: MessageId,
+    ) -> Result<Vec<UserId>, AppError> {
+        let rows: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT recipient_id FROM notifications WHERE kind='thread_reply' AND message_id=$1",
+        )
+        .bind(message.as_uuid())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_error)?;
+        Ok(rows.into_iter().map(UserId::from_uuid).collect())
+    }
     async fn thread_for_member(
         &self,
         caller: UserId,
@@ -4161,8 +4174,8 @@ impl MessageRepository for PgMessageRepository {
             // reply authors and explicitly mentioned members follow automatically.
             sqlx::query("INSERT INTO thread_reads(user_id,thread_root_id,last_read_sequence,updated_at) SELECT DISTINCT users.user_id,$1,0,$4 FROM (SELECT sender_id AS user_id FROM messages WHERE id=$1 UNION SELECT $2 UNION SELECT unnest($3::uuid[])) users JOIN conversation_members cm ON cm.user_id=users.user_id AND cm.conversation_id=$5 JOIN community_channels ch ON ch.conversation_id=cm.conversation_id WHERE users.user_id IS NOT NULL AND channel_has_permission(users.user_id,ch.id,129) ON CONFLICT DO NOTHING")
                 .bind(root.as_uuid()).bind(caller.as_uuid()).bind(mentioned_user_ids.iter().map(UserId::as_uuid).collect::<Vec<_>>()).bind(now).bind(conversation.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
-            sqlx::query("INSERT INTO notifications(id,recipient_id,actor_id,kind,source_id,conversation_id,message_id,created_at) SELECT gen_random_uuid(),r.user_id,$2,'thread_reply',$3,$4,$3,$5 FROM thread_reads r JOIN conversation_members cm ON cm.user_id=r.user_id AND cm.conversation_id=$4 JOIN community_channels ch ON ch.conversation_id=cm.conversation_id WHERE r.thread_root_id=$1 AND r.user_id<>$2 AND channel_has_permission(r.user_id,ch.id,129) AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=r.user_id AND b.blocked_id=$2) OR (b.blocker_id=$2 AND b.blocked_id=r.user_id)) AND NOT EXISTS(SELECT 1 FROM conversation_notification_preferences p WHERE p.user_id=r.user_id AND p.conversation_id=$4 AND (p.muted OR (p.muted_until IS NOT NULL AND p.muted_until>now()) OR NOT p.messages_enabled)) ON CONFLICT DO NOTHING")
-                .bind(root.as_uuid()).bind(caller.as_uuid()).bind(id.as_uuid()).bind(conversation.as_uuid()).bind(now).execute(&mut *tx).await.map_err(db_error)?;
+            sqlx::query("INSERT INTO notifications(id,recipient_id,actor_id,kind,source_id,conversation_id,message_id,created_at) SELECT gen_random_uuid(),r.user_id,$2,'thread_reply',$3,$4,$3,$5 FROM thread_reads r JOIN conversation_members cm ON cm.user_id=r.user_id AND cm.conversation_id=$4 JOIN community_channels ch ON ch.conversation_id=cm.conversation_id WHERE r.thread_root_id=$1 AND r.user_id<>$2 AND channel_has_permission(r.user_id,ch.id,129) AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=r.user_id AND b.blocked_id=$2) OR (b.blocker_id=$2 AND b.blocked_id=r.user_id)) AND NOT EXISTS(SELECT 1 FROM conversation_notification_preferences p WHERE p.user_id=r.user_id AND p.conversation_id=$4 AND (p.muted OR (p.muted_until IS NOT NULL AND p.muted_until>now()) OR (CASE WHEN r.user_id=ANY($6::uuid[]) THEN NOT p.mentions_enabled ELSE NOT p.messages_enabled END))) ON CONFLICT DO NOTHING")
+                .bind(root.as_uuid()).bind(caller.as_uuid()).bind(id.as_uuid()).bind(conversation.as_uuid()).bind(now).bind(mentioned_user_ids.iter().map(UserId::as_uuid).collect::<Vec<_>>()).execute(&mut *tx).await.map_err(db_error)?;
             sqlx::query("UPDATE thread_reads SET last_read_sequence=GREATEST(last_read_sequence,$3),updated_at=$4 WHERE thread_root_id=$1 AND user_id=$2")
                 .bind(root.as_uuid()).bind(caller.as_uuid()).bind(sequence).bind(now).execute(&mut *tx).await.map_err(db_error)?;
         }

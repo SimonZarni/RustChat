@@ -22,6 +22,7 @@ use crate::{
 pub struct SendMessage {
     client_message_id: Uuid,
     reply_to_message_id: Option<Uuid>,
+    thread_root_id: Option<Uuid>,
     content: String,
     #[serde(default)]
     attachment_ids: Vec<Uuid>,
@@ -332,6 +333,10 @@ pub struct MessageDto {
     sequence: i64,
     client_message_id: Uuid,
     reply_to_message_id: Option<Uuid>,
+    thread_root_id: Option<Uuid>,
+    reply_count: i64,
+    #[serde(with = "time::serde::rfc3339::option")]
+    last_reply_at: Option<time::OffsetDateTime>,
     mentioned_user_ids: Vec<Uuid>,
     content: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -353,6 +358,9 @@ impl From<Message> for MessageDto {
             sequence: message.sequence,
             client_message_id: message.client_message_id,
             reply_to_message_id: message.reply_to_message_id.map(|id| id.as_uuid()),
+            thread_root_id: message.thread_root_id.map(|id| id.as_uuid()),
+            reply_count: message.thread_reply_count,
+            last_reply_at: message.thread_last_reply_at,
             mentioned_user_ids: message
                 .mentioned_user_ids
                 .into_iter()
@@ -378,6 +386,98 @@ pub struct MessagesEnvelope {
     next_after: Option<i64>,
 }
 
+#[derive(Serialize)]
+pub struct ThreadEnvelope {
+    root: MessageDto,
+    replies: Vec<MessageDto>,
+    next_before: Option<i64>,
+    read_sequence: Option<i64>,
+}
+
+pub async fn thread(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((conversation, root)): Path<(String, String)>,
+    Query(query): Query<HistoryQuery>,
+) -> Result<Json<ThreadEnvelope>, ApiError> {
+    if query.after_sequence.is_some() || query.before_sequence.is_some_and(|value| value <= 0) {
+        return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST));
+    }
+    let conversation = parse_id(&conversation)?;
+    let page = state
+        .messages
+        .thread_for_member(
+            auth.user.id,
+            conversation,
+            parse_message_id(&root)?,
+            query.before_sequence,
+            query.limit.unwrap_or(50),
+        )
+        .await?;
+    let mut ids = vec![page.root.id];
+    ids.extend(page.replies.messages.iter().map(|message| message.id));
+    let attachments = if let Some(service) = &state.attachments {
+        service
+            .list_for_messages(auth.user.id, conversation, &ids)
+            .await?
+    } else {
+        Vec::new()
+    };
+    let mut by_message =
+        std::collections::HashMap::<Uuid, Vec<crate::attachments::AttachmentDto>>::new();
+    for item in attachments {
+        if let Some(id) = item.message_id {
+            by_message
+                .entry(id.as_uuid())
+                .or_default()
+                .push(item.into());
+        }
+    }
+    let root_id = page.root.id.as_uuid();
+    let mut root = MessageDto::from(page.root);
+    root.attachments = by_message.remove(&root_id).unwrap_or_default();
+    let replies = page
+        .replies
+        .messages
+        .into_iter()
+        .map(|message| {
+            let id = message.id.as_uuid();
+            let mut dto = MessageDto::from(message);
+            dto.attachments = by_message.remove(&id).unwrap_or_default();
+            dto
+        })
+        .collect();
+    Ok(Json(ThreadEnvelope {
+        root,
+        replies,
+        next_before: page.replies.next_before,
+        read_sequence: page.read_sequence,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct ThreadReadEnvelope {
+    sequence: i64,
+}
+
+pub async fn read_thread(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((conversation, root)): Path<(String, String)>,
+    ApiJson(body): ApiJson<UpdateReadCursor>,
+) -> Result<Json<ThreadReadEnvelope>, ApiError> {
+    let sequence = state
+        .messages
+        .mark_thread_read(
+            auth.user.id,
+            parse_id(&conversation)?,
+            parse_message_id(&root)?,
+            body.sequence,
+        )
+        .await?;
+    Ok(Json(ThreadReadEnvelope { sequence }))
+}
+
 pub async fn send(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,
@@ -390,17 +490,37 @@ pub async fn send(
         .into_iter()
         .map(rustchat_domain::identity::AttachmentId::from_uuid)
         .collect::<Vec<_>>();
-    let message = state
-        .messages
-        .send_with_attachments(
-            auth.user.id,
-            conversation_id,
-            MessageId::from_uuid(body.client_message_id),
-            body.reply_to_message_id.map(MessageId::from_uuid),
+    let message = if let Some(root) = body.thread_root_id {
+        let content = rustchat_domain::message::MessageContent::parse_with_attachments(
             body.content,
-            attachments,
+            !attachments.is_empty(),
         )
-        .await?;
+        .map_err(rustchat_application::error::AppError::from)?;
+        state
+            .messages
+            .send_thread_message(rustchat_application::ports::ThreadMessageRequest {
+                caller: auth.user.id,
+                conversation: conversation_id,
+                client_message_id: MessageId::from_uuid(body.client_message_id),
+                reply_to_message_id: body.reply_to_message_id.map(MessageId::from_uuid),
+                thread_root_id: Some(MessageId::from_uuid(root)),
+                content,
+                attachments,
+            })
+            .await?
+    } else {
+        state
+            .messages
+            .send_with_attachments(
+                auth.user.id,
+                conversation_id,
+                MessageId::from_uuid(body.client_message_id),
+                body.reply_to_message_id.map(MessageId::from_uuid),
+                body.content,
+                attachments,
+            )
+            .await?
+    };
     if let Ok(conversation) = state.conversations.get(auth.user.id, conversation_id).await
         && matches!(
             conversation.kind,
@@ -418,7 +538,24 @@ pub async fn send(
             occurred_at: message.created_at,
         });
     }
+    if message.thread_root_id.is_some() {
+        for recipient in state
+            .messages
+            .thread_notification_recipients(message.id)
+            .await?
+        {
+            state.publish_notification(crate::NotificationEvent {
+                event_id: message.id.as_uuid(),
+                recipient_id: recipient.as_uuid(),
+                kind: "thread_reply".to_owned(),
+                occurred_at: message.created_at,
+            });
+        }
+    }
     for recipient in &message.mentioned_user_ids {
+        if message.thread_root_id.is_some() {
+            break;
+        }
         if *recipient != auth.user.id
             && state
                 .conversations

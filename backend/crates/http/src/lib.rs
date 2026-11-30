@@ -499,6 +499,14 @@ pub fn router(state: AppState) -> Router {
             put(messages::add_reaction).delete(messages::remove_reaction),
         )
         .route(
+            "/conversations/{conversation_id}/messages/{message_id}/thread",
+            get(messages::thread),
+        )
+        .route(
+            "/conversations/{conversation_id}/messages/{message_id}/thread/read",
+            put(messages::read_thread),
+        )
+        .route(
             "/conversations/{conversation_id}/reactions",
             get(messages::list_reactions),
         )

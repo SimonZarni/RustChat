@@ -800,6 +800,10 @@ pub struct ThreadPage {
 
 #[async_trait]
 pub trait MessageRepository: Send + Sync {
+    async fn thread_notification_recipients(
+        &self,
+        message: MessageId,
+    ) -> Result<Vec<UserId>, AppError>;
     async fn thread_for_member(
         &self,
         caller: UserId,

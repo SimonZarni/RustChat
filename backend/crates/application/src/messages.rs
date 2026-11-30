@@ -33,6 +33,12 @@ pub struct MessageService {
 }
 
 impl MessageService {
+    pub async fn thread_notification_recipients(
+        &self,
+        message: MessageId,
+    ) -> Result<Vec<UserId>, AppError> {
+        self.messages.thread_notification_recipients(message).await
+    }
     pub async fn thread_for_member(
         &self,
         caller: UserId,

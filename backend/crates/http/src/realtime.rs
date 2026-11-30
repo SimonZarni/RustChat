@@ -69,6 +69,10 @@ struct EventPayload<'a> {
     webhook_name: Option<&'a str>,
     client_message_id: Uuid,
     reply_to_message_id: Option<Uuid>,
+    thread_root_id: Option<Uuid>,
+    reply_count: i64,
+    #[serde(with = "time::serde::rfc3339::option")]
+    last_reply_at: Option<time::OffsetDateTime>,
     mentioned_user_ids: Vec<Uuid>,
     content: &'a str,
     edited_at: Option<time::OffsetDateTime>,
@@ -436,6 +440,9 @@ async fn run_socket(socket: WebSocket, state: AppState, user_id: UserId, token: 
                             break;
                         };
                         if !send_frame(&mut outgoing, WsMessage::Text(text.into())).await { break; }
+                        if let Some(summary) = thread_update_for(&message) {
+                            if !send_frame(&mut outgoing, WsMessage::Text(summary.to_string().into())).await { break; }
+                        }
                     }
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
@@ -645,6 +652,17 @@ async fn run_socket(socket: WebSocket, state: AppState, user_id: UserId, token: 
     }
 }
 
+fn thread_update_for(message: &DomainMessage) -> Option<serde_json::Value> {
+    let root = message.thread_root_id?;
+    Some(serde_json::json!({
+        "type": "thread.updated", "version": 1,
+        "event_id": message.id.as_uuid(),
+        "conversation_id": message.conversation_id.as_uuid(),
+        "sequence": message.sequence,
+        "payload": { "thread_root_id": root.as_uuid() }
+    }))
+}
+
 fn event_for(message: &DomainMessage) -> OutboundEvent<'_> {
     OutboundEvent {
         kind: if message.deleted_at.is_some() {
@@ -665,6 +683,9 @@ fn event_for(message: &DomainMessage) -> OutboundEvent<'_> {
             webhook_name: message.webhook_name.as_deref(),
             client_message_id: message.client_message_id,
             reply_to_message_id: message.reply_to_message_id.map(|id| id.as_uuid()),
+            thread_root_id: message.thread_root_id.map(|id| id.as_uuid()),
+            reply_count: message.thread_reply_count,
+            last_reply_at: message.thread_last_reply_at,
             mentioned_user_ids: message
                 .mentioned_user_ids
                 .iter()
@@ -784,7 +805,7 @@ mod tests {
     #[test]
     fn message_event_matches_the_versioned_realtime_envelope() {
         let reply_to_message_id = MessageId::new();
-        let message = DomainMessage {
+        let mut message = DomainMessage {
             id: MessageId::new(),
             conversation_id: ConversationId::new(),
             sender_id: Some(UserId::new()),
@@ -811,6 +832,14 @@ mod tests {
         );
         assert_eq!(json["sequence"], 17);
         assert_eq!(json["payload"]["content"], "hello");
+        assert!(thread_update_for(&message).is_none());
+        message.thread_root_id = Some(reply_to_message_id);
+        let update = thread_update_for(&message).unwrap();
+        assert_eq!(update["type"], "thread.updated");
+        assert_eq!(
+            update["payload"]["thread_root_id"],
+            reply_to_message_id.as_uuid().to_string()
+        );
         assert_eq!(
             json["payload"]["reply_to_message_id"],
             reply_to_message_id.as_uuid().to_string()
