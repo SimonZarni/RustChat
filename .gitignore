@@ -29,3 +29,7 @@ graphify-out/
 
 # Personal Claude Code settings
 .claude/settings.local.json
+
+# Local dev server logs
+/.backend.log
+/.vite.log
