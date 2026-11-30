@@ -77,6 +77,13 @@ pub struct MessagePage {
     pub next_after: Option<i64>,
 }
 
+/// Summary maintained on a top-level message for its channel thread.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ThreadSummary {
+    pub reply_count: i64,
+    pub last_reply_at: Option<OffsetDateTime>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadCursor {
     pub user_id: crate::identity::UserId,
