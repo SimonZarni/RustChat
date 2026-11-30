@@ -440,9 +440,8 @@ async fn run_socket(socket: WebSocket, state: AppState, user_id: UserId, token: 
                             break;
                         };
                         if !send_frame(&mut outgoing, WsMessage::Text(text.into())).await { break; }
-                        if let Some(summary) = thread_update_for(&message) {
-                            if !send_frame(&mut outgoing, WsMessage::Text(summary.to_string().into())).await { break; }
-                        }
+                        if let Some(summary) = thread_update_for(&message)
+                            && !send_frame(&mut outgoing, WsMessage::Text(summary.to_string().into())).await { break; }
                     }
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
