@@ -762,6 +762,8 @@ pub(crate) fn parse_id(raw: &str) -> Result<ConversationId, ApiError> {
 pub struct SearchParams {
     q: Option<String>,
     conversation_id: Option<Uuid>,
+    thread: Option<String>,
+    thread_root_id: Option<Uuid>,
     from: Option<String>,
     since: Option<String>,
     until: Option<String>,
@@ -827,6 +829,13 @@ pub async fn search(
     let query = MessageSearchQuery {
         text: params.q.unwrap_or_default(),
         conversation: params.conversation_id.map(ConversationId::from_uuid),
+        thread_filter: match params.thread.as_deref() {
+            None | Some("all") => None,
+            Some("only") => Some(true),
+            Some("exclude") => Some(false),
+            Some(_) => return Err(AppError::InvalidSearch.into()),
+        },
+        thread_root: params.thread_root_id.map(MessageId::from_uuid),
         sender_username: params.from,
         since: parse_instant(params.since)?,
         until: parse_instant(params.until)?,
@@ -838,6 +847,9 @@ pub async fn search(
             Some(_) => return Err(AppError::InvalidSearch.into()),
         },
     };
+    if query.thread_root.is_some() && query.thread_filter == Some(false) {
+        return Err(AppError::InvalidSearch.into());
+    }
     let page = state.messages.search(auth.user.id, query).await?;
     Ok(Json(SearchEnvelope {
         results: page

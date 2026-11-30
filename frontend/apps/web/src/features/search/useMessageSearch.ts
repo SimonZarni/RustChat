@@ -20,6 +20,8 @@ export type SearchHit = {
 
 export type SearchFilters = {
   conversationId: string
+  thread?: 'all' | 'only' | 'exclude'
+  threadRootId?: string
   from: string
   /** Local calendar dates, `YYYY-MM-DD`. */
   since: string
@@ -42,6 +44,8 @@ function localDayStart(date: string, addDays = 0): string | null {
 export function buildSearchParams(text: string, filters: SearchFilters, cursor: string | null = null): URLSearchParams {
   const params = new URLSearchParams({ q: text.trim(), limit: String(PAGE_SIZE) })
   if (filters.conversationId) params.set('conversation_id', filters.conversationId)
+  if (filters.thread && filters.thread !== 'all') params.set('thread', filters.thread)
+  if (filters.threadRootId?.trim()) params.set('thread_root_id', filters.threadRootId.trim())
   if (filters.from.trim()) params.set('from', filters.from.trim().replace(/^@/, ''))
   const since = filters.since ? localDayStart(filters.since) : null
   if (since) params.set('since', since)

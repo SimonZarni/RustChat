@@ -204,7 +204,7 @@ async fn replies_are_scoped_to_one_top_level_root_in_the_same_channel(pool: PgPo
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-async fn direct_conversations_do_not_support_threads(pool: PgPool) {
+async fn direct_conversations_support_threads_for_members(pool: PgPool) {
     let w = world(pool).await;
     let direct = call(
         &w.app,
@@ -236,7 +236,7 @@ async fn direct_conversations_do_not_support_threads(pool: PgPool) {
         Some(&w.alice),
     )
     .await;
-    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_eq!(reply.status, StatusCode::CREATED);
     let thread = call(
         &w.app,
         Method::GET,
@@ -245,7 +245,40 @@ async fn direct_conversations_do_not_support_threads(pool: PgPool) {
         Some(&w.alice),
     )
     .await;
-    assert_eq!(thread.status, StatusCode::NOT_FOUND);
+    assert_eq!(thread.status, StatusCode::OK);
+    assert_eq!(thread.json["replies"].as_array().unwrap().len(), 1);
+    let denied = call(
+        &w.app,
+        Method::GET,
+        &format!("{path}/{root}/thread"),
+        None,
+        Some(&w.outsider),
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::NOT_FOUND);
+    assert!(
+        !w.kinds(&w.bob)
+            .await
+            .iter()
+            .any(|kind| kind == "thread_reply")
+    );
+    let reply = call(
+        &w.app,
+        Method::POST,
+        &path,
+        Some(
+            json!({"client_message_id":Uuid::now_v7(),"content":"bob reply","thread_root_id":root}),
+        ),
+        Some(&w.bob),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    assert!(
+        w.kinds(&w.alice)
+            .await
+            .iter()
+            .any(|kind| kind == "thread_reply")
+    );
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -363,7 +396,12 @@ async fn thread_replies_notify_only_followers_and_respect_mutes_and_blocks(pool:
     );
     assert!(w.kinds(&w.alice).await.is_empty());
     // Bob has not joined the thread, so a thread reply does not reach him.
-    assert!(w.kinds(&w.bob).await.is_empty());
+    assert!(
+        !w.kinds(&w.bob)
+            .await
+            .iter()
+            .any(|kind| kind == "thread_reply")
+    );
 
     // Bob is mentioned in a reply: he follows and gets a thread notification,
     // not a channel mention.
@@ -688,5 +726,123 @@ async fn explicit_follow_choice_survives_replies_and_enforces_membership(pool: P
             .await
             .iter()
             .any(|kind| kind == "thread_reply")
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn group_threads_allow_members_but_not_outsiders(pool: PgPool) {
+    let w = world(pool).await;
+    let group = call(
+        &w.app,
+        Method::POST,
+        "/api/v1/conversations",
+        Some(json!({"type":"group", "usernames":["alice", "bob"]})),
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(group.status, StatusCode::CREATED);
+    let conversation = group.json["conversation"]["id"].as_str().unwrap();
+    let path = format!("/api/v1/conversations/{conversation}/messages");
+    let root = call(
+        &w.app,
+        Method::POST,
+        &path,
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"group root"})),
+        Some(&w.owner),
+    )
+    .await
+    .json["message"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reply = call(&w.app, Method::POST, &path, Some(json!({"client_message_id":Uuid::now_v7(),"content":"group reply","thread_root_id":root})), Some(&w.alice)).await;
+    assert_eq!(reply.status, StatusCode::CREATED);
+    let thread = format!("{path}/{root}/thread");
+    assert_eq!(
+        call(&w.app, Method::GET, &thread, None, Some(&w.bob))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&w.app, Method::GET, &thread, None, Some(&w.outsider))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        w.kinds(&w.owner)
+            .await
+            .iter()
+            .any(|kind| kind == "thread_reply")
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn search_filters_threads_and_specific_root_without_leaking_access(pool: PgPool) {
+    let w = world(pool).await;
+    let root = w.send(&w.owner, "needle root", None).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reply = w.send(&w.alice, "needle reply", Some(&root)).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (filter, expected) in [
+        ("thread=only", &reply),
+        ("thread=exclude", &root),
+        ("", &root),
+    ] {
+        let response = call(
+            &w.app,
+            Method::GET,
+            &format!("/api/v1/search/messages?q=needle&{filter}"),
+            None,
+            Some(&w.owner),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert!(
+            response.json["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|hit| hit["message_id"] == *expected)
+        );
+        if !filter.is_empty() {
+            assert_eq!(response.json["results"].as_array().unwrap().len(), 1);
+        }
+    }
+    let path = format!("/api/v1/search/messages?q=needle&thread_root_id={root}");
+    assert_eq!(
+        call(&w.app, Method::GET, &path, None, Some(&w.owner))
+            .await
+            .json["results"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        call(&w.app, Method::GET, &path, None, Some(&w.outsider))
+            .await
+            .json["results"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        call(
+            &w.app,
+            Method::GET,
+            &format!("{path}&thread=exclude"),
+            None,
+            Some(&w.owner)
+        )
+        .await
+        .status,
+        StatusCode::UNPROCESSABLE_ENTITY
     );
 }

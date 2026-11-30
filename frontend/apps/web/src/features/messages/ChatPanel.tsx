@@ -93,7 +93,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
         </div>
       )}
       <footer className="chat-footer"><span>RUSTCHAT</span><span>Messages are private to their members</span></footer>
-      {active?.communityId && openedThread && <ThreadPanel key={`${active.id}:${openedThread.root}`} user={user} conversationId={active.id} rootId={openedThread.root} readOnly={active.readOnly} communityId={active.communityId} conversation={conversation} onClose={() => onThreadChange?.(null)} />}
+      {active && openedThread && <ThreadPanel key={`${active.id}:${openedThread.root}`} user={user} conversationId={active.id} rootId={openedThread.root} readOnly={active.readOnly} communityId={active.communityId} conversation={conversation} onClose={() => onThreadChange?.(null)} />}
     </section>
   )
 }

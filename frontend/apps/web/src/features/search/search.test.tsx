@@ -145,3 +145,11 @@ describe('SearchDialog', () => {
     expect(screen.queryByText(/stale answer/)).not.toBeInTheDocument()
   })
 })
+
+
+it('includes the selected thread search filters in the API request', () => {
+  const params = buildSearchParams('hello', { ...EMPTY_FILTERS, thread: 'only', threadRootId: 'root-id' })
+  expect(params.get('thread')).toBe('only')
+  expect(params.get('thread_root_id')).toBe('root-id')
+  expect(buildSearchParams('hello', { ...EMPTY_FILTERS, thread: 'exclude' }).get('thread')).toBe('exclude')
+})

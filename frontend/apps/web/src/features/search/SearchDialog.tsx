@@ -6,6 +6,7 @@ import { EMPTY_FILTERS, MAX_SEARCH_CHARS, MIN_SEARCH_CHARS, useMessageSearch, ty
 type Props = {
   /** Conversations the person can pick to narrow the search, and the names shown for direct and group results. */
   conversations: { id: string; label: string }[]
+  activeThreadRoot?: string
   onClose: () => void
   onOpen: (hit: SearchHit) => void
 }
@@ -15,7 +16,7 @@ function hitLabel(hit: SearchHit, labels: Map<string, string>): string {
   return labels.get(hit.conversation_id) ?? hit.conversation_name ?? (hit.conversation_kind === 'group' ? 'Group conversation' : 'Direct message')
 }
 
-export function SearchDialog({ conversations, onClose, onOpen }: Props) {
+export function SearchDialog({ conversations, activeThreadRoot, onClose, onOpen }: Props) {
   const [text, setText] = useState('')
   const [filters, setFilters] = useState<SearchFilters>(EMPTY_FILTERS)
   const search = useMessageSearch(text, filters)
@@ -47,6 +48,15 @@ export function SearchDialog({ conversations, onClose, onOpen }: Props) {
                 {conversations.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
             </label>
+            <label>Thread replies
+              <select value={filters.thread ?? 'all'} onChange={(event) => setFilters({ ...filters, thread: event.target.value as 'all' | 'only' | 'exclude', threadRootId: event.target.value === 'exclude' ? '' : filters.threadRootId })}>
+                <option value="all">All messages</option><option value="only">Thread replies only</option><option value="exclude">Exclude thread replies</option>
+              </select>
+            </label>
+            {activeThreadRoot && filters.thread !== 'exclude' && <button type="button" className="text-button" onClick={() => setFilters({ ...filters, thread: 'only', threadRootId: activeThreadRoot })}>Search the open thread</button>}
+            {filters.thread !== 'exclude' && <label>Thread root ID (optional)
+              <input value={filters.threadRootId ?? ''} onChange={(event) => setFilters({ ...filters, threadRootId: event.target.value })} placeholder="Thread message ID" />
+            </label>}
             <label>From (username)
               <input autoComplete="off" maxLength={64} placeholder="Anyone" value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value })} />
             </label>

@@ -10,7 +10,7 @@ import type { ConversationState } from './useConversation'
 type ThreadResponse = { root: Message; replies: Message[]; next_before: number | null; read_sequence: number | null; following?: boolean }
 
 export function ThreadPanel({ user, conversationId, rootId, readOnly, communityId, conversation, onClose }: {
-  user: User; conversationId: string; rootId: string; readOnly: boolean; communityId: string
+  user: User; conversationId: string; rootId: string; readOnly: boolean; communityId?: string
   conversation: ConversationState; onClose: () => void
 }) {
   const [following, setFollowing] = useState(false)

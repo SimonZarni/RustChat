@@ -743,6 +743,8 @@ pub struct MessageSearchQuery {
     /// Trimmed text to find, matched case-insensitively anywhere in a message.
     pub text: String,
     pub conversation: Option<ConversationId>,
+    pub thread_filter: Option<bool>,
+    pub thread_root: Option<MessageId>,
     /// Only messages from this username (case-insensitive).
     pub sender_username: Option<String>,
     pub since: Option<OffsetDateTime>,

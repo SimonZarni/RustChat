@@ -328,7 +328,7 @@ function Shell() {
     readOnly: activeChannel?.read_only ?? false,
     voiceCapable: Boolean(activeConversation && !activeChannel),
     communityId: activeChannel?.community_id,
-    threadCapable: Boolean(activeChannel && activeChannel.channel_type !== 'voice'),
+    threadCapable: activeChannel ? activeChannel.channel_type !== 'voice' : Boolean(activeConversation),
   } : null
   const incomingCall = !voiceTarget && !startingCall ? voiceCalls.calls.find((call) => call.response === 'pending') : undefined
   const busyCalls = voiceTarget ? voiceCalls.calls.filter((call) => call.response === 'pending') : []
@@ -404,7 +404,7 @@ function Shell() {
           onCreated={(created) => { setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)]); openConversation(created.id) }}
         />
       )}
-      {showSearch && <SearchDialog conversations={notificationTargets} onClose={() => setShowSearch(false)} onOpen={openSearchHit} />}
+      {showSearch && <SearchDialog conversations={notificationTargets} activeThreadRoot={openThread?.conversation === activeId ? openThread.root : undefined} onClose={() => setShowSearch(false)} onOpen={openSearchHit} />}
       {showPeople && <PeopleDialog onClose={() => setShowPeople(false)} onError={setError} />}
       {showNotifications && <NotificationDialog
         items={notifications.items} unreadCount={notifications.unreadCount} onClose={() => setShowNotifications(false)}
