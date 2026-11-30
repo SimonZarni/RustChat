@@ -1,5 +1,7 @@
 # RustChat Architecture
 
+Production security headers and CSP ownership are described in [ADR 0017](adr/0017-security-headers-and-content-security-policy.md).
+
 ## 1. Purpose and status
 
 This document describes the intended high-level architecture and current implementation of RustChat. Phase 0 is complete. Phase 1 implementation includes identity, editable profiles and privacy-scoped presence, authenticated password change, account lifecycle, PostgreSQL-shared authentication rate limits, conversations, communities, channels and permissions, durable messaging, emoji reactions, read and delivery cursors, WebSocket delivery (shared across server instances) for messages, presence, typing, reactions, delivery cursors, and community-scoped member/channel invalidations, plus the initial web client and instance administration. Phase 2 is well under way: attachments backed by an optional S3-compatible adapter with content checks and optional ClamAV scanning, coordinated database/object-store snapshot scripts, friends and blocking, a persistent notification inbox with optional Web Push, LiveKit voice with call invitations and history, moderation tools, message search and a settings page. The S3 object round trip was validated against local Garage; production-provider recovery, a live LiveKit rehearsal and screen-reader review remain outstanding. Later sections distinguish implemented components from planned architecture; verify details against the code and API documentation.

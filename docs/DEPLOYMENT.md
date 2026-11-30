@@ -14,6 +14,10 @@ The Compose stack builds the Rust API and web client, serves HTTPS through Caddy
 
 `deployment/.env` is read by Compose. Settings you can change there:
 
+The web container also receives `RUSTCHAT_LIVEKIT_URL` and `RUSTCHAT_S3_ENDPOINT`: its startup script validates their secure origins and adds them to the production Content Security Policy. Use the same browser-facing endpoints for the API and web containers. If an integration uses another origin or redirects to one, update and review the policy rather than adding a wildcard. Invalid URLs prevent the web container from starting; see [ADR 0017](adr/0017-security-headers-and-content-security-policy.md).
+
+After starting a stack, run `bash deployment/check-headers.sh https://chat.example.test` from the repository root (on Windows, use Git Bash). The command checks HTML, service-worker, API and health headers; configure the system trust store or `CURL_CA_BUNDLE` when using an internal CA. The optional production browser test creates accounts and sends a message, so run it only against a disposable test stack: `E2E_BASE_URL=https://chat.example.test pnpm --filter @rustchat/web exec playwright test e2e/csp.spec.ts` from `frontend/`.
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `RUSTCHAT_DOMAIN` | required | Public host name; Caddy serves HTTPS for it and `RUSTCHAT_ALLOWED_ORIGINS` is set to `https://<domain>` |

@@ -50,6 +50,7 @@ The PRD's core communication exit criterion is implemented. Backend API/WebSocke
 
 Implemented so far:
 
+- Production Caddy serves an enforcing Content Security Policy and browser security headers; the Rust API, health and webhook responses independently receive restrictive API headers. LiveKit and storage origins are configured at web-container startup. See [ADR 0017](adr/0017-security-headers-and-content-security-policy.md) for policy and unverified integrations.
 - Attachments with optional S3-compatible storage, signed operations, staging cleanup, and paired database/object-store snapshots. Local Garage object transfer and restore have been validated; production-provider recovery still needs an operator rehearsal. Optional ClamAV scanning (fail closed, scan-before-publish) and signed inline previews for verified raster images are implemented; scanning has been unit-tested with a protocol fake but not yet exercised against a live clamd, and PDF/text previews are not implemented.
 - Friend requests, relationship management, blocks, and privacy enforcement.
 - Persistent in-app notifications, community event preferences, per-conversation/channel preferences and mutes, DND schedules, in-tab notifications, and optional Web Push.
@@ -67,6 +68,8 @@ Implemented so far:
 Still outstanding for the PRD's Phase 2 exit criterion: additional moderation and spam controls, desktop packaging and native integrations, production-like operational monitoring and recovery rehearsal, plus production voice network validation. See [the PRD](RustChat-PRD.md) for full requirements.
 
 ## Checks run during this review (2026-11-29)
+
+Security-header follow-up on 2026-11-30: `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` passed; `cargo test --workspace` passed 295 tests with one S3 integration test ignored (296 listed), and the expanded security-header API test passed separately. Frontend `tsc -b`, `vitest run --maxWorkers=1 --testTimeout=30000` (174 passed), `vite build`, and default Playwright (23 passed, the production-only CSP check skipped) passed. Oxlint exited successfully with its existing warnings. `deployment/test-csp-config.sh` passed. `caddy:2-alpine` validated empty, LiveKit+S3, and S3-only configurations; the production web image built and served the expected policy with both and neither origin configured. `deployment/check-headers.sh` passed against `http://127.0.0.1:8182` using local Caddy and a local API. The production-served CSP Playwright test passed against that local Caddy origin and an isolated database for login, messaging and WebSocket connectivity; the Caddy config used the same policy with the static root and upstream adjusted for local paths. This HTTP-local check does not verify HTTPS/HSTS behavior, real S3 uploads/previews, LiveKit audio/webhooks or a real Web Push subscription under CSP. Those integrations remain unverified under the policy.
 
 Run locally on 2026-11-29 after the incoming-webhooks change: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tsc -b`, `oxlint`, `vitest`, `playwright test` and `vite build`. The supply-chain checks and the restore check are reported from CI on `0f37672` and were not re-run locally.
 

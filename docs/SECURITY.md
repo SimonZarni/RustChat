@@ -34,6 +34,7 @@ For browser clients:
 - Apply CSRF protection to state-changing cookie-authenticated requests.
 - Configure strict CORS policies.
 - Use a Content Security Policy and safe output rendering to reduce XSS risk.
+- Production Caddy responses use an enforcing, self-hosted-script CSP, framing protection, no-sniff and no-referrer headers, a browser Permissions Policy, and COOP. The Rust API, health checks and webhook routes independently return a restrictive API CSP, no-sniff and no-referrer. See [ADR 0017](adr/0017-security-headers-and-content-security-policy.md). Vite development does not enforce the production CSP; CSP reports, Trusted Types and SRI are not configured. CSP is defense in depth and does not replace safe output rendering.
 - Rotate session identifiers after authentication and privilege changes.
 - Revoke sessions after logout, credential changes and administrative revocation as appropriate.
 

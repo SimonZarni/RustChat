@@ -39,5 +39,6 @@ Statuses: `Proposed`, `Accepted`, `Superseded by NNNN`, `Rejected`.
 | [0014](0014-multi-instance-realtime-through-postgresql.md) | Multi-instance realtime through PostgreSQL | Accepted |
 | [0015](0015-message-search-with-pg-trgm.md) | Message search with PostgreSQL trigram indexes | Accepted |
 | [0016](0016-incoming-webhooks-and-webhook-authored-messages.md) | Incoming webhooks and webhook-authored messages | Accepted |
+| [0017](0017-security-headers-and-content-security-policy.md) | Security headers and Content Security Policy | Accepted |
 
 ADRs 0001 to 0008 were written on 2026-11-14, after the decisions had been made in earlier work; their dates reflect when they were recorded, not when the choice was first discussed.
