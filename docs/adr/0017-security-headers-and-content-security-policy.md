@@ -10,7 +10,7 @@ RustChat serves a static web client through Caddy and also exposes a Rust API. B
 
 The outer Rust router supplies `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` on every response, preserving headers already set by a handler. API `Cache-Control: no-store` is unchanged. Caddy sets nosniff, no-referrer and HSTS for the site; its static-file handler sets the full document CSP, framing and browser-permission headers. Proxied API responses retain the API CSP. The LiveKit server-to-server webhook is also proxied.
 
-At container startup `caddy-entrypoint.sh` validates configured LiveKit and object-storage URLs, extracts their origins and constructs the document policy. Invalid values fail startup rather than becoming CSP syntax. LiveKit must use `wss://` and object storage `https://`; the LiveKit URL must be an origin. The storage URL may include a path, which is not part of the permitted origin. If neither is configured, neither origin appears. Caddy substitutes the request's full host and port in the same-origin WebSocket source.
+At container startup `caddy-entrypoint.sh` validates configured LiveKit and object-storage URLs, extracts their origins and constructs the document policy. Invalid values fail startup rather than becoming CSP syntax. LiveKit must use `wss://` and object storage `https://`; the LiveKit URL must be an origin (trailing slashes are ignored; any other path is rejected). The storage URL may include a path, which is not part of the permitted origin. If neither is configured, neither origin appears. Caddy substitutes the request's full host and port in the same-origin WebSocket source.
 
 The document policy is:
 

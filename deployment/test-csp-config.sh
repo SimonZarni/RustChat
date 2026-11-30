@@ -16,6 +16,11 @@ unset RUSTCHAT_S3_ENDPOINT
 export RUSTCHAT_LIVEKIT_URL='wss://[::1]:7880'
 ipv6=$(policy)
 case "$ipv6" in *'wss://[::1]:7880'*'https://[::1]:7880'*) ;; *) exit 1 ;; esac
+export RUSTCHAT_LIVEKIT_URL='wss://voice.example.test:7880/'
+slash=$(policy)
+case "$slash" in *'wss://voice.example.test:7880 https://voice.example.test:7880'*) ;; *) echo 'Trailing slash not accepted' >&2; exit 1 ;; esac
+export RUSTCHAT_LIVEKIT_URL='wss://voice.example.test/path'
+if policy >/dev/null 2>&1; then echo 'LiveKit URL with a path accepted' >&2; exit 1; fi
 export RUSTCHAT_LIVEKIT_URL='wss://voice.example.test;script-src *'
 if policy >/dev/null 2>&1; then echo 'Unsafe LiveKit URL accepted' >&2; exit 1; fi
 export RUSTCHAT_LIVEKIT_URL='wss://voice.example.test'

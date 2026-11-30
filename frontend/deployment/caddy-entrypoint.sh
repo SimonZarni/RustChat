@@ -25,8 +25,11 @@ origin() {
 connect="'self' wss://{http.request.hostport}"
 images="'self' data:"
 if [ -n "${RUSTCHAT_LIVEKIT_URL:-}" ]; then
-    livekit=$(origin "$RUSTCHAT_LIVEKIT_URL" 'wss://')
-    case "$RUSTCHAT_LIVEKIT_URL" in "$livekit") ;; *) echo 'LiveKit URL must be an origin' >&2; exit 1 ;; esac
+    # A trailing slash is harmless, so it is accepted; any other path is not.
+    configured=$RUSTCHAT_LIVEKIT_URL
+    while [ "${configured%/}" != "$configured" ]; do configured=${configured%/}; done
+    livekit=$(origin "$configured" 'wss://')
+    case "$configured" in "$livekit") ;; *) echo 'RUSTCHAT_LIVEKIT_URL must be a wss:// origin without a path' >&2; exit 1 ;; esac
     connect="$connect $livekit https://${livekit#wss://}"
 fi
 if [ -n "${RUSTCHAT_S3_ENDPOINT:-}" ]; then
