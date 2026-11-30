@@ -1,0 +1,583 @@
+//! Thread behaviour beyond the basic round trip: scope and IDOR checks,
+//! reply counts, paging, notifications, per-thread unread state, search and
+//! the realtime payload.
+
+mod common;
+
+use axum::{Router, http::Method, http::StatusCode};
+use common::{Options, app, call, register, sign_in_existing};
+use rustchat_infrastructure::MIGRATOR;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+struct World {
+    app: Router,
+    owner: String,
+    alice: String,
+    bob: String,
+    outsider: String,
+    community: String,
+    channel: String,
+    conversation: String,
+}
+
+async fn world(pool: PgPool) -> World {
+    let app = app(pool, Options::default());
+    for name in ["owner", "alice", "bob", "outsider"] {
+        register(&app, name).await;
+    }
+    let owner = sign_in_existing(&app, "owner").await;
+    let alice = sign_in_existing(&app, "alice").await;
+    let bob = sign_in_existing(&app, "bob").await;
+    let outsider = sign_in_existing(&app, "outsider").await;
+    let community = call(
+        &app,
+        Method::POST,
+        "/api/v1/communities",
+        Some(json!({"name":"Threads"})),
+        Some(&owner),
+    )
+    .await
+    .json["community"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let invite = call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/communities/{community}/invites"),
+        Some(json!({"ttl_seconds":3600,"max_uses":10})),
+        Some(&owner),
+    )
+    .await;
+    for member in [&alice, &bob] {
+        let joined = call(
+            &app,
+            Method::POST,
+            "/api/v1/communities/join",
+            Some(json!({"invite_code":invite.json["invite_code"]})),
+            Some(member),
+        )
+        .await;
+        assert_eq!(joined.status, StatusCode::OK);
+    }
+    let channel = call(
+        &app,
+        Method::POST,
+        &format!("/api/v1/communities/{community}/channels"),
+        Some(json!({"name":"general"})),
+        Some(&owner),
+    )
+    .await;
+    World {
+        community,
+        channel: channel.json["channel"]["id"].as_str().unwrap().to_owned(),
+        conversation: channel.json["channel"]["conversation_id"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        app,
+        owner,
+        alice,
+        bob,
+        outsider,
+    }
+}
+
+impl World {
+    fn messages(&self) -> String {
+        format!("/api/v1/conversations/{}/messages", self.conversation)
+    }
+
+    async fn send(&self, who: &str, content: &str, root: Option<&str>) -> Value {
+        let mut body = json!({"client_message_id":Uuid::now_v7(),"content":content});
+        if let Some(root) = root {
+            body["thread_root_id"] = json!(root);
+        }
+        let reply = call(
+            &self.app,
+            Method::POST,
+            &self.messages(),
+            Some(body),
+            Some(who),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json);
+        reply.json["message"].clone()
+    }
+
+    async fn kinds(&self, who: &str) -> Vec<String> {
+        let inbox = call(
+            &self.app,
+            Method::GET,
+            "/api/v1/notifications",
+            None,
+            Some(who),
+        )
+        .await;
+        inbox.json["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["kind"].as_str().unwrap().to_owned())
+            // Community join events are unrelated noise here.
+            .filter(|kind| kind != "community_event")
+            .collect()
+    }
+
+    async fn history(&self, who: &str) -> Value {
+        call(&self.app, Method::GET, &self.messages(), None, Some(who))
+            .await
+            .json
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn replies_are_scoped_to_one_top_level_root_in_the_same_channel(pool: PgPool) {
+    let w = world(pool).await;
+    let root = w.send(&w.owner, "root", None).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reply = w.send(&w.alice, "reply", Some(&root)).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // A reply cannot itself be a root: no nesting.
+    let nested = call(
+        &w.app,
+        Method::POST,
+        &w.messages(),
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"nested","thread_root_id":reply})),
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(nested.status, StatusCode::NOT_FOUND);
+
+    // A root from another channel is not usable (no cross-conversation reply).
+    let other = call(
+        &w.app,
+        Method::POST,
+        &format!("/api/v1/communities/{}/channels", w.community),
+        Some(json!({"name":"other"})),
+        Some(&w.owner),
+    )
+    .await;
+    let other_conversation = other.json["channel"]["conversation_id"].as_str().unwrap();
+    let crossed = call(
+        &w.app,
+        Method::POST,
+        &format!("/api/v1/conversations/{other_conversation}/messages"),
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"crossed","thread_root_id":root})),
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(crossed.status, StatusCode::NOT_FOUND);
+    // ... and the thread cannot be read through the other conversation either.
+    let read = call(
+        &w.app,
+        Method::GET,
+        &format!("/api/v1/conversations/{other_conversation}/messages/{root}/thread"),
+        None,
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::NOT_FOUND);
+
+    // A random root, and someone outside the community, get the same answer.
+    for (who, id) in [
+        (&w.alice, Uuid::now_v7().to_string()),
+        (&w.outsider, root.clone()),
+    ] {
+        let denied = call(
+            &w.app,
+            Method::POST,
+            &w.messages(),
+            Some(json!({"client_message_id":Uuid::now_v7(),"content":"x","thread_root_id":id})),
+            Some(who),
+        )
+        .await;
+        assert_eq!(denied.status, StatusCode::NOT_FOUND, "{id}");
+    }
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn direct_conversations_do_not_support_threads(pool: PgPool) {
+    let w = world(pool).await;
+    let direct = call(
+        &w.app,
+        Method::POST,
+        "/api/v1/conversations",
+        Some(json!({"type":"direct","username":"bob"})),
+        Some(&w.alice),
+    )
+    .await;
+    let conversation = direct.json["conversation"]["id"].as_str().unwrap();
+    let path = format!("/api/v1/conversations/{conversation}/messages");
+    let root = call(
+        &w.app,
+        Method::POST,
+        &path,
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"hello"})),
+        Some(&w.alice),
+    )
+    .await
+    .json["message"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reply = call(
+        &w.app,
+        Method::POST,
+        &path,
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"x","thread_root_id":root})),
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    let thread = call(
+        &w.app,
+        Method::GET,
+        &format!("{path}/{root}/thread"),
+        None,
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(thread.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn reply_counts_follow_sends_edits_and_deletes_and_replies_page(pool: PgPool) {
+    let w = world(pool).await;
+    let root = w.send(&w.owner, "root", None).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = w.send(&w.alice, "first", Some(&root)).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second = w.send(&w.bob, "second", Some(&root)).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.send(&w.alice, "third", Some(&root)).await;
+
+    let history = w.history(&w.owner).await;
+    let messages = history["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "replies stay out of the channel history");
+    assert_eq!(messages[0]["reply_count"], 3);
+    assert!(messages[0]["last_reply_at"].is_string());
+
+    // Newest first, bounded pages with a cursor.
+    let thread = format!("{}/{root}/thread", w.messages());
+    let page = call(
+        &w.app,
+        Method::GET,
+        &format!("{thread}?limit=2"),
+        None,
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.json["replies"].as_array().unwrap().len(), 2);
+    let cursor = page.json["next_before"]
+        .as_i64()
+        .expect("more replies remain");
+    let rest = call(
+        &w.app,
+        Method::GET,
+        &format!("{thread}?limit=2&before_sequence={cursor}"),
+        None,
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(rest.json["replies"].as_array().unwrap().len(), 1);
+    assert!(rest.json["next_before"].is_null());
+
+    // Editing a reply does not change the count; deleting one lowers it.
+    let edit = call(
+        &w.app,
+        Method::PATCH,
+        &format!("{}/{first}", w.messages()),
+        Some(json!({"content":"first, edited"})),
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(edit.status, StatusCode::OK, "{:?}", edit.json);
+    assert_eq!(w.history(&w.owner).await["messages"][0]["reply_count"], 3);
+    let deleted = call(
+        &w.app,
+        Method::DELETE,
+        &format!("{}/{second}", w.messages()),
+        None,
+        Some(&w.bob),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.json);
+    assert_eq!(w.history(&w.owner).await["messages"][0]["reply_count"], 2);
+
+    // Strangers cannot delete someone else's reply; the count stays.
+    let denied = call(
+        &w.app,
+        Method::DELETE,
+        &format!("{}/{first}", w.messages()),
+        None,
+        Some(&w.bob),
+    )
+    .await;
+    assert_ne!(denied.status, StatusCode::OK);
+    assert_eq!(w.history(&w.owner).await["messages"][0]["reply_count"], 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn thread_replies_notify_only_followers_and_respect_mutes_and_blocks(pool: PgPool) {
+    let w = world(pool).await;
+    let root = w.send(&w.owner, "root", None).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Alice replies: the root author follows and is notified; Alice is not.
+    w.send(&w.alice, "first", Some(&root)).await;
+    assert_eq!(w.kinds(&w.owner).await, vec!["thread_reply"]);
+    assert!(w.kinds(&w.alice).await.is_empty());
+    // Bob has not joined the thread, so a thread reply does not reach him.
+    assert!(w.kinds(&w.bob).await.is_empty());
+
+    // Bob is mentioned in a reply: he follows and gets a thread notification,
+    // not a channel mention.
+    w.send(&w.alice, "ping @bob", Some(&root)).await;
+    assert_eq!(w.kinds(&w.bob).await, vec!["thread_reply"]);
+
+    // The next reply by the owner reaches both other followers.
+    w.send(&w.owner, "second", Some(&root)).await;
+    assert_eq!(w.kinds(&w.alice).await, vec!["thread_reply"]);
+    assert_eq!(w.kinds(&w.bob).await.len(), 2);
+
+    // A muted channel is respected.
+    let prefs = format!(
+        "/api/v1/conversations/{}/notification-preferences",
+        w.conversation
+    );
+    let muted = call(
+        &w.app,
+        Method::PUT,
+        &prefs,
+        Some(json!({"messages_enabled":true,"mentions_enabled":true,"muted":true,"muted_until":null})),
+        Some(&w.bob),
+    )
+    .await;
+    assert_eq!(muted.status, StatusCode::OK);
+    w.send(&w.owner, "third", Some(&root)).await;
+    assert_eq!(
+        w.kinds(&w.bob).await.len(),
+        2,
+        "muted members get nothing new"
+    );
+
+    // A blocked author is not notified about the blocker's... and the blocker
+    // does not hear from the author.
+    let block = call(
+        &w.app,
+        Method::POST,
+        "/api/v1/blocks",
+        Some(json!({"username":"alice"})),
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(block.status, StatusCode::NO_CONTENT);
+    let before = w.kinds(&w.owner).await.len();
+    w.send(&w.alice, "after block", Some(&root)).await;
+    assert_eq!(w.kinds(&w.owner).await.len(), before);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn thread_unread_state_is_per_user_and_separate_from_the_channel_cursor(pool: PgPool) {
+    let w = world(pool).await;
+    let root = w.send(&w.owner, "root", None).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.send(&w.alice, "one", Some(&root)).await;
+    let last = w.send(&w.alice, "two", Some(&root)).await["sequence"]
+        .as_i64()
+        .unwrap();
+
+    // The root author follows the thread and has two unread replies; people
+    // who never joined the thread have nothing to read.
+    let owner_view = w.history(&w.owner).await;
+    assert_eq!(owner_view["thread_unread"][&root], 2);
+    assert!(
+        w.history(&w.bob).await["thread_unread"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+
+    // The author of the replies has read their own.
+    assert!(
+        w.history(&w.alice).await["thread_unread"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Reading the thread clears it for the owner only.
+    let read = call(
+        &w.app,
+        Method::PUT,
+        &format!("{}/{root}/thread/read", w.messages()),
+        Some(json!({"sequence":last})),
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK, "{:?}", read.json);
+    assert!(
+        w.history(&w.owner).await["thread_unread"]
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
+
+    // A new reply makes it unread again.
+    w.send(&w.alice, "three", Some(&root)).await;
+    assert_eq!(w.history(&w.owner).await["thread_unread"][&root], 1);
+
+    // Someone outside the channel cannot mark or read it.
+    let denied = call(
+        &w.app,
+        Method::PUT,
+        &format!("{}/{root}/thread/read", w.messages()),
+        Some(json!({"sequence":1})),
+        Some(&w.outsider),
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::NOT_FOUND);
+    let negative = call(
+        &w.app,
+        Method::PUT,
+        &format!("{}/{root}/thread/read", w.messages()),
+        Some(json!({"sequence":-1})),
+        Some(&w.owner),
+    )
+    .await;
+    assert!(negative.status.is_client_error());
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn search_results_identify_the_thread_and_the_realtime_payload_carries_it(pool: PgPool) {
+    let w = world(pool.clone()).await;
+    let root = w.send(&w.owner, "unrelated words", None).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reply = w
+        .send(&w.alice, "needlefind inside a thread", Some(&root))
+        .await;
+    let reply_id = reply["id"].as_str().unwrap().to_owned();
+    w.send(&w.alice, "needlefind at top level", None).await;
+
+    let found = call(
+        &w.app,
+        Method::GET,
+        "/api/v1/search/messages?q=needlefind",
+        None,
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(found.status, StatusCode::OK, "{:?}", found.json);
+    let results = found.json["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    let in_thread = results
+        .iter()
+        .find(|hit| hit["message_id"] == reply_id)
+        .unwrap();
+    assert_eq!(in_thread["thread_root_id"], root);
+    let top = results
+        .iter()
+        .find(|hit| hit["message_id"] != reply_id)
+        .unwrap();
+    assert!(top["thread_root_id"].is_null());
+
+    // Someone outside the channel finds nothing.
+    let hidden = call(
+        &w.app,
+        Method::GET,
+        "/api/v1/search/messages?q=needlefind",
+        None,
+        Some(&w.outsider),
+    )
+    .await;
+    assert!(hidden.json["results"].as_array().unwrap().is_empty());
+
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM outbox_events WHERE event_type = 'message.created' AND id = $1",
+    )
+    .bind(Uuid::parse_str(&reply_id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(payload["payload"]["thread_root_id"], root);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn slow_mode_and_webhooks_follow_the_channel_rules(pool: PgPool) {
+    let w = world(pool).await;
+    let root = w.send(&w.owner, "root", None).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let slow = call(
+        &w.app,
+        Method::PUT,
+        &format!(
+            "/api/v1/communities/{}/channels/{}/slow-mode",
+            w.community, w.channel
+        ),
+        Some(json!({"seconds":60})),
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(slow.status, StatusCode::NO_CONTENT, "{:?}", slow.json);
+    w.send(&w.alice, "one", Some(&root)).await;
+    let again = call(
+        &w.app,
+        Method::POST,
+        &w.messages(),
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"two","thread_root_id":root})),
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(
+        again.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "slow mode must also limit thread replies"
+    );
+
+    // Webhooks post top-level messages only; the field is not accepted.
+    let hook = call(
+        &w.app,
+        Method::POST,
+        &format!(
+            "/api/v1/communities/{}/channels/{}/webhooks",
+            w.community, w.channel
+        ),
+        Some(json!({"name":"ci"})),
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(hook.status, StatusCode::CREATED);
+    let url = hook.json["url_path"].as_str().unwrap();
+    let posted = call(
+        &w.app,
+        Method::POST,
+        url,
+        Some(json!({"content":"nope","thread_root_id":root})),
+        None,
+    )
+    .await;
+    assert!(posted.status.is_client_error(), "got {}", posted.status);
+}

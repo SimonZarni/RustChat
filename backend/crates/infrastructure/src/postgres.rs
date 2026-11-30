@@ -3902,6 +3902,28 @@ impl MessageRepository for PgMessageRepository {
         })
     }
 
+    async fn thread_unread_counts(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        roots: &[MessageId],
+    ) -> Result<Vec<(MessageId, i64)>, AppError> {
+        let ids: Vec<Uuid> = roots.iter().map(|root| root.as_uuid()).collect();
+        // Only the caller's own followed threads, and only replies by others
+        // that are not deleted and not from someone the caller has blocked.
+        let rows = sqlx::query("SELECT r.thread_root_id AS root, count(m.id) AS unread FROM thread_reads r JOIN messages m ON m.thread_root_id = r.thread_root_id AND m.sequence > r.last_read_sequence AND m.deleted_at IS NULL AND m.sender_id IS DISTINCT FROM $1 WHERE r.user_id = $1 AND r.thread_root_id = ANY($2) AND m.conversation_id = $3 AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = m.sender_id) OR (b.blocker_id = m.sender_id AND b.blocked_id = $1)) AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = $3 AND cm.user_id = $1) GROUP BY r.thread_root_id HAVING count(m.id) > 0")
+            .bind(caller.as_uuid()).bind(&ids).bind(conversation.as_uuid())
+            .fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    MessageId::from_uuid(row.try_get("root").map_err(db_error)?),
+                    row.try_get("unread").map_err(db_error)?,
+                ))
+            })
+            .collect()
+    }
+
     async fn mark_thread_read(
         &self,
         caller: UserId,
@@ -3933,7 +3955,7 @@ impl MessageRepository for PgMessageRepository {
         // member of the conversation and, for community channels, still hold the
         // read permission. Deleted messages and senders the caller has a block
         // relationship with, in either direction, never match.
-        let rows = sqlx::query("SELECT m.id, m.conversation_id, m.sequence, m.sender_id, COALESCE(u.username, m.webhook_name) AS sender_username, m.content, m.created_at, m.edited_at, c.kind, c.name AS conversation_name, ch.id AS channel_id, ch.name AS channel_name, ch.community_id, cmn.name AS community_name FROM messages m JOIN conversation_members mem ON mem.conversation_id = m.conversation_id AND mem.user_id = $1 JOIN conversations c ON c.id = m.conversation_id LEFT JOIN users u ON u.id = m.sender_id LEFT JOIN community_channels ch ON ch.conversation_id = m.conversation_id LEFT JOIN communities cmn ON cmn.id = ch.community_id WHERE m.deleted_at IS NULL AND m.content ILIKE $2 ESCAPE '\\' AND (ch.id IS NULL OR channel_has_permission($1, ch.id, 129)) AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = m.sender_id) OR (b.blocker_id = m.sender_id AND b.blocked_id = $1)) AND ($3::uuid IS NULL OR m.conversation_id = $3) AND ($4::text IS NULL OR lower(u.username) = lower($4)) AND ($5::timestamptz IS NULL OR m.created_at >= $5) AND ($6::timestamptz IS NULL OR m.created_at < $6) AND ($7::timestamptz IS NULL OR (m.created_at, m.id) < ($7, $8)) ORDER BY m.created_at DESC, m.id DESC LIMIT $9")
+        let rows = sqlx::query("SELECT m.id, m.conversation_id, m.sequence, m.thread_root_id, m.sender_id, COALESCE(u.username, m.webhook_name) AS sender_username, m.content, m.created_at, m.edited_at, c.kind, c.name AS conversation_name, ch.id AS channel_id, ch.name AS channel_name, ch.community_id, cmn.name AS community_name FROM messages m JOIN conversation_members mem ON mem.conversation_id = m.conversation_id AND mem.user_id = $1 JOIN conversations c ON c.id = m.conversation_id LEFT JOIN users u ON u.id = m.sender_id LEFT JOIN community_channels ch ON ch.conversation_id = m.conversation_id LEFT JOIN communities cmn ON cmn.id = ch.community_id WHERE m.deleted_at IS NULL AND m.content ILIKE $2 ESCAPE '\\' AND (ch.id IS NULL OR channel_has_permission($1, ch.id, 129)) AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id = $1 AND b.blocked_id = m.sender_id) OR (b.blocker_id = m.sender_id AND b.blocked_id = $1)) AND ($3::uuid IS NULL OR m.conversation_id = $3) AND ($4::text IS NULL OR lower(u.username) = lower($4)) AND ($5::timestamptz IS NULL OR m.created_at >= $5) AND ($6::timestamptz IS NULL OR m.created_at < $6) AND ($7::timestamptz IS NULL OR (m.created_at, m.id) < ($7, $8)) ORDER BY m.created_at DESC, m.id DESC LIMIT $9")
             .bind(caller.as_uuid())
             .bind(&pattern)
             .bind(query.conversation.map(|id| id.as_uuid()))
@@ -3974,6 +3996,10 @@ impl MessageRepository for PgMessageRepository {
                 conversation_name: row.try_get("conversation_name").map_err(db_error)?,
                 channel,
                 sequence: row.try_get("sequence").map_err(db_error)?,
+                thread_root_id: row
+                    .try_get::<Option<Uuid>, _>("thread_root_id")
+                    .map_err(db_error)?
+                    .map(MessageId::from_uuid),
                 sender_id: row
                     .try_get::<Option<Uuid>, _>("sender_id")
                     .map_err(db_error)?

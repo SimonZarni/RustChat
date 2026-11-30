@@ -384,6 +384,9 @@ pub struct MessagesEnvelope {
     messages: Vec<MessageDto>,
     next_before: Option<i64>,
     next_after: Option<i64>,
+    /// Unread replies per followed thread, keyed by root message id; roots
+    /// with nothing unread are omitted.
+    thread_unread: std::collections::HashMap<Uuid, i64>,
 }
 
 #[derive(Serialize)]
@@ -632,6 +635,19 @@ pub async fn list(
                 .push(attachment.into());
         }
     }
+    let roots = page
+        .messages
+        .iter()
+        .filter(|message| message.thread_reply_count > 0)
+        .map(|message| message.id)
+        .collect::<Vec<_>>();
+    let thread_unread = state
+        .messages
+        .thread_unread_counts(auth.user.id, parse_id(&raw)?, &roots)
+        .await?
+        .into_iter()
+        .map(|(root, unread)| (root.as_uuid(), unread))
+        .collect();
     let messages = page
         .messages
         .into_iter()
@@ -646,6 +662,7 @@ pub async fn list(
         messages,
         next_before: page.next_before,
         next_after: page.next_after,
+        thread_unread,
     }))
 }
 
@@ -734,6 +751,7 @@ pub struct SearchHitDto {
     conversation_name: Option<String>,
     channel: Option<SearchChannelDto>,
     sequence: i64,
+    thread_root_id: Option<Uuid>,
     sender_id: Option<Uuid>,
     sender_username: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -806,6 +824,7 @@ pub async fn search(
                     community_name: channel.community_name,
                 }),
                 sequence: hit.sequence,
+                thread_root_id: hit.thread_root_id.map(|id| id.as_uuid()),
                 sender_id: hit.sender_id.map(|id| id.as_uuid()),
                 sender_username: hit.sender_username,
                 created_at: hit.created_at,

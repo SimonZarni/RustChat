@@ -71,6 +71,19 @@ impl MessageService {
             .mark_thread_read(caller, conversation, root, sequence)
             .await
     }
+    pub async fn thread_unread_counts(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        roots: &[MessageId],
+    ) -> Result<Vec<(MessageId, i64)>, AppError> {
+        if roots.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.messages
+            .thread_unread_counts(caller, conversation, roots)
+            .await
+    }
     pub async fn send_thread_message(
         &self,
         mut request: crate::ports::ThreadMessageRequest,

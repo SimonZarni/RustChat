@@ -767,6 +767,8 @@ pub struct MessageSearchHit {
     /// Set when the message was sent in a community channel.
     pub channel: Option<SearchChannelInfo>,
     pub sequence: i64,
+    /// The root of the thread this message replies in, so a client can open it.
+    pub thread_root_id: Option<MessageId>,
     /// `None` for a webhook post, whose name is then `sender_username`.
     pub sender_id: Option<UserId>,
     pub sender_username: String,
@@ -819,6 +821,14 @@ pub trait MessageRepository: Send + Sync {
         root: MessageId,
         sequence: i64,
     ) -> Result<i64, AppError>;
+    /// Replies the caller has not read in each thread they follow, among the
+    /// given roots. Threads the caller does not follow are omitted.
+    async fn thread_unread_counts(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        roots: &[MessageId],
+    ) -> Result<Vec<(MessageId, i64)>, AppError>;
     async fn send_thread_message(&self, request: ThreadMessageRequest)
     -> Result<Message, AppError>;
     /// Messages the caller may read that contain the query text, newest first.
