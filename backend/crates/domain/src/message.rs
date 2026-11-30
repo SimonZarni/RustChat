@@ -64,6 +64,7 @@ pub struct Message {
     pub client_message_id: Uuid,
     pub reply_to_message_id: Option<MessageId>,
     pub thread_root_id: Option<MessageId>,
+    pub also_in_channel: bool,
     pub thread_reply_count: i64,
     pub thread_last_reply_at: Option<OffsetDateTime>,
     pub mentioned_user_ids: Vec<UserId>,

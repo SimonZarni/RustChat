@@ -13,6 +13,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   user: User; conversationId: string; rootId: string; readOnly: boolean; communityId?: string
   conversation: ConversationState; onClose: () => void
 }) {
+  const [alsoInChannel, setAlsoInChannel] = useState(false)
   const [following, setFollowing] = useState(false)
   const [followPending, setFollowPending] = useState(false)
   const [root, setRoot] = useState<Message | null>(null)
@@ -116,12 +117,13 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
     try { return await load(cursor) } finally { setLoadingOlder(false) }
   }
   async function send(content: string, attachments: string[]) {
-    const key = JSON.stringify([content, attachments, quote?.id ?? null])
+    const key = JSON.stringify([content, attachments, quote?.id ?? null, alsoInChannel])
     if (retry.current?.key !== key) retry.current = { key, id: uuid7() }
     try {
-      const result = await api<{ message: Message }>(`/api/v1/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ client_message_id: retry.current.id, thread_root_id: rootId, reply_to_message_id: quote?.id ?? null, content, attachment_ids: attachments }) })
+      const result = await api<{ message: Message }>(`/api/v1/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ client_message_id: retry.current.id, thread_root_id: rootId, also_in_channel: alsoInChannel, reply_to_message_id: quote?.id ?? null, content, attachment_ids: attachments }) })
       retry.current = null
       setQuote(null)
+      setAlsoInChannel(false)
       setReplies((current) => mergeBySequence(current, [result.message]))
       await load()
       void refreshRoot(rootId)
@@ -135,6 +137,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
       onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)} onReply={setQuote}
       onEdit={(message) => void conversation.edit(message).then(() => load())} onDelete={(message) => void conversation.remove(message).then(() => load())} />}
     {!root && loading && <p role="status">Loading thread…</p>}
+    {communityId && <label className="thread-channel-option"><input type="checkbox" checked={alsoInChannel} onChange={(event) => setAlsoInChannel(event.target.checked)} disabled={readOnly || unavailable} /> Also send to channel</label>}
     <MessageComposer key={`${user.id}:${rootId}`} userId={user.id} conversationId={conversationId} placeholder="Reply in thread" readOnly={readOnly || !root || unavailable} members={conversation.members.filter((member) => member.id !== user.id)} replyTo={quote} replyAuthor={quote?.sender_id ? conversation.profiles[quote.sender_id]?.username ?? 'member' : quote?.webhook_name ?? ''} onCancelReply={() => setQuote(null)} onSend={send} onTyping={() => {}} />
   </aside>
 }

@@ -253,6 +253,8 @@ async fn direct_conversations_support_threads_for_members(pool: PgPool) {
         .unwrap();
     assert_eq!(item["unread_count"], 1);
     assert_eq!(item["last_message"]["text"], "hello");
+    let not_a_channel = call(&w.app, Method::POST, &path, Some(json!({"client_message_id":Uuid::now_v7(), "content":"invalid crosspost", "thread_root_id":root, "also_in_channel":true})), Some(&w.alice)).await;
+    assert_eq!(not_a_channel.status, StatusCode::NOT_FOUND);
     let thread = call(
         &w.app,
         Method::GET,
@@ -861,4 +863,115 @@ async fn search_filters_threads_and_specific_root_without_leaking_access(pool: P
         .status,
         StatusCode::UNPROCESSABLE_ENTITY
     );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn thread_reply_can_also_appear_in_channel_as_one_message(pool: PgPool) {
+    let w = world(pool).await;
+    let root = w.send(&w.owner, "root", None).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let client = Uuid::now_v7();
+    let body = json!({"client_message_id":client,"content":"shared update","thread_root_id":root,"also_in_channel":true});
+    let sent = call(
+        &w.app,
+        Method::POST,
+        &w.messages(),
+        Some(body.clone()),
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(sent.status, StatusCode::CREATED);
+    assert_eq!(sent.json["message"]["also_in_channel"], true);
+    let id = sent.json["message"]["id"].as_str().unwrap();
+    let mut different = body.clone();
+    different["also_in_channel"] = json!(false);
+    let conflict = call(
+        &w.app,
+        Method::POST,
+        &w.messages(),
+        Some(different),
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(conflict.status, StatusCode::CONFLICT);
+    let invalid = call(
+        &w.app,
+        Method::POST,
+        &w.messages(),
+        Some(
+            json!({"client_message_id":Uuid::now_v7(),"content":"invalid", "also_in_channel":true}),
+        ),
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let retry = call(
+        &w.app,
+        Method::POST,
+        &w.messages(),
+        Some(body),
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(retry.json["message"]["id"], id);
+    let history = w.history(&w.owner).await;
+    assert!(
+        history["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == id)
+    );
+    let thread = call(
+        &w.app,
+        Method::GET,
+        &format!("{}/{root}/thread", w.messages()),
+        None,
+        Some(&w.owner),
+    )
+    .await;
+    assert!(
+        thread.json["replies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == id)
+    );
+    assert_eq!(thread.json["root"]["reply_count"], 1);
+    let update = call(
+        &w.app,
+        Method::PATCH,
+        &format!("{}/{id}", w.messages()),
+        Some(json!({"content":"edited update"})),
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(update.status, StatusCode::OK);
+    assert!(
+        w.history(&w.owner).await["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == id && m["content"] == "edited update")
+    );
+    let deleted = call(
+        &w.app,
+        Method::DELETE,
+        &format!("{}/{id}", w.messages()),
+        None,
+        Some(&w.alice),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK);
+    let thread = call(
+        &w.app,
+        Method::GET,
+        &format!("{}/{root}/thread", w.messages()),
+        None,
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(thread.json["root"]["reply_count"], 0);
 }

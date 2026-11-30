@@ -10,7 +10,7 @@ Community discussions need a side conversation attached to a message without mov
 
 ## Decision
 
-Threads are supported in community text channels, direct conversations and group conversations. A thread is identified by a top-level root message; thread replies refer to that root within the same conversation, share the channel sequence and idempotency space, and do not appear in the top-level history. Replies cannot themselves be roots. The service and repository enforce the root and channel checks; a composite foreign key prevents cross-conversation references.
+Threads are supported in community text channels, direct conversations and group conversations. A thread is identified by a top-level root message; thread replies refer to that root within the same conversation, share the channel sequence and idempotency space, and appear in the top-level history only when the sender selects also send to channel. The same message is used in both views. Replies cannot themselves be roots. The service and repository enforce the root and channel checks; a composite foreign key prevents cross-conversation references.
 
 Root rows store a reply count and last-reply timestamp. Mutations update these fields in the same transaction as inserting or deleting a reply, avoiding aggregate work on every channel history read. Soft-deleting a root leaves a tombstone and its thread accessible. A hard delete of a root with replies is restricted, rather than cascading or silently detaching those replies.
 
@@ -22,4 +22,4 @@ Thread messages use the existing outbox, WebSocket and conversation sequence. Ad
 
 A separate conversation per thread would require duplicated membership and permissions, additional realtime subscriptions and a separate sequence. Client-side grouping cannot provide consistent pagination, unread state or authorization. Both were rejected.
 
-Posting a thread reply into the channel simultaneously, an all-threads inbox and bot accounts posting into threads are deferred. Existing clients that ignore additive fields do not gain a thread interface; upgrading clients and servers together is recommended.
+An all-threads inbox and bot accounts posting into threads are deferred. Existing clients that ignore additive fields do not gain a thread interface; upgrading clients and servers together is recommended.

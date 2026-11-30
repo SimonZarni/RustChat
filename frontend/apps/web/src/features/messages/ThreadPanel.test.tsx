@@ -150,3 +150,21 @@ it('updates following and leaves it unchanged on failure', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Failed')
   expect(screen.getByRole('button', { name: 'Unfollow' })).toBeEnabled()
 })
+
+
+it('sends the selected channel sharing option with a thread reply', async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input)
+    if (path.includes('/thread?')) return json({ root, replies: [], next_before: null, read_sequence: null })
+    if (path.includes('/reactions?')) return json({ reactions: [] })
+    if (init?.method === 'POST') return json({ message: reply(2, 'Shared') }, 201)
+    return json({ sequence: 2 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  panel()
+  await screen.findByText('Root message')
+  fireEvent.click(screen.getByLabelText('Also send to channel'))
+  fireEvent.change(screen.getByLabelText('Write a message'), { target: { value: 'Shared' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/conversations/channel/messages', expect.objectContaining({ method: 'POST', body: expect.stringContaining('"also_in_channel":true') })))
+})

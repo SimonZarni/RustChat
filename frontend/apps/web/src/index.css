@@ -316,6 +316,7 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .thread-header button { border: 0; background: transparent; color: var(--ink); font-size: 24px; cursor: pointer; }
 .thread-panel .message-scroll { flex: 1; min-height: 0; }
 .thread-panel .message-composer { flex: 0 0 auto; }
+.thread-channel-option { display: flex; align-items: center; gap: 8px; padding: 8px 18px; color: var(--ink); }
 .thread-summary { display: block; margin-top: 6px; }
 @media (max-width: 700px) { .thread-panel { position: fixed; inset: 0; width: 100%; z-index: 20; } }
 .call-history-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; color: var(--muted); font-size: 13px; }

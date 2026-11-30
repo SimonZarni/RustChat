@@ -169,6 +169,7 @@ export function MessageList({
                       <time>{timeLabel(message.created_at)}</time>
                     </div>
                   )}
+                  {onThread && message.thread_root_id && message.also_in_channel && <button type="button" className="text-button" onClick={() => onThread(message)}>Replied in a thread</button>}
                   {message.reply_to_message_id && <blockquote className="reply-quote">{quoted?.content ?? 'Original message'}</blockquote>}
                   <div className="message-body">{renderMessageContent(message, profiles)}</div>
                   {onThread && (message.reply_count ?? 0) > 0 && <button className="text-button thread-summary" type="button" onClick={() => onThread(message)}>{message.reply_count} {message.reply_count === 1 ? 'reply' : 'replies'}{message.last_reply_at ? ` · last reply ${timeLabel(message.last_reply_at)}` : ''}{threadUnread?.[message.id] ? <strong className="thread-new"> · {threadUnread[message.id]} new</strong> : null}</button>}

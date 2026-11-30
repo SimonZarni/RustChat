@@ -70,6 +70,7 @@ struct EventPayload<'a> {
     client_message_id: Uuid,
     reply_to_message_id: Option<Uuid>,
     thread_root_id: Option<Uuid>,
+    also_in_channel: bool,
     reply_count: i64,
     #[serde(with = "time::serde::rfc3339::option")]
     last_reply_at: Option<time::OffsetDateTime>,
@@ -683,6 +684,7 @@ fn event_for(message: &DomainMessage) -> OutboundEvent<'_> {
             client_message_id: message.client_message_id,
             reply_to_message_id: message.reply_to_message_id.map(|id| id.as_uuid()),
             thread_root_id: message.thread_root_id.map(|id| id.as_uuid()),
+            also_in_channel: message.also_in_channel,
             reply_count: message.thread_reply_count,
             last_reply_at: message.thread_last_reply_at,
             mentioned_user_ids: message
@@ -813,6 +815,7 @@ mod tests {
             client_message_id: Uuid::now_v7(),
             reply_to_message_id: Some(reply_to_message_id),
             thread_root_id: None,
+            also_in_channel: false,
             thread_reply_count: 0,
             thread_last_reply_at: None,
             mentioned_user_ids: vec![UserId::new()],

@@ -56,7 +56,7 @@ it('updates a thread root and tells an open thread, but keeps thread replies out
     close() { this.onclose?.() }
   }
   vi.stubGlobal('WebSocket', Socket)
-  const conversation = { activeIdRef: { current: 'one' }, resync: vi.fn(async () => {}), refreshThreadRoot: vi.fn(async () => {}), mergeMessages: vi.fn() } as unknown as ConversationState
+  const conversation = { activeIdRef: { current: 'one' }, resync: vi.fn(async () => {}), refreshThreadRoot: vi.fn(async () => {}), mergeMessages: vi.fn(), refreshAttachments: vi.fn(), recordDelivered: vi.fn(), markRead: vi.fn() } as unknown as ConversationState
   const communities = { selectedCommunityIdRef: { current: null }, loadCommunities: vi.fn(async () => {}) } as unknown as CommunityState
   const user = { id: 'me', username: 'me', created_at: '2026-01-01T00:00:00Z' }
   const socketRef = { current: null }
@@ -79,5 +79,7 @@ it('updates a thread root and tells an open thread, but keeps thread replies out
   expect(conversation.mergeMessages).not.toHaveBeenCalled()
   send({ type: 'message.created', conversation_id: 'one', sequence: 6, payload: { message_id: 'm2', sender_id: 'peer', client_message_id: 'k2', content: 'top level' } })
   expect(conversation.mergeMessages).toHaveBeenCalledTimes(1)
+  send({ type: 'message.created', conversation_id: 'one', sequence: 7, payload: { message_id: 'r2', sender_id: 'peer', client_message_id: 'k3', content: 'shared', thread_root_id: 'root', also_in_channel: true } })
+  expect(conversation.mergeMessages).toHaveBeenCalledWith([expect.objectContaining({ id: 'r2', thread_root_id: 'root', also_in_channel: true })])
   window.removeEventListener('rustchat:thread-updated', listener)
 })

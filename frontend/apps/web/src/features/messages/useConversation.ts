@@ -255,7 +255,7 @@ export function useConversation(
         body: JSON.stringify({ client_message_id: uuid7(), reply_to_message_id: replyTo?.id ?? null, content, attachment_ids: attachmentIds }),
       })
       setReplyTo(null)
-      if (!result.message.thread_root_id) mergeMessages([result.message])
+      if (!result.message.thread_root_id || result.message.also_in_channel) mergeMessages([result.message])
       void markRead(result.message.sequence)
     } catch (cause) {
       onError(errorMessage(cause, 'Message could not be sent'))
@@ -268,7 +268,7 @@ export function useConversation(
     if (updated === null || !updated.trim()) return
     try {
       const result = await api<{ message: Message }>(`/api/v1/conversations/${activeId}/messages/${message.id}`, { method: 'PATCH', body: JSON.stringify({ content: updated.trim() }) })
-      if (!result.message.thread_root_id) mergeMessages([result.message])
+      if (!result.message.thread_root_id || result.message.also_in_channel) mergeMessages([result.message])
     } catch (cause) { onError(errorMessage(cause, 'Could not edit message')) }
   }, [activeId, dialogs, mergeMessages, onError])
 
@@ -276,7 +276,7 @@ export function useConversation(
     if (!await dialogs.confirm({ title: 'Delete this message?', detail: 'This removes its text for everyone in the conversation.', confirmLabel: 'Delete', danger: true })) return
     try {
       const result = await api<{ message: Message }>(`/api/v1/conversations/${activeId}/messages/${message.id}`, { method: 'DELETE' })
-      if (!result.message.thread_root_id) mergeMessages([result.message])
+      if (!result.message.thread_root_id || result.message.also_in_channel) mergeMessages([result.message])
     } catch (cause) { onError(errorMessage(cause, 'Could not delete message')) }
   }, [activeId, dialogs, mergeMessages, onError])
 

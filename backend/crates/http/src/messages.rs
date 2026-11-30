@@ -23,6 +23,8 @@ pub struct SendMessage {
     client_message_id: Uuid,
     reply_to_message_id: Option<Uuid>,
     thread_root_id: Option<Uuid>,
+    #[serde(default)]
+    also_in_channel: bool,
     content: String,
     #[serde(default)]
     attachment_ids: Vec<Uuid>,
@@ -334,6 +336,7 @@ pub struct MessageDto {
     client_message_id: Uuid,
     reply_to_message_id: Option<Uuid>,
     thread_root_id: Option<Uuid>,
+    also_in_channel: bool,
     reply_count: i64,
     #[serde(with = "time::serde::rfc3339::option")]
     last_reply_at: Option<time::OffsetDateTime>,
@@ -359,6 +362,7 @@ impl From<Message> for MessageDto {
             client_message_id: message.client_message_id,
             reply_to_message_id: message.reply_to_message_id.map(|id| id.as_uuid()),
             thread_root_id: message.thread_root_id.map(|id| id.as_uuid()),
+            also_in_channel: message.also_in_channel,
             reply_count: message.thread_reply_count,
             last_reply_at: message.thread_last_reply_at,
             mentioned_user_ids: message
@@ -527,6 +531,9 @@ pub async fn send(
         .into_iter()
         .map(rustchat_domain::identity::AttachmentId::from_uuid)
         .collect::<Vec<_>>();
+    if body.also_in_channel && body.thread_root_id.is_none() {
+        return Err(ApiError::BadRequest(StatusCode::UNPROCESSABLE_ENTITY));
+    }
     let message = if let Some(root) = body.thread_root_id {
         let content = rustchat_domain::message::MessageContent::parse_with_attachments(
             body.content,
@@ -541,6 +548,7 @@ pub async fn send(
                 client_message_id: MessageId::from_uuid(body.client_message_id),
                 reply_to_message_id: body.reply_to_message_id.map(MessageId::from_uuid),
                 thread_root_id: Some(MessageId::from_uuid(root)),
+                also_in_channel: body.also_in_channel,
                 content,
                 attachments,
             })

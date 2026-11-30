@@ -21,6 +21,7 @@ export type Message = {
   client_message_id: string
   reply_to_message_id?: string | null
   thread_root_id?: string | null
+  also_in_channel?: boolean
   reply_count?: number
   last_reply_at?: string | null
   mentioned_user_ids?: string[]

@@ -794,6 +794,7 @@ pub struct ThreadMessageRequest {
     pub client_message_id: MessageId,
     pub reply_to_message_id: Option<MessageId>,
     pub thread_root_id: Option<MessageId>,
+    pub also_in_channel: bool,
     pub content: MessageContent,
     pub attachments: Vec<AttachmentId>,
 }

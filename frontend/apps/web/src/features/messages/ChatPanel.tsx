@@ -71,7 +71,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
             readCursors={conversation.readCursors} deliveryCursors={conversation.deliveryCursors} typingUserId={typingUserId}
             communityId={active.communityId}
             threadUnread={conversation.threadUnread}
-            onThread={active.threadCapable ? (message) => onThreadChange?.({ conversation: active.id, root: message.id }) : undefined}
+            onThread={active.threadCapable ? (message) => onThreadChange?.({ conversation: active.id, root: message.thread_root_id ?? message.id }) : undefined}
             onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)}
             onReply={conversation.setReplyTo} onEdit={(message) => void conversation.edit(message)} onDelete={(message) => void conversation.remove(message)}
             onMarkUnread={(message) => void conversation.markUnreadFrom(message).then((done) => { if (done) onMarkedUnread?.() })}
