@@ -41,3 +41,43 @@ it('subscribes to direct conversations for presence and clears typing when chang
   act(() => Socket.latest.onclose?.())
   expect(result.current.presence).toEqual({})
 })
+
+it('updates a thread root and tells an open thread, but keeps thread replies out of the channel', async () => {
+  class Socket {
+    static OPEN = 1
+    static latest: Socket
+    readyState = 1
+    onopen: (() => void) | null = null
+    onclose: (() => void) | null = null
+    onmessage: ((event: MessageEvent) => void) | null = null
+    onerror: (() => void) | null = null
+    constructor() { Socket.latest = this }
+    send() {}
+    close() { this.onclose?.() }
+  }
+  vi.stubGlobal('WebSocket', Socket)
+  const conversation = { activeIdRef: { current: 'one' }, resync: vi.fn(async () => {}), refreshThreadRoot: vi.fn(async () => {}), mergeMessages: vi.fn() } as unknown as ConversationState
+  const communities = { selectedCommunityIdRef: { current: null }, loadCommunities: vi.fn(async () => {}) } as unknown as CommunityState
+  const user = { id: 'me', username: 'me', created_at: '2026-01-01T00:00:00Z' }
+  const socketRef = { current: null }
+  const noIds: string[] = []
+  const onNotification = () => {}
+  renderHook(() => useRealtime({ user, activeId: 'one', socketRef, conversation, communities, onNotification, presenceConversationIds: noIds }))
+  await act(async () => { await Socket.latest.onopen?.() })
+  const heard: unknown[] = []
+  const listener = (event: Event) => heard.push((event as CustomEvent).detail)
+  window.addEventListener('rustchat:thread-updated', listener)
+  const send = (data: object) => act(() => Socket.latest.onmessage?.(new MessageEvent('message', { data: JSON.stringify(data) })))
+  send({ type: 'thread.updated', conversation_id: 'one', payload: { thread_root_id: 'root' } })
+  expect(conversation.refreshThreadRoot).toHaveBeenCalledWith('root')
+  expect(heard).toEqual([{ root: 'root', conversation: 'one' }])
+  // An update for a conversation that is not open is ignored.
+  send({ type: 'thread.updated', conversation_id: 'two', payload: { thread_root_id: 'other' } })
+  expect(conversation.refreshThreadRoot).toHaveBeenCalledTimes(1)
+  // A reply arrives as an ordinary message event but never joins the channel timeline.
+  send({ type: 'message.created', conversation_id: 'one', sequence: 5, payload: { message_id: 'r1', sender_id: 'peer', client_message_id: 'k', content: 'in thread', thread_root_id: 'root' } })
+  expect(conversation.mergeMessages).not.toHaveBeenCalled()
+  send({ type: 'message.created', conversation_id: 'one', sequence: 6, payload: { message_id: 'm2', sender_id: 'peer', client_message_id: 'k2', content: 'top level' } })
+  expect(conversation.mergeMessages).toHaveBeenCalledTimes(1)
+  window.removeEventListener('rustchat:thread-updated', listener)
+})

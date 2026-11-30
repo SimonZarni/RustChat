@@ -27,6 +27,8 @@ export function useConversation(
   const [profiles, setProfiles] = useState<Record<string, User>>({})
   // The people in the open conversation itself (profiles also keeps everyone seen in earlier ones).
   const [memberState, setMemberState] = useState<{ conversationId: string; members: User[] } | null>(null)
+  const [threadUnread, setThreadUnread] = useState<Record<string, number>>({})
+  const viewedThread = useRef<string | null>(null)
   const [reactions, setReactions] = useState<Record<string, MessageReaction[]>>({})
   const [pendingReactions, setPendingReactions] = useState<Record<string, boolean>>({})
   const [readCursors, setReadCursors] = useState<Record<string, number>>({})
@@ -43,6 +45,24 @@ export function useConversation(
   const mergeMessages = useCallback((incoming: Message[]) => {
     if (!incoming.length) return
     setMessages((current) => mergeBySequence(current, incoming))
+  }, [])
+
+  const refreshThreadRoot = useCallback(async (rootId: string) => {
+    const conversationId = activeIdRef.current
+    if (!conversationId) return
+    try {
+      const result = await api<{ root: Message; unread_count?: number }>(`/api/v1/conversations/${conversationId}/messages/${rootId}/thread?limit=1`)
+      if (activeIdRef.current !== conversationId) return
+      setMessages((current) => current.map((message) => message.id === rootId ? result.root : message))
+      // A thread that is open is being read, so it never shows as unread.
+      if (viewedThread.current !== rootId) setThreadUnread((current) => ({ ...current, [rootId]: result.unread_count ?? 0 }))
+    } catch { /* A later sync or channel change resolves a stale hint. */ }
+  }, [])
+
+  /** Marks the thread open in the side panel, so live updates do not flag it unread. */
+  const setViewedThread = useCallback((rootId: string | null) => { viewedThread.current = rootId }, [])
+  const clearThreadUnread = useCallback((rootId: string) => {
+    setThreadUnread((current) => rootId in current ? Object.fromEntries(Object.entries(current).filter(([id]) => id !== rootId)) : current)
   }, [])
 
   const refreshAttachments = useCallback(async (messageId: string) => {
@@ -131,8 +151,8 @@ export function useConversation(
     const conversationId = activeIdRef.current
     if (!conversationId) return
     try {
-      const synced = await api<{ messages: Message[] }>(`/api/v1/conversations/${conversationId}/messages?limit=100`)
-      if (activeIdRef.current === conversationId) mergeMessages(synced.messages)
+      const synced = await api<{ messages: Message[]; thread_unread?: Record<string, number> }>(`/api/v1/conversations/${conversationId}/messages?limit=100`)
+      if (activeIdRef.current === conversationId) { mergeMessages(synced.messages); setThreadUnread((current) => ({ ...current, ...synced.thread_unread })) }
       const messageIds = synced.messages.map((message) => message.id)
       if (messageIds.length) {
         const reactionPage = await api<{ reactions: MessageReaction[] }>(`/api/v1/conversations/${conversationId}/reactions?message_ids=${messageIds.join(',')}`)
@@ -170,7 +190,7 @@ export function useConversation(
     markedUnreadIn.current = null
     let alive = true
     Promise.all([
-      api<{ messages: Message[]; next_before: number | null }>(`/api/v1/conversations/${activeId}/messages?limit=50`),
+      api<{ messages: Message[]; next_before: number | null; thread_unread?: Record<string, number> }>(`/api/v1/conversations/${activeId}/messages?limit=50`),
       api<{ members: User[] }>(`/api/v1/conversations/${activeId}/members`),
       api<{ cursors: ReadCursor[] }>(`/api/v1/conversations/${activeId}/read-cursors`),
       api<{ cursors: ReadCursor[] }>(`/api/v1/conversations/${activeId}/delivery-cursors`),
@@ -179,6 +199,7 @@ export function useConversation(
         if (!alive) return
         const chronological = [...page.messages].reverse()
         setMessages(chronological)
+        setThreadUnread(page.thread_unread ?? {})
         setReactions({})
         setOlder({ conversationId: activeId, cursor: page.next_before })
         setProfiles((current) => ({ ...current, ...Object.fromEntries(memberPage.members.map((member) => [member.id, member])) }))
@@ -213,8 +234,9 @@ export function useConversation(
     if (!activeId || olderCursor === null || loadingOlder) return false
     setLoadingOlder(true)
     try {
-      const page = await api<{ messages: Message[]; next_before: number | null }>(`/api/v1/conversations/${activeId}/messages?before_sequence=${olderCursor}&limit=50`)
+      const page = await api<{ messages: Message[]; next_before: number | null; thread_unread?: Record<string, number> }>(`/api/v1/conversations/${activeId}/messages?before_sequence=${olderCursor}&limit=50`)
       setMessages((current) => mergeBySequence(current, page.messages))
+      setThreadUnread((current) => ({ ...current, ...page.thread_unread }))
       setOlder({ conversationId: activeId, cursor: page.next_before })
       return true
     } catch (cause) {
@@ -233,7 +255,7 @@ export function useConversation(
         body: JSON.stringify({ client_message_id: uuid7(), reply_to_message_id: replyTo?.id ?? null, content, attachment_ids: attachmentIds }),
       })
       setReplyTo(null)
-      mergeMessages([result.message])
+      if (!result.message.thread_root_id) mergeMessages([result.message])
       void markRead(result.message.sequence)
     } catch (cause) {
       onError(errorMessage(cause, 'Message could not be sent'))
@@ -246,7 +268,7 @@ export function useConversation(
     if (updated === null || !updated.trim()) return
     try {
       const result = await api<{ message: Message }>(`/api/v1/conversations/${activeId}/messages/${message.id}`, { method: 'PATCH', body: JSON.stringify({ content: updated.trim() }) })
-      mergeMessages([result.message])
+      if (!result.message.thread_root_id) mergeMessages([result.message])
     } catch (cause) { onError(errorMessage(cause, 'Could not edit message')) }
   }, [activeId, dialogs, mergeMessages, onError])
 
@@ -254,7 +276,7 @@ export function useConversation(
     if (!await dialogs.confirm({ title: 'Delete this message?', detail: 'This removes its text for everyone in the conversation.', confirmLabel: 'Delete', danger: true })) return
     try {
       const result = await api<{ message: Message }>(`/api/v1/conversations/${activeId}/messages/${message.id}`, { method: 'DELETE' })
-      mergeMessages([result.message])
+      if (!result.message.thread_root_id) mergeMessages([result.message])
     } catch (cause) { onError(errorMessage(cause, 'Could not delete message')) }
   }, [activeId, dialogs, mergeMessages, onError])
 
@@ -290,10 +312,10 @@ export function useConversation(
     olderCursor, loadingOlder, loadOlder,
     replyTo, setReplyTo,
     profiles, members, openedReadCursors,
-    reactions, pendingReactions, toggleReaction,
+    reactions, pendingReactions, toggleReaction, replaceReactionsForMessages, threadUnread, setViewedThread, clearThreadUnread,
     readCursors, deliveryCursors,
     send, edit, remove, markUnreadFrom,
-    mergeMessages, markRead, recordDelivered, resync, refreshAttachments,
+    mergeMessages, markRead, recordDelivered, resync, refreshAttachments, refreshThreadRoot,
     applyReactionEvent, applyReadCursor, applyDeliveryCursor,
     activeIdRef, reset,
   }

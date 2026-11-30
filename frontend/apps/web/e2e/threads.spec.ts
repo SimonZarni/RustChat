@@ -1,0 +1,75 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+
+const now = '2026-11-30T10:00:00Z'
+const community = { id: 'community-1', owner_id: 'user-2', name: 'Garden', description: '', member_count: 2, created_at: now }
+const channel = { id: 'channel-1', community_id: 'community-1', conversation_id: 'channel-conv', category_id: null, channel_type: 'text', name: 'general', description: '', position: 0, read_only: false, created_at: now }
+const root = { id: 'root-1', conversation_id: 'channel-conv', sender_id: 'user-2', sequence: 1, client_message_id: 'c1', content: 'Should we ship on Friday?', created_at: now, mentioned_user_ids: [], reply_count: 2, last_reply_at: now }
+const replies = [
+  { id: 'reply-2', conversation_id: 'channel-conv', sender_id: 'user-1', sequence: 2, client_message_id: 'c2', thread_root_id: 'root-1', content: 'Yes, once the tests pass', created_at: now, mentioned_user_ids: [] },
+  { id: 'reply-3', conversation_id: 'channel-conv', sender_id: 'user-2', sequence: 3, client_message_id: 'c3', thread_root_id: 'root-1', content: 'Tests are green', created_at: now, mentioned_user_ids: [] },
+]
+
+async function mockWorkspace(page: Page, theme: string) {
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    const method = route.request().method()
+    const bodies: Record<string, unknown> = {
+      '/api/v1/auth/me': { user: { id: 'user-1', username: 'chatone', created_at: now } },
+      '/api/v1/conversations': { conversations: [] },
+      '/api/v1/communities': { communities: [community] },
+      '/api/v1/communities/community-1/channels': { channels: [channel] },
+      '/api/v1/communities/community-1/categories': { categories: [] },
+      '/api/v1/notifications': { notifications: [], unread_count: 0 },
+      '/api/v1/voice-calls': { calls: [] },
+      '/api/v1/conversations/channel-conv/members': { members: [{ id: 'user-1', username: 'chatone', created_at: now }, { id: 'user-2', username: 'chattwo', created_at: now }] },
+      '/api/v1/conversations/channel-conv/messages': { messages: [root], next_before: null, thread_unread: { 'root-1': 1 } },
+      '/api/v1/conversations/channel-conv/messages/root-1/thread': { root, replies: [...replies].reverse(), next_before: null, read_sequence: 0, unread_count: 1 },
+      '/api/v1/conversations/channel-conv/read-cursors': { cursors: [] },
+      '/api/v1/conversations/channel-conv/delivery-cursors': { cursors: [] },
+      '/api/v1/conversations/channel-conv/reactions': { reactions: [] },
+      '/api/v1/conversations/channel-conv/voice-calls': { calls: [], next_cursor: null },
+    }
+    if (method === 'PUT') return route.fulfill({ json: { sequence: 3, cursor: { user_id: 'user-1', sequence: 1 } } })
+    await route.fulfill({ json: bodies[path] ?? {} })
+  })
+  await page.routeWebSocket(/\/api\/v1\/realtime/, (socket) => { socket.onMessage(() => {}) })
+  await page.addInitScript((value) => localStorage.setItem('rustchat-theme', value), theme)
+}
+
+async function openThread(page: Page) {
+  await page.goto('/')
+  await page.getByRole('button', { name: /Garden/ }).click()
+  await page.getByRole('button', { name: /general/ }).click()
+  const summary = page.getByRole('button', { name: /2 replies/ })
+  await expect(summary).toContainText('1 new')
+  await summary.click()
+  await expect(page.getByRole('heading', { name: 'Thread' })).toBeVisible()
+  await expect(page.getByText('Tests are green')).toBeVisible()
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`thread panel is accessible, keyboard closable and fits the screen in the ${theme} theme`, async ({ page }) => {
+    await mockWorkspace(page, theme)
+    for (const viewport of [{ width: 390, height: 800 }, { width: 768, height: 900 }, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(viewport)
+      await openThread(page)
+      const panel = page.locator('.thread-panel')
+      const box = await panel.boundingBox()
+      expect(box).not.toBeNull()
+      expect(box!.x).toBeGreaterThanOrEqual(-1)
+      expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1)
+      expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height + 1)
+      const scan = await new AxeBuilder({ page }).include('.thread-panel').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+      expect(scan.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target.join(' ')) }))).toEqual([])
+      // Replies read oldest first, below the root.
+      const text = await panel.innerText()
+      expect(text.indexOf('Should we ship on Friday?')).toBeLessThan(text.indexOf('Yes, once the tests pass'))
+      expect(text.indexOf('Yes, once the tests pass')).toBeLessThan(text.indexOf('Tests are green'))
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('heading', { name: 'Thread' })).toBeHidden()
+      // Focus returns to the control that opened the thread.
+      await expect(page.getByRole('button', { name: /2 replies/ })).toBeFocused()
+    }
+  })
+}

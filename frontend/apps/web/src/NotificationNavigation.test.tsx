@@ -147,3 +147,46 @@ it('opens a message from a background push link after loading notifications', as
   expect(await screen.findByText('Hello from chatone')).toBeInTheDocument()
   expect(window.location.search).toBe('')
 })
+
+it('opens the thread of a thread-reply notification', async () => {
+  class FakeWebSocket {
+    static OPEN = 1
+    readyState = 1
+    onopen: (() => void) | null = null
+    onclose: (() => void) | null = null
+    onerror: (() => void) | null = null
+    onmessage: ((event: MessageEvent) => void) | null = null
+    send() {}
+    close() { this.onclose?.() }
+  }
+  vi.stubGlobal('WebSocket', FakeWebSocket)
+  const created = '2026-11-15T00:00:00Z'
+  const notification = { id: 'n1', kind: 'thread_reply', actor_id: 'user-1', actor_username: 'chatone', conversation_id: 'channel-conversation', message_id: 'reply-1', thread_root_id: 'root-1', community_id: 'c1', event_type: null, created_at: created, read_at: null }
+  const community = { id: 'c1', name: 'First', owner_id: 'user-1', description: '', member_count: 2, created_at: created }
+  const channel = { id: 'ch1', community_id: 'c1', conversation_id: 'channel-conversation', category_id: null, channel_type: 'text', name: 'garden', description: '', position: 0, read_only: false, created_at: created }
+  const root = { id: 'root-1', conversation_id: 'channel-conversation', sender_id: 'user-2', sequence: 1, client_message_id: 'x', content: 'Original question', created_at: created, reply_count: 1 }
+  const threadReply = { id: 'reply-1', conversation_id: 'channel-conversation', sender_id: 'user-1', sequence: 2, client_message_id: 'y', thread_root_id: 'root-1', content: 'An answer in the thread', created_at: created }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input)
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+    if (path === '/api/v1/auth/me') return json({ user: { id: 'user-2', username: 'chattwo', created_at: created } })
+    if (path === '/api/v1/communities') return json({ communities: [community] })
+    if (path === '/api/v1/conversations?limit=100') return json({ conversations: [] })
+    if (path === '/api/v1/notifications?limit=50') return json({ notifications: [notification], unread_count: 1 })
+    if (path.endsWith('/channels')) return json({ channels: [channel] })
+    if (path.endsWith('/categories')) return json({ categories: [] })
+    if (path.endsWith('/messages?limit=50')) return json({ messages: [root], next_before: null, thread_unread: { 'root-1': 1 } })
+    if (path.includes('/thread?')) return json({ root, replies: [threadReply], next_before: null, read_sequence: 0, unread_count: 1 })
+    if (path.endsWith('/members')) return json({ members: [{ id: 'user-1', username: 'chatone' }, { id: 'user-2', username: 'chattwo' }] })
+    if (path.endsWith('/read-cursors') || path.endsWith('/delivery-cursors')) return json({ cursors: [] })
+    if (path.includes('/reactions?')) return json({ reactions: [] })
+    if (path.endsWith('/read') && init?.method === 'PUT') return new Response(null, { status: 204 })
+    if (path.endsWith('/read-cursor') || path.endsWith('/delivery-cursor')) return json({ cursor: { user_id: 'user-2', sequence: 1 } })
+    return json({})
+  }))
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: /Notifications, 1 unread/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /@chatone replied in a thread/ }))
+  expect(await screen.findByText('An answer in the thread')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Thread' })).toBeInTheDocument()
+})

@@ -42,6 +42,9 @@ type Props = {
   onDelete: (message: Message) => void
   onMarkUnread?: (message: Message) => void
   communityId?: string
+  onThread?: (message: Message) => void
+  /** Unread replies per followed thread, keyed by root message id. */
+  threadUnread?: Record<string, number>
 }
 
 /** One quiet word for the newest message you sent; counts only matter once more than one person is involved. */
@@ -53,7 +56,7 @@ const countReached = (cursors: Record<string, number>, userId: string, sequence:
 
 export function MessageList({
   user, title, messages, conversationId, readPositionAtOpen = null, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
-  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, onMarkUnread, communityId, voiceHistory = [], highlightMessageId, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
+  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, onMarkUnread, communityId, onThread, threadUnread, voiceHistory = [], highlightMessageId, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
 }: Props) {
   const dialogs = useDialogs()
   const [reportStatus, setReportStatus] = useState('')
@@ -168,6 +171,7 @@ export function MessageList({
                   )}
                   {message.reply_to_message_id && <blockquote className="reply-quote">{quoted?.content ?? 'Original message'}</blockquote>}
                   <div className="message-body">{renderMessageContent(message, profiles)}</div>
+                  {onThread && (message.reply_count ?? 0) > 0 && <button className="text-button thread-summary" type="button" onClick={() => onThread(message)}>{message.reply_count} {message.reply_count === 1 ? 'reply' : 'replies'}{message.last_reply_at ? ` · last reply ${timeLabel(message.last_reply_at)}` : ''}{threadUnread?.[message.id] ? <strong className="thread-new"> · {threadUnread[message.id]} new</strong> : null}</button>}
                   {!message.deleted_at && Boolean(message.attachments?.length) && <ul className="message-attachments" aria-label="Message attachments">
                     {message.attachments?.map((attachment) => <li key={attachment.id}>
                       {isPreviewable(attachment) && <AttachmentPreview attachment={attachment} />}
@@ -187,6 +191,7 @@ export function MessageList({
                     <MessageActions
                       message={message} own={own} reactions={reactions[message.id]} pendingReactions={pendingReactions}
                       onToggleReaction={onToggleReaction} onReply={onReply} onEdit={onEdit} onDelete={onDelete} onMarkUnread={onMarkUnread}
+                      onThread={onThread}
                       onReport={communityId && !own ? () => void report(message) : undefined}
                     />
                   )}

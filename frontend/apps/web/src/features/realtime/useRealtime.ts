@@ -15,6 +15,7 @@ type RealtimeEvent = {
     webhook_name?: string | null
     client_message_id?: string
     reply_to_message_id?: string | null
+    thread_root_id?: string | null
     mentioned_user_ids?: string[]
     content?: string
     edited_at?: string | null
@@ -90,6 +91,11 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
         return
       }
       if (data.type === 'notification.created') { if (payload?.kind === 'voice_call') latest.current.onVoiceCall?.(); else latest.current.onNotification(); return }
+      if (data.type === 'thread.updated' && payload?.thread_root_id && data.conversation_id === activeConversationId) {
+        void convo.refreshThreadRoot(payload.thread_root_id)
+        window.dispatchEvent(new CustomEvent('rustchat:thread-updated', { detail: { root: payload.thread_root_id, conversation: data.conversation_id } }))
+        return
+      }
       if (data.type === 'delivery_ack' && data.sequence !== undefined && latest.current.userId) {
         convo.applyDeliveryCursor(latest.current.userId, data.sequence)
         return
@@ -119,6 +125,7 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
         return
       }
       if (!MESSAGE_EVENTS.includes(data.type ?? '') || !payload?.message_id || (!payload.sender_id && !payload.webhook_name) || !payload.client_message_id || payload.content === undefined || !data.conversation_id || data.conversation_id !== activeConversationId) return
+      if (payload.thread_root_id) return
       convo.mergeMessages([{
         id: payload.message_id,
         conversation_id: data.conversation_id,
@@ -145,6 +152,7 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
       socket.onopen = async () => {
         retryDelay = FIRST_RETRY_MS
         setConnected(true)
+        window.dispatchEvent(new CustomEvent('rustchat:thread-reconnected'))
         latest.current.onVoiceCall?.()
         if (connectedOnce) latest.current.onNotification()
         connectedOnce = true

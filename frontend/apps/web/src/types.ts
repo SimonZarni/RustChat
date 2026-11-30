@@ -20,6 +20,9 @@ export type Message = {
   sequence: number
   client_message_id: string
   reply_to_message_id?: string | null
+  thread_root_id?: string | null
+  reply_count?: number
+  last_reply_at?: string | null
   mentioned_user_ids?: string[]
   content: string
   created_at: string

@@ -1,0 +1,128 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { api, errorMessage } from '../../lib/api'
+import { mergeBySequence } from '../../lib/format'
+import { uuid7 } from '../../lib/ids'
+import type { Message, MessageReaction, User } from '../../types'
+import { MessageComposer } from './MessageComposer'
+import { MessageList } from './MessageList'
+import type { ConversationState } from './useConversation'
+
+type ThreadResponse = { root: Message; replies: Message[]; next_before: number | null; read_sequence: number | null }
+
+export function ThreadPanel({ user, conversationId, rootId, readOnly, communityId, conversation, onClose }: {
+  user: User; conversationId: string; rootId: string; readOnly: boolean; communityId: string
+  conversation: ConversationState; onClose: () => void
+}) {
+  const [root, setRoot] = useState<Message | null>(null)
+  const [replies, setReplies] = useState<Message[]>([])
+  const [cursor, setCursor] = useState<number | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  const [error, setError] = useState('')
+  const [unavailable, setUnavailable] = useState(false)
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia?.('(max-width: 700px)').matches ?? false)
+  const [quote, setQuote] = useState<Message | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  const opener = useRef(document.activeElement)
+  const request = useRef(0)
+  const initialized = useRef(false)
+  const retry = useRef<{ key: string; id: string } | null>(null)
+  const path = `/api/v1/conversations/${conversationId}/messages/${rootId}/thread`
+  const replaceReactions = conversation.replaceReactionsForMessages
+  const refreshRoot = conversation.refreshThreadRoot
+  const setViewed = conversation.setViewedThread
+  const clearUnread = conversation.clearThreadUnread
+
+  useEffect(() => {
+    setViewed(rootId)
+    return () => setViewed(null)
+  }, [rootId, setViewed])
+
+  useLayoutEffect(() => {
+    heading.current?.focus()
+    const previous = opener.current
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus() }
+  }, [])
+  useEffect(() => {
+    const media = window.matchMedia?.('(max-width: 700px)')
+    if (!media) return
+    const update = () => setIsMobile(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  useEffect(() => {
+    const keyboard = (event: KeyboardEvent) => {
+      if (Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).some((dialog) => dialog !== panel.current)) return
+      if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); onClose(); return }
+      if (event.key !== 'Tab' || !window.matchMedia?.('(max-width: 700px)').matches || !panel.current) return
+      const items = Array.from(panel.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]'))
+      const first = items[0], last = items.at(-1)
+      if (!first || !last) { event.preventDefault(); return }
+      if (event.shiftKey && (document.activeElement === first || !panel.current.contains(document.activeElement))) { event.preventDefault(); last.focus() }
+      else if (!event.shiftKey && (document.activeElement === last || !panel.current.contains(document.activeElement))) { event.preventDefault(); first.focus() }
+    }
+    window.addEventListener('keydown', keyboard)
+    return () => window.removeEventListener('keydown', keyboard)
+  }, [onClose])
+
+  const load = useCallback(async (before?: number) => {
+    const generation = ++request.current
+    try {
+      const result = await api<ThreadResponse>(`${path}?limit=50${before ? `&before_sequence=${before}` : ''}`)
+      if (generation !== request.current) return false
+      setRoot(result.root)
+      setReplies((current) => mergeBySequence(current, result.replies))
+      if (before !== undefined || !initialized.current) { setCursor(result.next_before); initialized.current = true }
+      setError('')
+      setUnavailable(false)
+      const ids = [result.root.id, ...result.replies.map((message) => message.id)]
+      if (ids.length) {
+        const reactions = await api<{ reactions: MessageReaction[] }>(`/api/v1/conversations/${conversationId}/reactions?message_ids=${ids.join(',')}`)
+        if (generation === request.current) replaceReactions(ids, reactions.reactions)
+      }
+      const latest = Math.max(0, ...result.replies.map((message) => message.sequence))
+      if (latest && (result.read_sequence !== null || result.root.sender_id === user.id)) void api(`${path}/read`, { method: 'PUT', body: JSON.stringify({ sequence: latest }) }).then(() => clearUnread(rootId)).catch(() => {})
+      return true
+    } catch (cause) { if (generation === request.current) { setError(errorMessage(cause, 'Could not load thread')); setUnavailable(true) }; return false }
+    finally { if (generation === request.current) setLoading(false) }
+  }, [path, conversationId, rootId, replaceReactions, clearUnread, user.id])
+
+  useEffect(() => {
+    // Loading starts from a resolved promise, not synchronously, so the effect itself sets no state.
+    void Promise.resolve().then(() => load())
+    const update = (event: Event) => { const detail = (event as CustomEvent<{ root: string; conversation: string }>).detail; if (detail.root === rootId && detail.conversation === conversationId) void load() }
+    const reconnect = () => { void load() }
+    window.addEventListener('rustchat:thread-updated', update)
+    window.addEventListener('rustchat:thread-reconnected', reconnect)
+    return () => { request.current += 1; window.removeEventListener('rustchat:thread-updated', update); window.removeEventListener('rustchat:thread-reconnected', reconnect) }
+  }, [load, rootId, conversationId])
+
+  async function older() {
+    if (!cursor || loadingOlder) return false
+    setLoadingOlder(true)
+    try { return await load(cursor) } finally { setLoadingOlder(false) }
+  }
+  async function send(content: string, attachments: string[]) {
+    const key = JSON.stringify([content, attachments, quote?.id ?? null])
+    if (retry.current?.key !== key) retry.current = { key, id: uuid7() }
+    try {
+      const result = await api<{ message: Message }>(`/api/v1/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ client_message_id: retry.current.id, thread_root_id: rootId, reply_to_message_id: quote?.id ?? null, content, attachment_ids: attachments }) })
+      retry.current = null
+      setQuote(null)
+      setReplies((current) => mergeBySequence(current, [result.message]))
+      await load()
+      void refreshRoot(rootId)
+    } catch (cause) { setError(errorMessage(cause, 'Could not send reply')); throw cause }
+  }
+
+  return <aside ref={panel} className="thread-panel" role={isMobile ? 'dialog' : 'region'} aria-modal={isMobile ? true : undefined} aria-labelledby="thread-heading">
+    <header className="thread-header"><h2 id="thread-heading" ref={heading} tabIndex={-1}>Thread</h2><button type="button" onClick={onClose} aria-label="Close thread">×</button></header>
+    {error && <p role="alert">{error} {unavailable && <button type="button" onClick={() => void load()}>Retry</button>}</p>}
+    {root && <MessageList user={user} title="thread" messages={[root, ...replies]} loading={loading} olderCursor={cursor} loadingOlder={loadingOlder} onLoadOlder={older} profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions} readCursors={{}} deliveryCursors={{}} typingUserId={null} communityId={communityId}
+      onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)} onReply={setQuote}
+      onEdit={(message) => void conversation.edit(message).then(() => load())} onDelete={(message) => void conversation.remove(message).then(() => load())} />}
+    {!root && loading && <p role="status">Loading thread…</p>}
+    <MessageComposer key={`${user.id}:${rootId}`} userId={user.id} conversationId={conversationId} placeholder="Reply in thread" readOnly={readOnly || !root || unavailable} members={conversation.members.filter((member) => member.id !== user.id)} replyTo={quote} replyAuthor={quote?.sender_id ? conversation.profiles[quote.sender_id]?.username ?? 'member' : quote?.webhook_name ?? ''} onCancelReply={() => setQuote(null)} onSend={send} onTyping={() => {}} />
+  </aside>
+}

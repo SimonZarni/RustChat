@@ -310,6 +310,14 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .voice-start-button { min-height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; }
 .voice-leave-button { min-height: 38px; padding: 0 14px; border: 0; border-radius: 8px; background: #a93636; color: white; cursor: pointer; }
 .voice-audio-output { display: none; }
+.thread-panel { position: absolute; z-index: 4; top: 0; right: 0; bottom: 0; width: min(440px, 100%); display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -10px 0 30px rgb(0 0 0 / 12%); }
+.thread-header { display: flex; align-items: center; justify-content: space-between; min-height: 64px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.thread-header h2 { font-size: 18px; margin: 0; }
+.thread-header button { border: 0; background: transparent; color: var(--ink); font-size: 24px; cursor: pointer; }
+.thread-panel .message-scroll { flex: 1; min-height: 0; }
+.thread-panel .message-composer { flex: 0 0 auto; }
+.thread-summary { display: block; margin-top: 6px; }
+@media (max-width: 700px) { .thread-panel { position: fixed; inset: 0; width: 100%; z-index: 20; } }
 .call-history-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; color: var(--muted); font-size: 13px; }
 .call-history-row > span:first-child { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; }
 .call-history-row strong, .call-history-row small { display: block; }
@@ -875,3 +883,4 @@ button.sidebar-search:hover { background: var(--subtle); }
 .webhooks-panel h3 { flex: 1; margin: 0; }
 .webhook-secret { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
 .webhook-secret input { width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: 12px; }
+.thread-new { color: var(--accent); }

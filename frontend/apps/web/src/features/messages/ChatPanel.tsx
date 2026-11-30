@@ -4,14 +4,18 @@ import { MessageComposer } from './MessageComposer'
 import { MessageList } from './MessageList'
 import type { ConversationState } from './useConversation'
 import type { VoiceHistoryItem } from '../voice/useVoiceHistory'
+import { ThreadPanel } from './ThreadPanel'
 
 type Props = {
   user: User
   /** Null when nothing is selected. */
-  active: { id: string; title: string; subtitle: string; avatar: string; placeholder: string; readOnly: boolean; voiceCapable: boolean; communityId?: string } | null
+  active: { id: string; title: string; subtitle: string; avatar: string; placeholder: string; readOnly: boolean; voiceCapable: boolean; communityId?: string; threadCapable?: boolean } | null
   hiddenOnMobile: boolean
   /** A message to scroll to and flash, for example after opening a search result. */
   highlightMessageId?: string | null
+  /** The thread open beside the conversation, if any. The shell owns it so search results and notifications can open one. */
+  thread?: { conversation: string; root: string } | null
+  onThreadChange?: (thread: { conversation: string; root: string } | null) => void
   /** Set while a full-page view (settings) covers the chat so it cannot be reached by keyboard or screen reader. */
   inert?: boolean
   connected: boolean
@@ -32,7 +36,8 @@ type Props = {
   onTyping: (active: boolean) => void
 }
 
-export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, inert, connected, error, onDismissError, onBack, onMarkedUnread, onStart, onStartVoice, startingVoice, voiceHistory, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls, conversation, typingUserId, onTyping }: Props) {
+export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, thread, onThreadChange, inert, connected, error, onDismissError, onBack, onMarkedUnread, onStart, onStartVoice, startingVoice, voiceHistory, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls, conversation, typingUserId, onTyping }: Props) {
+  const openedThread = active?.threadCapable && thread?.conversation === active.id ? thread : null
   return (
     <section className={`chat-panel ${hiddenOnMobile ? 'mobile-hidden' : ''}`} inert={inert}>
       <header className="chat-header">
@@ -65,6 +70,8 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, in
             profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions}
             readCursors={conversation.readCursors} deliveryCursors={conversation.deliveryCursors} typingUserId={typingUserId}
             communityId={active.communityId}
+            threadUnread={conversation.threadUnread}
+            onThread={active.threadCapable ? (message) => onThreadChange?.({ conversation: active.id, root: message.id }) : undefined}
             onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)}
             onReply={conversation.setReplyTo} onEdit={(message) => void conversation.edit(message)} onDelete={(message) => void conversation.remove(message)}
             onMarkUnread={(message) => void conversation.markUnreadFrom(message).then((done) => { if (done) onMarkedUnread?.() })}
@@ -86,6 +93,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, in
         </div>
       )}
       <footer className="chat-footer"><span>RUSTCHAT</span><span>Messages are private to their members</span></footer>
+      {active?.communityId && openedThread && <ThreadPanel key={`${active.id}:${openedThread.root}`} user={user} conversationId={active.id} rootId={openedThread.root} readOnly={active.readOnly} communityId={active.communityId} conversation={conversation} onClose={() => onThreadChange?.(null)} />}
     </section>
   )
 }

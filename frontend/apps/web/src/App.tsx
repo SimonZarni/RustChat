@@ -59,6 +59,7 @@ function Shell() {
   // A search result being opened: wait for its conversation, load history until the message is there, then highlight it.
   const [pendingJump, setPendingJump] = useState<{ conversationId: string; messageId: string; pages: number } | null>(null)
   const [highlightId, setHighlightId] = useState<string | null>(null)
+  const [openThread, setOpenThread] = useState<{ conversation: string; root: string } | null>(null)
   const settingsButtonRef = useRef<HTMLButtonElement | null>(null)
   const settingsWasOpen = useRef(false)
   // Return focus to the Settings button once the page has closed and the sidebar is interactive again.
@@ -166,7 +167,11 @@ function Shell() {
   function openSearchHit(hit: SearchHit) {
     setShowSearch(false)
     setHighlightId(null)
-    setPendingJump({ conversationId: hit.conversation_id, messageId: hit.message_id, pages: 0 })
+    if (hit.thread_root_id) {
+      // A thread reply is not in the channel timeline: open its thread instead.
+      setPendingJump(null)
+      setOpenThread({ conversation: hit.conversation_id, root: hit.thread_root_id })
+    } else setPendingJump({ conversationId: hit.conversation_id, messageId: hit.message_id, pages: 0 })
     void openNotifiedConversation(hit.conversation_id, hit.channel?.community_id ?? null)
   }
 
@@ -323,6 +328,7 @@ function Shell() {
     readOnly: activeChannel?.read_only ?? false,
     voiceCapable: Boolean(activeConversation && !activeChannel),
     communityId: activeChannel?.community_id,
+    threadCapable: Boolean(activeChannel && activeChannel.channel_type !== 'voice'),
   } : null
   const incomingCall = !voiceTarget && !startingCall ? voiceCalls.calls.find((call) => call.response === 'pending') : undefined
   const busyCalls = voiceTarget ? voiceCalls.calls.filter((call) => call.response === 'pending') : []
@@ -386,7 +392,7 @@ function Shell() {
       </aside>
       <ChatPanel
         user={user} active={active} hiddenOnMobile={mobileList} inert={showSettings} connected={realtime.connected} error={error}
-        highlightMessageId={highlightId} voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
+        highlightMessageId={highlightId} thread={openThread} onThreadChange={setOpenThread} voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
         onDismissError={() => setError('')} onBack={() => setMobileList(true)} onMarkedUnread={() => { navigationRequestRef.current += 1; setActiveId(null); setMobileList(true) }} onStart={() => setShowNewConversation(true)}
         onStartVoice={() => void startVoiceCall()}
         startingVoice={startingCall}
@@ -404,7 +410,7 @@ function Shell() {
         items={notifications.items} unreadCount={notifications.unreadCount} onClose={() => setShowNotifications(false)}
         onRead={async (id) => { try { await notifications.markRead(id) } catch (cause) { setError(errorMessage(cause, 'Could not update notification')) } }}
         onReadAll={async () => { try { await notifications.markAllRead() } catch (cause) { setError(errorMessage(cause, 'Could not update notifications')) } }}
-        onOpenConversation={(id, _kind, communityId) => void openNotifiedConversation(id, communityId)} onOpenFriends={() => setShowPeople(true)}
+        onOpenConversation={(id, _kind, communityId, threadRoot) => { setOpenThread(threadRoot ? { conversation: id, root: threadRoot } : null); void openNotifiedConversation(id, communityId) }} onOpenFriends={() => setShowPeople(true)}
         onOpenCommunity={(id) => { navigationRequestRef.current += 1; communities.setSelectedCommunityId(id); setActiveId(null); setMobileList(true) }}
       />}
       {showSettings && <SettingsPage

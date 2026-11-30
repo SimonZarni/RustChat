@@ -21,6 +21,7 @@ type Props = {
   onReport?: () => void
   /** Offered in the More menu on any message; marks the conversation unread from that message. */
   onMarkUnread?: (message: Message) => void
+  onThread?: (message: Message) => void
 }
 
 /**
@@ -28,11 +29,12 @@ type Props = {
  * The group stays in the DOM (so keyboard and screen-reader users always reach it) and is only
  * made visible while the message is hovered, focused or last touched.
  */
-export function MessageActions({ message, own, reactions, pendingReactions, onToggleReaction, onReply, onEdit, onDelete, onReport, onMarkUnread }: Props) {
+export function MessageActions({ message, own, reactions, pendingReactions, onToggleReaction, onReply, onEdit, onDelete, onReport, onMarkUnread, onThread }: Props) {
   return (
     <div className="message-toolbar" role="group" aria-label="Message actions">
       <ReactButton className="toolbar-button" message={message} reactions={reactions} pending={pendingReactions} onToggle={onToggleReaction}><SmileIcon /></ReactButton>
       <button type="button" className="toolbar-button" aria-label="Reply" title="Reply" onClick={() => onReply(message)}><ReplyIcon /></button>
+      {onThread && <button type="button" className="toolbar-button" onClick={() => onThread(message)} aria-label="Reply in thread">Thread</button>}
       {onReport && <button type="button" className="toolbar-button" onClick={onReport} aria-label="Report message" title="Report message">Report</button>}
       {(own || onMarkUnread) && <MoreMenu own={own} onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onMarkUnread={onMarkUnread ? () => onMarkUnread(message) : undefined} />}
     </div>
