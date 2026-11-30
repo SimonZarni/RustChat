@@ -2,8 +2,7 @@
 
 Status: Accepted
 
-Implementation status: schema foundation only. Thread APIs, transactional behavior,
-notifications, read tracking, search integration and the web interface are not yet implemented.
+Implementation status: implemented for community text channels: schema and transactional counters, the thread API, realtime hints, follow and unread tracking, `thread_reply` notifications, search results that name their thread root, and the web interface (a side panel, reply summaries with unread counts, and opening a thread from search or the inbox).
 
 ## Context
 
