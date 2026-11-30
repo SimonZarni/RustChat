@@ -343,6 +343,24 @@ async fn thread_replies_notify_only_followers_and_respect_mutes_and_blocks(pool:
     // Alice replies: the root author follows and is notified; Alice is not.
     w.send(&w.alice, "first", Some(&root)).await;
     assert_eq!(w.kinds(&w.owner).await, vec!["thread_reply"]);
+    let inbox = call(
+        &w.app,
+        Method::GET,
+        "/api/v1/notifications",
+        None,
+        Some(&w.owner),
+    )
+    .await;
+    let item = inbox.json["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["kind"] == "thread_reply")
+        .unwrap();
+    assert_eq!(
+        item["thread_root_id"], root,
+        "the inbox says which thread to open"
+    );
     assert!(w.kinds(&w.alice).await.is_empty());
     // Bob has not joined the thread, so a thread reply does not reach him.
     assert!(w.kinds(&w.bob).await.is_empty());
@@ -410,6 +428,11 @@ async fn thread_unread_state_is_per_user_and_separate_from_the_channel_cursor(po
     // who never joined the thread have nothing to read.
     let owner_view = w.history(&w.owner).await;
     assert_eq!(owner_view["thread_unread"][&root], 2);
+    let thread_path = format!("{}/{root}/thread", w.messages());
+    let thread = call(&w.app, Method::GET, &thread_path, None, Some(&w.owner)).await;
+    assert_eq!(thread.json["unread_count"], 2);
+    let stranger = call(&w.app, Method::GET, &thread_path, None, Some(&w.bob)).await;
+    assert_eq!(stranger.json["unread_count"], 0);
     assert!(
         w.history(&w.bob).await["thread_unread"]
             .as_object()

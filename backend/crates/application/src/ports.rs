@@ -362,6 +362,8 @@ pub struct NotificationRecord {
     pub actor_username: Option<String>,
     pub conversation_id: Option<uuid::Uuid>,
     pub message_id: Option<uuid::Uuid>,
+    /// For a thread reply, the root of its thread, so a client can open it.
+    pub thread_root_id: Option<uuid::Uuid>,
     pub community_id: Option<uuid::Uuid>,
     pub event_type: Option<String>,
     #[serde(with = "time::serde::rfc3339")]

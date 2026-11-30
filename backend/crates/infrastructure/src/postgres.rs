@@ -688,7 +688,7 @@ impl NotificationRepository for PgNotificationRepository {
         Ok(recipients.into_iter().map(UserId::from_uuid).collect())
     }
     async fn list(&self, user: UserId, limit: usize) -> Result<Vec<NotificationRecord>, AppError> {
-        let rows=sqlx::query("SELECT n.id,n.kind,n.actor_id,u.username AS actor_username,n.conversation_id,n.message_id,COALESCE(n.community_id,ch.community_id) AS community_id,n.event_type,n.created_at,n.read_at FROM notifications n LEFT JOIN users u ON u.id=n.actor_id LEFT JOIN community_channels ch ON ch.conversation_id=n.conversation_id AND EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id=ch.community_id AND cm.user_id=$1) WHERE n.recipient_id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=n.actor_id) OR (b.blocker_id=n.actor_id AND b.blocked_id=$1)) ORDER BY n.created_at DESC,n.id DESC LIMIT $2")
+        let rows=sqlx::query("SELECT n.id,n.kind,n.actor_id,u.username AS actor_username,n.conversation_id,n.message_id,tm.thread_root_id,COALESCE(n.community_id,ch.community_id) AS community_id,n.event_type,n.created_at,n.read_at FROM notifications n LEFT JOIN users u ON u.id=n.actor_id LEFT JOIN messages tm ON tm.id=n.message_id LEFT JOIN community_channels ch ON ch.conversation_id=n.conversation_id AND EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id=ch.community_id AND cm.user_id=$1) WHERE n.recipient_id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=n.actor_id) OR (b.blocker_id=n.actor_id AND b.blocked_id=$1)) ORDER BY n.created_at DESC,n.id DESC LIMIT $2")
             .bind(user.as_uuid()).bind(i64::try_from(limit.clamp(1,100)).unwrap_or(100)).fetch_all(&self.pool).await.map_err(db_error)?;
         rows.into_iter()
             .map(|r| {
@@ -699,6 +699,7 @@ impl NotificationRepository for PgNotificationRepository {
                     actor_username: r.try_get("actor_username").map_err(db_error)?,
                     conversation_id: r.try_get("conversation_id").map_err(db_error)?,
                     message_id: r.try_get("message_id").map_err(db_error)?,
+                    thread_root_id: r.try_get("thread_root_id").map_err(db_error)?,
                     community_id: r.try_get("community_id").map_err(db_error)?,
                     event_type: r.try_get("event_type").map_err(db_error)?,
                     created_at: r.try_get("created_at").map_err(db_error)?,

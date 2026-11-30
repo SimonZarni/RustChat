@@ -395,6 +395,8 @@ pub struct ThreadEnvelope {
     replies: Vec<MessageDto>,
     next_before: Option<i64>,
     read_sequence: Option<i64>,
+    /// Replies by others the caller has not read; 0 when they do not follow.
+    unread_count: i64,
 }
 
 pub async fn thread(
@@ -436,6 +438,12 @@ pub async fn thread(
                 .push(item.into());
         }
     }
+    let unread_count = state
+        .messages
+        .thread_unread_counts(auth.user.id, conversation, &[page.root.id])
+        .await?
+        .first()
+        .map_or(0, |(_, unread)| *unread);
     let root_id = page.root.id.as_uuid();
     let mut root = MessageDto::from(page.root);
     root.attachments = by_message.remove(&root_id).unwrap_or_default();
@@ -455,6 +463,7 @@ pub async fn thread(
         replies,
         next_before: page.replies.next_before,
         read_sequence: page.read_sequence,
+        unread_count,
     }))
 }
 
