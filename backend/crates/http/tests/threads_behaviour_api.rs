@@ -237,6 +237,22 @@ async fn direct_conversations_support_threads_for_members(pool: PgPool) {
     )
     .await;
     assert_eq!(reply.status, StatusCode::CREATED);
+    let list = call(
+        &w.app,
+        Method::GET,
+        "/api/v1/conversations",
+        None,
+        Some(&w.bob),
+    )
+    .await;
+    let item = list.json["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == conversation)
+        .unwrap();
+    assert_eq!(item["unread_count"], 1);
+    assert_eq!(item["last_message"]["text"], "hello");
     let thread = call(
         &w.app,
         Method::GET,
@@ -257,7 +273,7 @@ async fn direct_conversations_support_threads_for_members(pool: PgPool) {
     .await;
     assert_eq!(denied.status, StatusCode::NOT_FOUND);
     assert!(
-        !w.kinds(&w.bob)
+        w.kinds(&w.bob)
             .await
             .iter()
             .any(|kind| kind == "thread_reply")
