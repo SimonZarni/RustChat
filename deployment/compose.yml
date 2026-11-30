@@ -101,6 +101,8 @@ services:
     restart: unless-stopped
     environment:
       RUSTCHAT_DOMAIN: ${RUSTCHAT_DOMAIN:-localhost}
+      RUSTCHAT_LIVEKIT_URL: ${RUSTCHAT_LIVEKIT_URL:-}
+      RUSTCHAT_S3_ENDPOINT: ${RUSTCHAT_S3_ENDPOINT:-}
     ports:
       - "80:80"
       - "443:443"

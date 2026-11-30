@@ -16,6 +16,11 @@
 
 {$RUSTCHAT_DOMAIN:localhost} {
 	encode zstd gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Strict-Transport-Security "max-age=31536000"
+	}
 	handle /api/* {
 		import replicas
 	}
@@ -25,10 +30,21 @@
 	handle /readyz {
 		import replicas
 	}
+	handle /webhooks/livekit {
+		import replicas
+	}
 	handle /metrics* {
 		respond 404
 	}
 	handle {
+		header {
+			Content-Security-Policy "{$RUSTCHAT_CSP}"
+			X-Frame-Options "DENY"
+			Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()"
+			Cross-Origin-Opener-Policy "same-origin"
+		}
+		@revalidate path / /index.html /sw.js
+		header @revalidate Cache-Control "no-cache"
 		root * /srv
 		try_files {path} /index.html
 		file_server
