@@ -43,7 +43,8 @@
 			Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()"
 			Cross-Origin-Opener-Policy "same-origin"
 		}
-		@revalidate path / /index.html /sw.js
+		# SPA fallback paths serve index.html too; revalidate every non-hashed asset.
+		@revalidate not path /assets/*
 		header @revalidate Cache-Control "no-cache"
 		root * /srv
 		try_files {path} /index.html

@@ -5,10 +5,11 @@ base=${1:?Usage: check-headers.sh https://rustchat.example.test}
 base=${base%/}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-for entry in 'html:/' 'worker:/sw.js' 'api:/api/v1/auth/me' 'health:/healthz'; do
+for entry in 'html:/' 'deep:/rustchat-header-check' 'worker:/sw.js' 'api:/api/v1/auth/me' 'health:/healthz' 'webhook:/webhooks/livekit'; do
     name=${entry%%:*}
     path=${entry#*:}
-    curl --silent --show-error --dump-header "$tmp/$name" --output /dev/null "$base$path"
+    status=$(curl --silent --show-error --dump-header "$tmp/$name" --output /dev/null --write-out '%{http_code}' "$base$path")
+    case "$name:$status" in html:200|deep:200|worker:200|health:200|api:401|webhook:405) ;; *) echo "Unexpected HTTP status for $path: $status" >&2; exit 1 ;; esac
     tr -d '\r' < "$tmp/$name" > "$tmp/$name.clean"
     grep -qi '^x-content-type-options: *nosniff$' "$tmp/$name.clean"
     grep -qi '^referrer-policy: *no-referrer$' "$tmp/$name.clean"
@@ -26,7 +27,12 @@ fi
 grep -qi '^x-frame-options: *DENY$' "$tmp/html.clean"
 grep -qi '^permissions-policy:' "$tmp/html.clean"
 grep -qi '^cross-origin-opener-policy: *same-origin$' "$tmp/html.clean"
+grep -qi "^content-security-policy: *default-src 'none'; *frame-ancestors 'none'$" "$tmp/api.clean"
+grep -qi "^content-security-policy: *default-src 'none'; *frame-ancestors 'none'$" "$tmp/health.clean"
+grep -qi "^content-security-policy: *default-src 'none'; *frame-ancestors 'none'$" "$tmp/webhook.clean"
 grep -qi '^cache-control: *no-store$' "$tmp/api.clean"
 grep -qi '^cache-control: *no-cache$' "$tmp/html.clean"
+grep -qi '^cache-control: *no-cache$' "$tmp/deep.clean"
 grep -qi '^cache-control: *no-cache$' "$tmp/worker.clean"
-echo 'Security headers verified for HTML, API and health responses.'
+case "$base" in https://*) grep -qi '^strict-transport-security: *max-age=31536000$' "$tmp/html.clean" ;; esac
+echo 'Security headers verified for HTML, API, health and webhook responses.'
