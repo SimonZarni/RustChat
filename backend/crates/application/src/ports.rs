@@ -782,8 +782,41 @@ pub struct MessageSearchPage {
     pub next_cursor: Option<MessageSearchCursor>,
 }
 
+pub struct ThreadMessageRequest {
+    pub caller: UserId,
+    pub conversation: ConversationId,
+    pub client_message_id: MessageId,
+    pub reply_to_message_id: Option<MessageId>,
+    pub thread_root_id: Option<MessageId>,
+    pub content: MessageContent,
+    pub attachments: Vec<AttachmentId>,
+}
+
+pub struct ThreadPage {
+    pub root: Message,
+    pub replies: MessagePage,
+    pub read_sequence: Option<i64>,
+}
+
 #[async_trait]
 pub trait MessageRepository: Send + Sync {
+    async fn thread_for_member(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: MessageId,
+        before_sequence: Option<i64>,
+        limit: usize,
+    ) -> Result<ThreadPage, AppError>;
+    async fn mark_thread_read(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: MessageId,
+        sequence: i64,
+    ) -> Result<i64, AppError>;
+    async fn send_thread_message(&self, request: ThreadMessageRequest)
+    -> Result<Message, AppError>;
     /// Messages the caller may read that contain the query text, newest first.
     async fn search(
         &self,

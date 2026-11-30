@@ -33,6 +33,51 @@ pub struct MessageService {
 }
 
 impl MessageService {
+    pub async fn thread_for_member(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: MessageId,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<crate::ports::ThreadPage, AppError> {
+        self.messages
+            .thread_for_member(
+                caller,
+                conversation,
+                root,
+                before,
+                limit.clamp(1, self.config.max_page_size),
+            )
+            .await
+    }
+    pub async fn mark_thread_read(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: MessageId,
+        sequence: i64,
+    ) -> Result<i64, AppError> {
+        if sequence < 0 {
+            return Err(AppError::InvalidReadCursor);
+        }
+        self.messages
+            .mark_thread_read(caller, conversation, root, sequence)
+            .await
+    }
+    pub async fn send_thread_message(
+        &self,
+        mut request: crate::ports::ThreadMessageRequest,
+    ) -> Result<Message, AppError> {
+        if request.attachments.len() > 10 {
+            return Err(AppError::InvalidAttachmentRequest);
+        }
+        request.content = MessageContent::parse_with_attachments(
+            request.content.as_str().to_owned(),
+            !request.attachments.is_empty(),
+        )?;
+        self.messages.send_thread_message(request).await
+    }
     pub fn new(messages: Arc<dyn MessageRepository>, config: MessageConfig) -> Self {
         Self { messages, config }
     }
