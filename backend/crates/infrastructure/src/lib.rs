@@ -13,4 +13,5 @@ mod web_push_encryption;
 
 /// Embedded versioned migrations (`backend/migrations`). Keep this module
 /// source updated when adding migrations so the compile-time embed refreshes.
+/// Current schema includes 0050_spam_edit_history.sql.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");

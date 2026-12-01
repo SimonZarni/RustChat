@@ -3812,6 +3812,13 @@ impl PgMessageRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    /// Remove a bounded batch of expired edit hashes. Multiple instances can run this safely.
+    pub async fn cleanup_expired_spam_edits(&self) -> Result<u64, AppError> {
+        let result = sqlx::query("WITH expired AS (SELECT ctid FROM community_spam_edit_history WHERE observed_at<=clock_timestamp()-interval '1 minute' ORDER BY observed_at LIMIT 1000 FOR UPDATE SKIP LOCKED) DELETE FROM community_spam_edit_history h USING expired WHERE h.ctid=expired.ctid")
+            .execute(&self.pool).await.map_err(db_error)?;
+        Ok(result.rows_affected())
+    }
 }
 
 async fn enforce_community_timeout(
@@ -3853,6 +3860,7 @@ async fn check_community_spam(
     mentions: usize,
     hash: &[u8],
     check_rate: bool,
+    exclude_message: Option<MessageId>,
 ) -> Result<Option<(Uuid, &'static str)>, AppError> {
     let row = sqlx::query("SELECT c.id,c.spam_message_limit,c.spam_new_member_limit,c.spam_mention_limit,c.spam_duplicate_limit,cm.joined_at > now()-c.spam_new_member_hours * interval '1 hour' AS is_new FROM community_channels ch JOIN communities c ON c.id=ch.community_id JOIN community_members cm ON cm.community_id=c.id AND cm.user_id=$2 WHERE ch.conversation_id=$1 FOR UPDATE OF cm")
         .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_optional(&mut **tx).await.map_err(db_error)?;
@@ -3861,9 +3869,6 @@ async fn check_community_spam(
     let mention_limit: i32 = row.try_get("spam_mention_limit").map_err(db_error)?;
     if mention_limit > 0 && mentions > mention_limit as usize {
         return Ok(Some((community, "too many mentions in one message")));
-    }
-    if !check_rate {
-        return Ok(None);
     }
     let normal: i32 = row.try_get("spam_message_limit").map_err(db_error)?;
     let new_limit: i32 = row.try_get("spam_new_member_limit").map_err(db_error)?;
@@ -3874,22 +3879,25 @@ async fn check_community_spam(
         normal
     };
     let duplicate: i32 = row.try_get("spam_duplicate_limit").map_err(db_error)?;
-    if limit == 0 && duplicate == 0 {
-        return Ok(None);
+    if check_rate && limit > 0 {
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM messages m JOIN community_channels ch ON ch.conversation_id=m.conversation_id WHERE ch.community_id=$1 AND m.sender_id=$2 AND m.created_at>clock_timestamp()-interval '1 minute'")
+            .bind(community).bind(caller.as_uuid()).fetch_one(&mut **tx).await.map_err(db_error)?;
+        if count >= i64::from(limit) {
+            return Ok(Some((
+                community,
+                "message rate limit reached; try again later",
+            )));
+        }
     }
-    let (count, duplicates): (i64,i64) = sqlx::query_as("SELECT count(*),count(*) FILTER (WHERE m.spam_content_hash=$3) FROM messages m JOIN community_channels ch ON ch.conversation_id=m.conversation_id WHERE ch.community_id=$1 AND m.sender_id=$2 AND m.created_at>clock_timestamp()-interval '1 minute'")
-        .bind(community).bind(caller.as_uuid()).bind(hash).fetch_one(&mut **tx).await.map_err(db_error)?;
-    if limit > 0 && count >= i64::from(limit) {
-        return Ok(Some((
-            community,
-            "message rate limit reached; try again later",
-        )));
-    }
-    if duplicate > 0 && !hash.is_empty() && duplicates >= i64::from(duplicate) {
-        return Ok(Some((
-            community,
-            "repeated message limit reached; try again later",
-        )));
+    if duplicate > 0 && !hash.is_empty() {
+        let count: i64 = sqlx::query_scalar("SELECT count(DISTINCT message_id) FROM (SELECT m.id AS message_id FROM messages m JOIN community_channels ch ON ch.conversation_id=m.conversation_id WHERE ch.community_id=$1 AND m.sender_id=$2 AND m.spam_content_hash=$3 AND m.created_at>clock_timestamp()-interval '1 minute' AND ($4::uuid IS NULL OR m.id<>$4) UNION ALL SELECT e.message_id FROM community_spam_edit_history e WHERE e.community_id=$1 AND e.actor_id=$2 AND e.content_hash=$3 AND e.observed_at>clock_timestamp()-interval '1 minute' AND ($4::uuid IS NULL OR e.message_id<>$4)) recent")
+            .bind(community).bind(caller.as_uuid()).bind(hash).bind(exclude_message.map(|id| id.as_uuid())).fetch_one(&mut **tx).await.map_err(db_error)?;
+        if count >= i64::from(duplicate) {
+            return Ok(Some((
+                community,
+                "repeated message limit reached; try again later",
+            )));
+        }
     }
     Ok(None)
 }
@@ -4342,6 +4350,7 @@ impl MessageRepository for PgMessageRepository {
             mentioned_user_ids.len(),
             &spam_hash,
             true,
+            None,
         )
         .await?
         {
@@ -4491,20 +4500,33 @@ impl MessageRepository for PgMessageRepository {
             .replace_nanosecond(raw_now.nanosecond() / 1000 * 1000)
             .unwrap_or(raw_now);
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        enforce_community_timeout(&mut tx, conversation, caller).await?;
-        let authorized = sqlx::query("SELECT m.id FROM messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$1 WHERE m.id=$3 AND m.conversation_id=$2 AND m.deleted_at IS NULL AND (m.sender_id=$1 OR EXISTS(SELECT 1 FROM community_channels ch WHERE ch.conversation_id=m.conversation_id AND channel_has_permission($1,ch.id,256)))")
-            .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
-        if authorized.is_none() {
+        // Match the send lock order: conversation, then community member, then message.
+        let member = sqlx::query("SELECT c.id FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2 WHERE c.id=$1 FOR NO KEY UPDATE OF c")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        if member.is_none() {
             return Err(AppError::NotFound);
         }
+        enforce_community_timeout(&mut tx, conversation, caller).await?;
+        let authorized = sqlx::query("SELECT m.id,m.content FROM messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$1 WHERE m.id=$3 AND m.conversation_id=$2 AND m.deleted_at IS NULL AND (m.sender_id=$1 OR EXISTS(SELECT 1 FROM community_channels ch WHERE ch.conversation_id=m.conversation_id AND channel_has_permission($1,ch.id,256))) FOR UPDATE OF m")
+            .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        let authorized = authorized.ok_or(AppError::NotFound)?;
+        let existing_content: String = authorized.try_get("content").map_err(db_error)?;
+        let normalized = content.as_str().trim().to_lowercase();
+        let changed = normalized != existing_content.trim().to_lowercase();
+        let spam_hash = if changed && !normalized.is_empty() {
+            Sha256::digest(normalized.as_bytes()).to_vec()
+        } else {
+            Vec::new()
+        };
         let mentioned_user_ids = resolve_mentions(&mut tx, conversation, content.as_str()).await?;
         if let Some((community, reason)) = check_community_spam(
             &mut tx,
             conversation,
             caller,
             mentioned_user_ids.len(),
-            &[],
+            &spam_hash,
             false,
+            Some(message),
         )
         .await?
         {
@@ -4515,6 +4537,10 @@ impl MessageRepository for PgMessageRepository {
         let updated = sqlx::query("UPDATE messages m SET content = $4, edited_at = $5 FROM conversation_members cm WHERE m.id = $3 AND m.conversation_id = $2 AND cm.conversation_id = m.conversation_id AND cm.user_id = $1 AND m.deleted_at IS NULL AND (m.sender_id = $1 OR EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND channel_has_permission($1, ch.id, 256))) RETURNING m.id")
             .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).bind(content.as_str()).bind(now)
             .fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
+        if !spam_hash.is_empty() {
+            sqlx::query("INSERT INTO community_spam_edit_history(community_id,actor_id,message_id,content_hash) SELECT ch.community_id,$1,$2,$3 FROM community_channels ch JOIN communities c ON c.id=ch.community_id WHERE ch.conversation_id=$4 AND c.spam_duplicate_limit>0 ON CONFLICT(community_id,actor_id,message_id,content_hash) DO UPDATE SET observed_at=clock_timestamp()")
+                .bind(caller.as_uuid()).bind(message.as_uuid()).bind(&spam_hash).bind(conversation.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        }
         sqlx::query("DELETE FROM message_mentions WHERE message_id = $1")
             .bind(message.as_uuid())
             .execute(&mut *tx)

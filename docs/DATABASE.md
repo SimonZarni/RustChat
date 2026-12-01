@@ -46,7 +46,7 @@ This is the original planning inventory, not the implemented schema; see **Imple
 
 ### Implemented schema
 
-The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0049_community_spam_controls.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
+The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0050_spam_edit_history.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
 
 **`users`**
 
@@ -261,3 +261,5 @@ The client must not treat arrival time over a WebSocket as the canonical message
 Migration `0048_thread_channel_posts.sql` adds `messages.also_in_channel` and an index for the channel timeline. A constraint limits this flag to thread replies; both views use the same message record.
 
 Migration `0049_community_spam_controls.sql` adds community spam policy columns and a content digest on messages, with a sender/time index. Human message checks serialize on the community-member row, so counts are enforced across channels and server instances. Digests are generated from trimmed lower-case content and retained with messages; pre-migration messages have no digest and cannot match duplicate checks; the audit log records a reason and conversation ID, never rejected text.
+
+Migration `0050_spam_edit_history.sql` adds short-lived hashes for accepted message edits, keyed by community, editor, message and hash. Duplicate checks count distinct other messages using both original-send hashes and accepted edit hashes during the preceding minute. Hashes contain no text. A per-instance, bounded cleanup pass removes expired entries every minute using skip-locked rows; expired rows never affect enforcement even if cleanup is delayed.

@@ -245,6 +245,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let heartbeat = cluster::spawn_presence_heartbeat(presence_store);
     let missed_calls = rustchat_http::spawn_missed_call_dispatcher(state.clone());
     let attachment_cleanup = attachment_service.map(spawn_attachment_cleanup);
+    let spam_edit_cleanup = spawn_spam_edit_cleanup(PgMessageRepository::new(pool.clone()));
     let serve_result = axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
@@ -254,6 +255,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     publisher.abort();
     heartbeat.abort();
     missed_calls.abort();
+    spam_edit_cleanup.abort();
     if let Some(cleanup) = attachment_cleanup {
         cleanup.abort();
     }
@@ -273,6 +275,27 @@ fn spawn_attachment_cleanup(service: Arc<AttachmentService>) -> tokio::task::Joi
                 }
                 Ok(_) => {}
                 Err(error) => tracing::warn!(%error, "expired attachment cleanup pass failed"),
+            }
+        }
+    })
+}
+
+fn spawn_spam_edit_cleanup(repository: PgMessageRepository) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            // Bound each pass while allowing a busy server to drain a backlog.
+            for _ in 0..10 {
+                match repository.cleanup_expired_spam_edits().await {
+                    Ok(1000) => continue,
+                    Ok(_) => break,
+                    Err(error) => {
+                        tracing::warn!(%error, "expired spam edit cleanup pass failed");
+                        break;
+                    }
+                }
             }
         }
     })
