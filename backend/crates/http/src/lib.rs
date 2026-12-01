@@ -625,6 +625,10 @@ pub fn router(state: AppState) -> Router {
             delete(webhooks::delete),
         )
         .route(
+            "/communities/{community_id}/spam-settings",
+            get(communities::get_spam_settings).put(communities::set_spam_settings),
+        )
+        .route(
             "/communities/{community_id}/channels/{channel_id}/slow-mode",
             get(communities::get_slow_mode).put(communities::set_slow_mode),
         )

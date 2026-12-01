@@ -48,6 +48,34 @@ pub struct CommunityService {
 }
 
 impl CommunityService {
+    pub async fn get_spam_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<crate::ports::SpamSettings, AppError> {
+        self.repo.get_spam_settings(caller, community).await
+    }
+    pub async fn set_spam_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        settings: crate::ports::SpamSettings,
+    ) -> Result<(), AppError> {
+        if !(0..=600).contains(&settings.message_limit)
+            || !(0..=600).contains(&settings.new_member_limit)
+            || !(1..=720).contains(&settings.new_member_hours)
+            || !(0..=100).contains(&settings.mention_limit)
+            || !(0..=100).contains(&settings.duplicate_limit)
+        {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        if settings.message_limit > 0 && settings.new_member_limit > settings.message_limit {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        self.repo
+            .set_spam_settings(caller, community, settings)
+            .await
+    }
     pub async fn get_slow_mode(
         &self,
         caller: UserId,

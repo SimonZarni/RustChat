@@ -9,6 +9,7 @@ import { RolesSection } from './RolesSection'
 import { ReportsPanel } from './Reports'
 import { BansPanel } from './BansPanel'
 import { TimeoutsPanel } from './TimeoutsPanel'
+import { SpamControlsPanel } from './SpamControlsPanel'
 
 type Props = {
   community: Community
@@ -108,6 +109,7 @@ export function CommunityManagerDialog({
       <MembersSection communityId={communityId} ownerId={community.owner_id} currentUserId={user.id} members={members} setMembers={setMembers} selectedMemberId={selectedMemberId} onMemberRemoved={() => setSelectedMemberId('')} onError={onError} />
       <BansPanel communityId={communityId} onError={onError} />
       <TimeoutsPanel communityId={communityId} onError={onError} />
+      <SpamControlsPanel communityId={communityId} onError={onError} />
       <RolesSection
         communityId={communityId} currentUserId={user.id} roles={roles} setRoles={setRoles} members={members} channels={channels}
         selectedRoleId={selectedRoleId} setSelectedRoleId={setSelectedRoleId} selectedMemberId={selectedMemberId} setSelectedMemberId={setSelectedMemberId}

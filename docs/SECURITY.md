@@ -140,3 +140,5 @@ Private vulnerability reporting is enabled through GitHub; the process and expec
 - [Architecture](ARCHITECTURE.md)
 - [Database](DATABASE.md)
 - [API and realtime protocol](API_AND_REALTIME.md)
+
+Community spam policy is enforced server-side for human text-channel sends and edits. The member row serializes rate and duplicate checks across instances. Block audit records include actor, conversation and reason, without message content, and repeated same-reason records are coalesced. Controls are optional and do not cover webhook posts or private conversations.

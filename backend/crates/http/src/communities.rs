@@ -215,6 +215,55 @@ pub struct SlowModeRequest {
     seconds: i32,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpamSettingsDto {
+    message_limit: i32,
+    new_member_limit: i32,
+    new_member_hours: i32,
+    mention_limit: i32,
+    duplicate_limit: i32,
+}
+pub async fn get_spam_settings(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+) -> Result<Json<SpamSettingsDto>, ApiError> {
+    let value = state
+        .communities
+        .get_spam_settings(auth.user.id, community_id(&raw)?)
+        .await?;
+    Ok(Json(SpamSettingsDto {
+        message_limit: value.message_limit,
+        new_member_limit: value.new_member_limit,
+        new_member_hours: value.new_member_hours,
+        mention_limit: value.mention_limit,
+        duplicate_limit: value.duplicate_limit,
+    }))
+}
+pub async fn set_spam_settings(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    ApiJson(body): ApiJson<SpamSettingsDto>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .communities
+        .set_spam_settings(
+            auth.user.id,
+            community_id(&raw)?,
+            rustchat_application::ports::SpamSettings {
+                message_limit: body.message_limit,
+                new_member_limit: body.new_member_limit,
+                new_member_hours: body.new_member_hours,
+                mention_limit: body.mention_limit,
+                duplicate_limit: body.duplicate_limit,
+            },
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Serialize)]
 pub struct SlowModeDto {
     seconds: i32,

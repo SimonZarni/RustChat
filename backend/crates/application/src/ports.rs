@@ -1122,8 +1122,28 @@ pub trait AttachmentScanner: Send + Sync {
     async fn scan(&self, object: AttachmentReader) -> Result<ScanVerdict, AppError>;
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct SpamSettings {
+    pub message_limit: i32,
+    pub new_member_limit: i32,
+    pub new_member_hours: i32,
+    pub mention_limit: i32,
+    pub duplicate_limit: i32,
+}
+
 #[async_trait]
 pub trait CommunityRepository: Send + Sync {
+    async fn get_spam_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<SpamSettings, AppError>;
+    async fn set_spam_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        settings: SpamSettings,
+    ) -> Result<(), AppError>;
     async fn get_slow_mode(
         &self,
         caller: UserId,

@@ -223,6 +223,11 @@ impl IntoResponse for ApiError {
                     "MEMBER_TIMED_OUT",
                     "You are temporarily unable to send messages in this community.",
                 ),
+                AppError::SpamBlocked { reason } => body(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "SPAM_BLOCKED",
+                    format!("Message blocked by community spam controls: {reason}"),
+                ),
                 AppError::SlowMode { retry_after_secs } => {
                     let mut response = body(
                         StatusCode::TOO_MANY_REQUESTS,

@@ -1117,3 +1117,181 @@ async fn followed_threads_inbox_pages_unread_first_and_hides_lost_access(pool: P
     let hidden = call(&w.app, Method::GET, "/api/v1/threads", None, Some(&w.bob)).await;
     assert_eq!(hidden.json["threads"].as_array().unwrap().len(), 0);
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn spam_controls_are_configurable_atomic_and_audited(pool: PgPool) {
+    let w = world(pool.clone()).await;
+    let other_app = app(pool.clone(), Options::default());
+    let settings = format!("/api/v1/communities/{}/spam-settings", w.community);
+    let config = json!({"message_limit": 5, "new_member_limit": 1, "new_member_hours": 24, "mention_limit": 1, "duplicate_limit": 1});
+    assert_eq!(
+        call(
+            &w.app,
+            Method::PUT,
+            &settings,
+            Some(config.clone()),
+            Some(&w.bob)
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&w.app, Method::PUT, &settings, Some(config), Some(&w.owner))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&w.app, Method::GET, &settings, None, Some(&w.bob))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let invalid = json!({"message_limit": 2, "new_member_limit": 3, "new_member_hours": 24, "mention_limit": 1, "duplicate_limit": 1});
+    assert_eq!(
+        call(
+            &w.app,
+            Method::PUT,
+            &settings,
+            Some(invalid),
+            Some(&w.owner)
+        )
+        .await
+        .status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let loaded = call(&w.app, Method::GET, &settings, None, Some(&w.owner)).await;
+    assert_eq!(loaded.json["new_member_limit"], 1);
+    sqlx::query("UPDATE community_members SET joined_at=now()-interval '25 hours' WHERE community_id=$1 AND user_id=(SELECT id FROM users WHERE username='owner')").bind(Uuid::parse_str(&w.community).unwrap()).execute(&pool).await.unwrap();
+    w.send(&w.owner, "established member one", None).await;
+    w.send(&w.owner, "established member two", None).await;
+    let channel = call(
+        &w.app,
+        Method::POST,
+        &format!("/api/v1/communities/{}/channels", w.community),
+        Some(json!({"name":"second"})),
+        Some(&w.owner),
+    )
+    .await;
+    let second = format!(
+        "/api/v1/conversations/{}/messages",
+        channel.json["channel"]["conversation_id"].as_str().unwrap()
+    );
+    let key = Uuid::now_v7();
+    let body = json!({"client_message_id":key,"content":"first"});
+    let first_path = w.messages();
+    let second_body = json!({"client_message_id":Uuid::now_v7(),"content":"other"});
+    let (one, two) = tokio::join!(
+        call(
+            &w.app,
+            Method::POST,
+            &first_path,
+            Some(body.clone()),
+            Some(&w.alice)
+        ),
+        call(
+            &other_app,
+            Method::POST,
+            &second,
+            Some(second_body.clone()),
+            Some(&w.alice)
+        )
+    );
+    let statuses = [one.status, two.status];
+    assert!(statuses.contains(&StatusCode::CREATED), "{statuses:?}");
+    assert!(
+        statuses.contains(&StatusCode::TOO_MANY_REQUESTS),
+        "{statuses:?}"
+    );
+    if one.status == StatusCode::CREATED {
+        let retry = call(
+            &w.app,
+            Method::POST,
+            &w.messages(),
+            Some(body),
+            Some(&w.alice),
+        )
+        .await;
+        assert_eq!(retry.status, StatusCode::CREATED);
+        assert_eq!(retry.json["message"]["id"], one.json["message"]["id"]);
+    } else {
+        let retry = call(
+            &other_app,
+            Method::POST,
+            &second,
+            Some(second_body),
+            Some(&w.alice),
+        )
+        .await;
+        assert_eq!(retry.status, StatusCode::CREATED);
+        assert_eq!(retry.json["message"]["id"], two.json["message"]["id"]);
+    }
+    let audit = call(
+        &w.app,
+        Method::GET,
+        &format!("/api/v1/communities/{}/audit", w.community),
+        None,
+        Some(&w.owner),
+    )
+    .await;
+    assert!(
+        audit.json["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["event_type"] == "spam.message_blocked")
+    );
+    assert!(!audit.json.to_string().contains("first"));
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn spam_controls_block_mentions_edits_and_duplicate_messages(pool: PgPool) {
+    let w = world(pool).await;
+    let settings = format!("/api/v1/communities/{}/spam-settings", w.community);
+    let config = json!({"message_limit":0,"new_member_limit":0,"new_member_hours":24,"mention_limit":1,"duplicate_limit":1});
+    assert_eq!(
+        call(&w.app, Method::PUT, &settings, Some(config), Some(&w.owner))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let root = w.send(&w.owner, "hello", None).await;
+    w.send(&w.owner, "hello @alice", None).await;
+    let duplicate = call(
+        &w.app,
+        Method::POST,
+        &w.messages(),
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":" HELLO "})),
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(duplicate.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(duplicate.code(), "SPAM_BLOCKED");
+    let mentions = call(
+        &w.app,
+        Method::POST,
+        &w.messages(),
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"@alice @bob"})),
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(mentions.status, StatusCode::TOO_MANY_REQUESTS);
+    let edit = call(
+        &w.app,
+        Method::PATCH,
+        &format!("{}/{}", w.messages(), root["id"].as_str().unwrap()),
+        Some(json!({"content":"@alice @bob"})),
+        Some(&w.owner),
+    )
+    .await;
+    assert_eq!(edit.status, StatusCode::TOO_MANY_REQUESTS);
+    let history = w.history(&w.owner).await;
+    assert!(
+        history["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["content"] == "hello")
+    );
+}

@@ -1,0 +1,3 @@
+ALTER TABLE communities ADD COLUMN spam_message_limit integer NOT NULL DEFAULT 0 CHECK (spam_message_limit BETWEEN 0 AND 600), ADD COLUMN spam_new_member_limit integer NOT NULL DEFAULT 0 CHECK (spam_new_member_limit BETWEEN 0 AND 600), ADD COLUMN spam_new_member_hours integer NOT NULL DEFAULT 24 CHECK (spam_new_member_hours BETWEEN 1 AND 720), ADD COLUMN spam_mention_limit integer NOT NULL DEFAULT 0 CHECK (spam_mention_limit BETWEEN 0 AND 100), ADD COLUMN spam_duplicate_limit integer NOT NULL DEFAULT 0 CHECK (spam_duplicate_limit BETWEEN 0 AND 100);
+ALTER TABLE messages ADD COLUMN spam_content_hash bytea;
+CREATE INDEX messages_spam_sender_time_idx ON messages(sender_id, created_at DESC) WHERE sender_id IS NOT NULL;
