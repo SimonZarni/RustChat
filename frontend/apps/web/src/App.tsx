@@ -15,6 +15,7 @@ import { SearchDialog } from './features/search/SearchDialog'
 import type { SearchHit } from './features/search/useMessageSearch'
 import { useProfile } from './features/account/useProfile'
 import { ChatPanel } from './features/messages/ChatPanel'
+import { ThreadsInbox } from './features/messages/ThreadsInbox'
 import { useConversation } from './features/messages/useConversation'
 import { useRealtime } from './features/realtime/useRealtime'
 import { api, errorMessage } from './lib/api'
@@ -56,6 +57,7 @@ function Shell() {
   const [showNotifications, setShowNotifications] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showSearch, setShowSearch] = useState(false)
+  const [showThreads, setShowThreads] = useState(false)
   // A search result being opened: wait for its conversation, load history until the message is there, then highlight it.
   const [pendingJump, setPendingJump] = useState<{ conversationId: string; messageId: string; pages: number } | null>(null)
   const [highlightId, setHighlightId] = useState<string | null>(null)
@@ -113,6 +115,7 @@ function Shell() {
   const conversation = useConversation(activeId, socketRef, setError, handleMessagesRead)
   const voiceHistory = useVoiceHistory(userId, activeId, conversations.some((item) => item.id === activeId))
   const handleNotification = useCallback(() => {
+    window.dispatchEvent(new Event('rustchat:thread-inbox-updated'))
     receivedActivityRef.current = true
     refreshNotifications()
     void refreshConversations().catch((cause: unknown) => setError(errorMessage(cause, 'Could not refresh conversations')))
@@ -373,6 +376,7 @@ function Shell() {
             <button className="new-button" onClick={() => setShowNewConversation(true)} aria-label="New conversation" title={`New conversation (${conversationShortcut})`}>+</button>
           </div>
         </header>
+        <button type="button" className="sidebar-search" onClick={() => setShowThreads(true)}><span aria-hidden="true">#</span><span>Threads</span></button>
         <button type="button" className="sidebar-search" onClick={() => setShowSearch(true)} title={`Search messages (${searchShortcut})`}><span aria-hidden="true">⌕</span><span>Search messages</span><kbd aria-hidden="true">{searchShortcut}</kbd></button>
         <button className="people-entry" onClick={() => setShowPeople(true)}><span aria-hidden="true">◎</span> Friends &amp; blocked</button>
         {missedCalls.map((call) => <div className="notification-entry" key={call.id} role="status"><span>Missed call from {call.caller_username}</span><button type="button" onClick={() => void voiceCalls.respond(call, 'dismissed')}>Dismiss</button></div>)}
@@ -404,6 +408,7 @@ function Shell() {
           onCreated={(created) => { setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)]); openConversation(created.id) }}
         />
       )}
+      {showThreads && <ThreadsInbox onClose={() => setShowThreads(false)} onOpen={(item) => { setShowThreads(false); setOpenThread({ conversation: item.conversation_id, root: item.root_id }); void openNotifiedConversation(item.conversation_id, item.community_id) }} />}
       {showSearch && <SearchDialog conversations={notificationTargets} activeThreadRoot={openThread?.conversation === activeId ? openThread.root : undefined} onClose={() => setShowSearch(false)} onOpen={openSearchHit} />}
       {showPeople && <PeopleDialog onClose={() => setShowPeople(false)} onError={setError} />}
       {showNotifications && <NotificationDialog

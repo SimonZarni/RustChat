@@ -885,3 +885,9 @@ button.sidebar-search:hover { background: var(--subtle); }
 .webhook-secret { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
 .webhook-secret input { width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: 12px; }
 .thread-new { color: var(--accent); }
+
+.threads-inbox { width: min(540px, calc(100vw - 32px)); max-height: min(720px, 90vh); overflow-y: auto; }
+.threads-inbox-list { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 8px; }
+.threads-inbox-list button { width: 100%; display: grid; gap: 5px; text-align: left; padding: 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.threads-inbox-list button:hover { background: var(--subtle); }
+.threads-inbox-list small { color: var(--muted); }

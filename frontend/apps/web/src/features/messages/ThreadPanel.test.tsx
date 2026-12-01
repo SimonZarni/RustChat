@@ -168,3 +168,21 @@ it('sends the selected channel sharing option with a thread reply', async () => 
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/conversations/channel/messages', expect.objectContaining({ method: 'POST', body: expect.stringContaining('"also_in_channel":true') })))
 })
+
+
+it('announces read and unfollow changes for the threads inbox', async () => {
+  const changed = vi.fn()
+  window.addEventListener('rustchat:thread-inbox-updated', changed)
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input)
+    if (path.includes('/thread?')) return json({ root, replies: [reply(2, 'Answer')], next_before: null, read_sequence: 0, following: true })
+    if (path.includes('/reactions?')) return json({ reactions: [] })
+    if (path.endsWith('/thread/follow')) return new Response(null, { status: 204 })
+    return json({ sequence: 2 })
+  }))
+  panel()
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+  fireEvent.click(screen.getByRole('button', { name: 'Unfollow' }))
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(2))
+  window.removeEventListener('rustchat:thread-inbox-updated', changed)
+})

@@ -86,7 +86,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
         if (generation === request.current) replaceReactions(ids, reactions.reactions)
       }
       const latest = Math.max(0, ...result.replies.map((message) => message.sequence))
-      if (latest && (result.following ?? (result.read_sequence !== null || result.root.sender_id === user.id))) void api(`${path}/read`, { method: 'PUT', body: JSON.stringify({ sequence: latest }) }).then(() => clearUnread(rootId)).catch(() => {})
+      if (latest && (result.following ?? (result.read_sequence !== null || result.root.sender_id === user.id))) void api(`${path}/read`, { method: 'PUT', body: JSON.stringify({ sequence: latest }) }).then(() => { clearUnread(rootId); window.dispatchEvent(new Event('rustchat:thread-inbox-updated')) }).catch(() => {})
       return true
     } catch (cause) { if (generation === request.current) { setError(errorMessage(cause, 'Could not load thread')); setUnavailable(true) }; return false }
     finally { if (generation === request.current) setLoading(false) }
@@ -107,6 +107,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
     try {
       await api(`${path}/follow`, { method: 'PUT', body: JSON.stringify({ following: !following }) })
       setFollowing(!following)
+      window.dispatchEvent(new Event('rustchat:thread-inbox-updated'))
       if (following) clearUnread(rootId)
     } catch (cause) { setError(errorMessage(cause, 'Could not update thread following')) }
     finally { setFollowPending(false) }

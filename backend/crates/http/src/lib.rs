@@ -400,6 +400,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/friends", get(social::friends))
         .route("/search/messages", get(messages::search))
+        .route("/threads", get(messages::thread_inbox))
         .route("/notifications", get(notifications::inbox))
         .route(
             "/notifications/push-config",

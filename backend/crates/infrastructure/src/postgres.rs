@@ -3848,6 +3848,44 @@ async fn enforce_channel_slow_mode(
 
 #[async_trait]
 impl MessageRepository for PgMessageRepository {
+    async fn thread_inbox(
+        &self,
+        caller: UserId,
+        before: Option<rustchat_application::ports::ThreadInboxCursor>,
+        limit: usize,
+    ) -> Result<rustchat_application::ports::ThreadInboxPage, AppError> {
+        use rustchat_application::ports::{ThreadInboxCursor, ThreadInboxItem, ThreadInboxPage};
+        let rows = sqlx::query("WITH inbox AS (SELECT root.id, root.conversation_id, ch.community_id, COALESCE(ch.name, c.name, (SELECT string_agg(u.username, ', ' ORDER BY u.username) FROM conversation_members peers JOIN users u ON u.id=peers.user_id WHERE peers.conversation_id=c.id AND peers.user_id<>$1), 'Conversation') AS conversation_name, CASE WHEN root.deleted_at IS NOT NULL THEN 'Message deleted' WHEN EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=root.sender_id) OR (b.blocker_id=root.sender_id AND b.blocked_id=$1)) THEN 'Message unavailable' WHEN root.content='' THEN 'Attachment' ELSE left(regexp_replace(root.content, '\\s+', ' ', 'g'), 120) END AS preview, COALESCE(root.thread_last_reply_at,root.created_at) AS activity, (SELECT count(*) FROM messages r WHERE r.conversation_id=root.conversation_id AND r.thread_root_id=root.id AND r.sequence>tr.last_read_sequence AND r.deleted_at IS NULL AND r.sender_id IS DISTINCT FROM $1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=r.sender_id) OR (b.blocker_id=r.sender_id AND b.blocked_id=$1))) AS unread_count FROM thread_reads tr JOIN messages root ON root.id=tr.thread_root_id AND root.thread_root_id IS NULL JOIN conversations c ON c.id=root.conversation_id JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$1 LEFT JOIN community_channels ch ON ch.conversation_id=c.id WHERE tr.user_id=$1 AND tr.following AND (ch.id IS NULL OR (ch.channel_type='text' AND channel_has_permission($1,ch.id,129)))) SELECT * FROM inbox WHERE ($2::boolean IS NULL OR (unread_count>0,activity,id)<($2,$3,$4)) ORDER BY (unread_count>0) DESC,activity DESC,id DESC LIMIT $5")
+            .bind(caller.as_uuid()).bind(before.map(|c| c.unread)).bind(before.map(|c| c.activity)).bind(before.map(|c| c.root.as_uuid())).bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX)).fetch_all(&self.pool).await.map_err(db_error)?;
+        let has_more = rows.len() > limit;
+        let items = rows
+            .iter()
+            .take(limit)
+            .map(|row| {
+                Ok(ThreadInboxItem {
+                    root: MessageId::from_uuid(row.try_get("id").map_err(db_error)?),
+                    conversation: ConversationId::from_uuid(
+                        row.try_get("conversation_id").map_err(db_error)?,
+                    ),
+                    community_id: row.try_get("community_id").map_err(db_error)?,
+                    conversation_name: row.try_get("conversation_name").map_err(db_error)?,
+                    preview: row.try_get("preview").map_err(db_error)?,
+                    activity: row.try_get("activity").map_err(db_error)?,
+                    unread_count: row.try_get("unread_count").map_err(db_error)?,
+                })
+            })
+            .collect::<Result<Vec<_>, AppError>>()?;
+        let next_cursor = if has_more {
+            items.last().map(|item| ThreadInboxCursor {
+                unread: item.unread_count > 0,
+                activity: item.activity,
+                root: item.root,
+            })
+        } else {
+            None
+        };
+        Ok(ThreadInboxPage { items, next_cursor })
+    }
     async fn thread_notification_recipients(
         &self,
         message: MessageId,

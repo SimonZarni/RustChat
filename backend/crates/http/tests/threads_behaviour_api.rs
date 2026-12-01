@@ -255,6 +255,15 @@ async fn direct_conversations_support_threads_for_members(pool: PgPool) {
     assert_eq!(item["last_message"]["text"], "hello");
     let not_a_channel = call(&w.app, Method::POST, &path, Some(json!({"client_message_id":Uuid::now_v7(), "content":"invalid crosspost", "thread_root_id":root, "also_in_channel":true})), Some(&w.alice)).await;
     assert_eq!(not_a_channel.status, StatusCode::NOT_FOUND);
+    let inbox = call(&w.app, Method::GET, "/api/v1/threads", None, Some(&w.bob)).await;
+    let inbox_item = inbox.json["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["root_id"] == root)
+        .unwrap();
+    assert_eq!(inbox_item["conversation_name"], "alice");
+    assert!(inbox_item["community_id"].is_null());
     let thread = call(
         &w.app,
         Method::GET,
@@ -974,4 +983,137 @@ async fn thread_reply_can_also_appear_in_channel_as_one_message(pool: PgPool) {
     )
     .await;
     assert_eq!(thread.json["root"]["reply_count"], 0);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn followed_threads_inbox_pages_unread_first_and_hides_lost_access(pool: PgPool) {
+    let w = world(pool.clone()).await;
+    let mut roots = Vec::new();
+    for text in ["first root", "second root", "third root"] {
+        let root = w.send(&w.owner, text, None).await["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let follow = format!("{}/{root}/thread/follow", w.messages());
+        assert_eq!(
+            call(
+                &w.app,
+                Method::PUT,
+                &follow,
+                Some(json!({"following":true})),
+                Some(&w.bob)
+            )
+            .await
+            .status,
+            StatusCode::NO_CONTENT
+        );
+        roots.push(root);
+    }
+    let reply = w.send(&w.alice, "reply", Some(&roots[0])).await;
+    let first = call(
+        &w.app,
+        Method::GET,
+        "/api/v1/threads?limit=1",
+        None,
+        Some(&w.bob),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json);
+    assert_eq!(first.json["threads"][0]["root_id"], roots[0]);
+    assert_eq!(first.json["threads"][0]["unread_count"], 1);
+    assert_eq!(first.json["threads"][0]["preview"], "first root");
+    assert_eq!(first.json["threads"][0]["community_id"], w.community);
+    let cursor = first.json["next_cursor"].as_str().unwrap();
+    let second = call(
+        &w.app,
+        Method::GET,
+        &format!("/api/v1/threads?limit=2&before={cursor}"),
+        None,
+        Some(&w.bob),
+    )
+    .await;
+    assert_eq!(second.json["threads"].as_array().unwrap().len(), 2);
+    assert!(
+        second.json["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["unread_count"] == 0)
+    );
+    assert_eq!(
+        call(
+            &w.app,
+            Method::GET,
+            "/api/v1/threads?before=invalid",
+            None,
+            Some(&w.bob)
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    let read = format!("{}/{}/thread/read", w.messages(), roots[0]);
+    assert_eq!(
+        call(
+            &w.app,
+            Method::PUT,
+            &read,
+            Some(json!({"sequence":reply["sequence"]})),
+            Some(&w.bob)
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    let refreshed = call(&w.app, Method::GET, "/api/v1/threads", None, Some(&w.bob)).await;
+    assert!(
+        refreshed.json["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["unread_count"] == 0)
+    );
+    let unfollow = format!("{}/{}/thread/follow", w.messages(), roots[0]);
+    call(
+        &w.app,
+        Method::PUT,
+        &unfollow,
+        Some(json!({"following":false})),
+        Some(&w.bob),
+    )
+    .await;
+    let refreshed = call(&w.app, Method::GET, "/api/v1/threads", None, Some(&w.bob)).await;
+    assert_eq!(refreshed.json["threads"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        call(
+            &w.app,
+            Method::POST,
+            "/api/v1/blocks",
+            Some(json!({"username":"owner"})),
+            Some(&w.bob)
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    let blocked = call(&w.app, Method::GET, "/api/v1/threads", None, Some(&w.bob)).await;
+    assert!(
+        blocked.json["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["preview"] == "Message unavailable")
+    );
+    sqlx::query("INSERT INTO channel_role_overrides(channel_id, role_id, allow_permissions, deny_permissions) SELECT $1, r.id, 0, 129 FROM community_roles r WHERE r.community_id=$2 AND r.position=0")
+        .bind(Uuid::parse_str(&w.channel).unwrap()).bind(Uuid::parse_str(&w.community).unwrap()).execute(&pool).await.unwrap();
+    let restricted = call(&w.app, Method::GET, "/api/v1/threads", None, Some(&w.bob)).await;
+    assert_eq!(restricted.json["threads"].as_array().unwrap().len(), 0);
+    sqlx::query("DELETE FROM channel_role_overrides WHERE channel_id=$1")
+        .bind(Uuid::parse_str(&w.channel).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM conversation_members WHERE conversation_id=$1 AND user_id=(SELECT id FROM users WHERE username='bob')").bind(Uuid::parse_str(&w.conversation).unwrap()).execute(&pool).await.unwrap();
+    let hidden = call(&w.app, Method::GET, "/api/v1/threads", None, Some(&w.bob)).await;
+    assert_eq!(hidden.json["threads"].as_array().unwrap().len(), 0);
 }

@@ -788,6 +788,55 @@ pub struct MessageSearchPage {
     pub next_cursor: Option<MessageSearchCursor>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ThreadInboxCursor {
+    pub unread: bool,
+    pub activity: OffsetDateTime,
+    pub root: MessageId,
+}
+impl ThreadInboxCursor {
+    pub fn encode(self) -> String {
+        format!(
+            "{}_{}_{}",
+            u8::from(self.unread),
+            self.activity.unix_timestamp_nanos() / 1_000,
+            self.root.as_uuid()
+        )
+    }
+    pub fn decode(raw: &str) -> Option<Self> {
+        let mut parts = raw.split('_');
+        let unread = match parts.next()? {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        };
+        let micros: i128 = parts.next()?.parse().ok()?;
+        let root = MessageId::from_uuid(uuid::Uuid::parse_str(parts.next()?).ok()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            unread,
+            activity: OffsetDateTime::from_unix_timestamp_nanos(micros.checked_mul(1_000)?).ok()?,
+            root,
+        })
+    }
+}
+#[derive(Debug)]
+pub struct ThreadInboxItem {
+    pub root: MessageId,
+    pub conversation: ConversationId,
+    pub community_id: Option<uuid::Uuid>,
+    pub conversation_name: String,
+    pub preview: String,
+    pub activity: OffsetDateTime,
+    pub unread_count: i64,
+}
+pub struct ThreadInboxPage {
+    pub items: Vec<ThreadInboxItem>,
+    pub next_cursor: Option<ThreadInboxCursor>,
+}
+
 pub struct ThreadMessageRequest {
     pub caller: UserId,
     pub conversation: ConversationId,
@@ -808,6 +857,12 @@ pub struct ThreadPage {
 
 #[async_trait]
 pub trait MessageRepository: Send + Sync {
+    async fn thread_inbox(
+        &self,
+        caller: UserId,
+        before: Option<ThreadInboxCursor>,
+        limit: usize,
+    ) -> Result<ThreadInboxPage, AppError>;
     async fn thread_notification_recipients(
         &self,
         message: MessageId,

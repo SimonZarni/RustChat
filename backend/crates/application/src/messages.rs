@@ -33,6 +33,16 @@ pub struct MessageService {
 }
 
 impl MessageService {
+    pub async fn thread_inbox(
+        &self,
+        caller: UserId,
+        before: Option<crate::ports::ThreadInboxCursor>,
+        limit: usize,
+    ) -> Result<crate::ports::ThreadInboxPage, AppError> {
+        self.messages
+            .thread_inbox(caller, before, limit.clamp(1, 50))
+            .await
+    }
     pub async fn thread_notification_recipients(
         &self,
         message: MessageId,

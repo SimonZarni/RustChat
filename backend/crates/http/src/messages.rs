@@ -393,6 +393,66 @@ pub struct MessagesEnvelope {
     thread_unread: std::collections::HashMap<Uuid, i64>,
 }
 
+#[derive(Deserialize)]
+pub struct ThreadInboxQuery {
+    before: Option<String>,
+    limit: Option<usize>,
+}
+#[derive(Serialize)]
+pub struct ThreadInboxItemDto {
+    root_id: Uuid,
+    conversation_id: Uuid,
+    community_id: Option<Uuid>,
+    conversation_name: String,
+    preview: String,
+    #[serde(with = "time::serde::rfc3339")]
+    activity_at: time::OffsetDateTime,
+    unread_count: i64,
+}
+#[derive(Serialize)]
+pub struct ThreadInboxEnvelope {
+    threads: Vec<ThreadInboxItemDto>,
+    next_cursor: Option<String>,
+}
+pub async fn thread_inbox(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Query(query): Query<ThreadInboxQuery>,
+) -> Result<Json<ThreadInboxEnvelope>, ApiError> {
+    let before = query
+        .before
+        .as_deref()
+        .map(|raw| {
+            rustchat_application::ports::ThreadInboxCursor::decode(raw)
+                .ok_or(ApiError::BadRequest(StatusCode::BAD_REQUEST))
+        })
+        .transpose()?;
+    let limit = query.limit.unwrap_or(20);
+    if !(1..=50).contains(&limit) {
+        return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST));
+    }
+    let page = state
+        .messages
+        .thread_inbox(auth.user.id, before, limit)
+        .await?;
+    Ok(Json(ThreadInboxEnvelope {
+        next_cursor: page.next_cursor.map(|cursor| cursor.encode()),
+        threads: page
+            .items
+            .into_iter()
+            .map(|item| ThreadInboxItemDto {
+                root_id: item.root.as_uuid(),
+                conversation_id: item.conversation.as_uuid(),
+                community_id: item.community_id,
+                conversation_name: item.conversation_name,
+                preview: item.preview,
+                activity_at: item.activity,
+                unread_count: item.unread_count,
+            })
+            .collect(),
+    }))
+}
+
 #[derive(Serialize)]
 pub struct ThreadEnvelope {
     following: bool,
