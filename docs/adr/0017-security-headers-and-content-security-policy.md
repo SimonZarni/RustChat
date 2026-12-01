@@ -19,11 +19,11 @@ default-src 'none'; script-src 'self'; style-src 'self';
 img-src 'self' data: <configured storage origin>; font-src 'self';
 connect-src 'self' wss://<request host and port> <LiveKit wss and https origins> <storage origin>;
 media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self';
-frame-src 'none'; frame-ancestors 'none'; object-src 'none';
+frame-src blob:; frame-ancestors 'none'; object-src 'none';
 base-uri 'none'; form-action 'self'
 ```
 
-Self-hosted scripts, styles, fonts and manifests are allowed; no inline or eval scripts are permitted. Data images support local image use, and the storage origin allows signed image previews and uploads. The explicit WebSocket source accounts for browser differences in interpreting `self`. LiveKit's secure WebSocket and HTTPS counterparts allow its signaling and HTTP endpoints. Blob media and workers accommodate media clients; they have not yet been validated with a real LiveKit session under the policy. Framing, plugins and base-URL changes are denied, while forms remain same-origin.
+Self-hosted scripts, styles, fonts and manifests are allowed; no inline or eval scripts are permitted. Data images support local image use, and the storage origin allows signed image previews and uploads. The explicit WebSocket source accounts for browser differences in interpreting `self`. LiveKit's secure WebSocket and HTTPS counterparts allow its signaling and HTTP endpoints. Blob media and workers accommodate media clients; they have not yet been validated with a real LiveKit session under the policy. Only blob frames are permitted for PDF previews (ADR 0019); framing the app, plugins and base-URL changes are denied, while forms remain same-origin.
 
 Caddy also adds `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, and a Permissions Policy allowing camera, microphone and display capture only to this origin while denying geolocation, payment and USB. Microphone is required for voice; camera and display capture are reserved for possible future video/screen sharing. HSTS is `max-age=31536000`, without subdomains or preload; it is set at the site level, including a site deliberately configured for HTTP. Browsers ignore HSTS received over HTTP. `/`, `/index.html` and `/sw.js` receive `Cache-Control: no-cache` so updates are revalidated.
 

@@ -41,5 +41,6 @@ Statuses: `Proposed`, `Accepted`, `Superseded by NNNN`, `Rejected`.
 | [0016](0016-incoming-webhooks-and-webhook-authored-messages.md) | Incoming webhooks and webhook-authored messages | Accepted |
 | [0017](0017-security-headers-and-content-security-policy.md) | Security headers and Content Security Policy | Accepted |
 | [0018](0018-threads.md) | Channel message threads | Accepted |
+| [0019](0019-document-previews.md) | Text and PDF attachment previews | Accepted |
 
 ADRs 0001 to 0008 were written on 2026-11-14, after the decisions had been made in earlier work; their dates reflect when they were recorded, not when the choice was first discussed.

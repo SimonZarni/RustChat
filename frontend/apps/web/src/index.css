@@ -891,3 +891,10 @@ button.sidebar-search:hover { background: var(--subtle); }
 .threads-inbox-list button { width: 100%; display: grid; gap: 5px; text-align: left; padding: 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
 .threads-inbox-list button:hover { background: var(--subtle); }
 .threads-inbox-list small { color: var(--muted); }
+
+.document-preview-dialog { width: min(900px, calc(100vw - 32px)); max-height: 90vh; overflow: auto; }
+.document-preview-dialog iframe { display: block; width: 100%; height: min(70vh, 700px); border: 1px solid var(--line); }
+.document-preview-text { max-height: 65vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--surface); color: var(--ink); }
+.attachment-error { flex-basis: 100%; color: var(--danger, #b12626); font-size: 12px; }
+
+.attachment-download-status { flex-basis: 100%; color: var(--muted); font-size: 12px; }

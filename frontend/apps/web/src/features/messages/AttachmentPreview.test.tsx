@@ -27,11 +27,11 @@ describe('AttachmentPreview', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/attachments/attachment-1/preview')
   })
 
-  it('renders nothing when the server refuses the preview', async () => {
+  it('explains when the server refuses the preview', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: 'UNSUPPORTED_ATTACHMENT_TYPE' } }), { status: 415 }))
     vi.stubGlobal('fetch', fetchMock)
-    const { container } = render(<AttachmentPreview attachment={attachment('image/png')} />)
-    await waitFor(() => expect(container).toBeEmptyDOMElement())
+    render(<AttachmentPreview attachment={attachment('image/png')} />)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Image preview unavailable'))
     expect(screen.queryByRole('img')).toBeNull()
   })
 })

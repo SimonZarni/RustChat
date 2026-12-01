@@ -18,6 +18,7 @@ for entry in 'html:/' 'deep:/rustchat-header-check' 'worker:/sw.js' 'api:/api/v1
 done
 grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$tmp/html.clean"
 grep -qi "^content-security-policy:.*object-src 'none'" "$tmp/html.clean"
+grep -qi "^content-security-policy:.*frame-src blob:" "$tmp/html.clean"
 grep -qi "^content-security-policy:.*base-uri 'none'" "$tmp/html.clean"
 policy=$(grep -i '^content-security-policy:' "$tmp/html.clean")
 scripts=$(printf '%s\n' "$policy" | tr ';' '\n' | grep -i 'script-src ')

@@ -4,6 +4,7 @@ script=$(CDPATH= cd -- "$(dirname "$0")/../frontend/deployment" && pwd)/caddy-en
 policy() { sh "$script" printenv RUSTCHAT_CSP; }
 unset RUSTCHAT_LIVEKIT_URL RUSTCHAT_S3_ENDPOINT
 plain=$(policy)
+case "$plain" in *"frame-src blob:; frame-ancestors 'none'; object-src 'none'"*) ;; *) echo 'Missing restricted PDF preview frame policy' >&2; exit 1 ;; esac
 case "$plain" in *'https://'*|*'wss://'*'https://'* ) echo 'Unexpected configured origin' >&2; exit 1 ;; esac
 export RUSTCHAT_LIVEKIT_URL='wss://voice.example.test:7880'
 export RUSTCHAT_S3_ENDPOINT='https://objects.example.test/storage'

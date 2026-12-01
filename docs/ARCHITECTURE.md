@@ -1,6 +1,6 @@
 # RustChat Architecture
 
-Production security headers and CSP ownership are described in [ADR 0017](adr/0017-security-headers-and-content-security-policy.md). Threads in community text channels are described in [ADR 0018](adr/0018-threads.md).
+Production security headers and CSP ownership are described in [ADR 0017](adr/0017-security-headers-and-content-security-policy.md). Threads are described in [ADR 0018](adr/0018-threads.md), and text/PDF previews in [ADR 0019](adr/0019-document-previews.md).
 
 ## 1. Purpose and status
 

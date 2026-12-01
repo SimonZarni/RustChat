@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { initial, shortId } from '../../lib/ids'
 import { timeLabel } from '../../lib/format'
-import { api } from '../../lib/api'
+import { api, errorMessage } from '../../lib/api'
+import { DocumentPreview } from './DocumentPreview'
 import type { Message, MessageReaction, User } from '../../types'
 import { renderMessageContent } from './markdown'
 import { MessageActions } from './MessageActions'
@@ -60,6 +61,8 @@ export function MessageList({
 }: Props) {
   const dialogs = useDialogs()
   const [reportStatus, setReportStatus] = useState('')
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({})
+  const [downloadRequested, setDownloadRequested] = useState<Record<string, boolean>>({})
   async function report(message: Message) {
     const reason = await dialogs.prompt({ title: 'Report message', label: 'Why are you reporting this message?', multiline: true, maxLength: 1000, confirmLabel: 'Submit report' })
     if (!reason?.trim() || !communityId) return
@@ -84,15 +87,20 @@ export function MessageList({
   ].sort((a, b) => a.at.localeCompare(b.at))
 
   async function downloadAttachment(attachmentId: string) {
+    setDownloadErrors((current) => ({ ...current, [attachmentId]: '' }))
+    setDownloadRequested((current) => ({ ...current, [attachmentId]: false }))
     try {
       const result = await api<{ download_url: string }>(`/api/v1/attachments/${attachmentId}/download`)
+      const destination = new URL(result.download_url)
+      if (!['https:', 'http:'].includes(destination.protocol)) throw new Error('Invalid download link')
       const link = document.createElement('a')
-      link.href = result.download_url
+      link.href = destination.href
       link.rel = 'noopener'
       document.body.append(link)
       link.click()
       link.remove()
-    } catch { /* The API error is also surfaced by the next conversation refresh. */ }
+      setDownloadRequested((current) => ({ ...current, [attachmentId]: true }))
+    } catch (cause) { setDownloadErrors((current) => ({ ...current, [attachmentId]: `${errorMessage(cause, 'Could not start download')}. Try again.` })) }
   }
 
   // Keep the viewport anchored when older messages are prepended; otherwise follow new messages.
@@ -178,7 +186,10 @@ export function MessageList({
                       {isPreviewable(attachment) && <AttachmentPreview attachment={attachment} />}
                       <span className="attachment-file-mark" aria-hidden="true">↗</span>
                       <span><strong>{attachment.file_name}</strong><small>{attachment.media_type} · {(attachment.byte_size / 1024 / 1024).toFixed(1)} MB</small></span>
+                      {(attachment.media_type === 'text/plain' || attachment.media_type === 'application/pdf') && <DocumentPreview attachment={attachment} />}
                       <button type="button" onClick={() => void downloadAttachment(attachment.id)} aria-label={`Download ${attachment.file_name}`}>Download</button>
+                      {downloadErrors[attachment.id] && <span className="attachment-error" role="alert">{downloadErrors[attachment.id]}</span>}
+                      {downloadRequested[attachment.id] && <span className="attachment-download-status" role="status">Download requested. Check your browser downloads for progress or errors.</span>}
                     </li>)}
                   </ul>}
                   {!message.deleted_at && <ReactionChips message={message} reactions={reactions[message.id]} pending={pendingReactions} onToggle={onToggleReaction} />}

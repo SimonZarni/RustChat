@@ -37,6 +37,6 @@ if [ -n "${RUSTCHAT_S3_ENDPOINT:-}" ]; then
     connect="$connect $storage"
     images="$images $storage"
 fi
-export RUSTCHAT_CSP="default-src 'none'; script-src 'self'; style-src 'self'; img-src $images; font-src 'self'; connect-src $connect; media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+export RUSTCHAT_CSP="default-src 'none'; script-src 'self'; style-src 'self'; img-src $images; font-src 'self'; connect-src $connect; media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; frame-src blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
 
 exec "$@"

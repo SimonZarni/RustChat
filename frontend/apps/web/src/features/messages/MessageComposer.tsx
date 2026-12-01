@@ -45,6 +45,7 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
   const [uploads, setUploads] = useState<{ localId: string; attachmentId?: string; name: string; size: number; progress: number; status: 'uploading' | 'ready' | 'failed'; error?: string }[]>([])
   const xhrs = useRef(new Map<string, XMLHttpRequest>())
   const attachmentIds = useRef(new Map<string, string>())
+  const activeUploads = useRef(new Set<string>())
   const typingCallback = useRef(onTyping)
   typingCallback.current = onTyping
 
@@ -100,19 +101,27 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
 
   useEffect(() => () => {
     typingCallback.current(false)
+    activeUploads.current.clear()
     for (const xhr of xhrs.current.values()) xhr.abort()
     for (const id of attachmentIds.current.values()) void api(`/api/v1/attachments/${id}`, { method: 'DELETE' }).catch(() => {})
   }, [])
 
   async function uploadFile(file: File) {
     const localId = crypto.randomUUID()
+    activeUploads.current.add(localId)
     setUploads((current) => [...current, { localId, name: file.name, size: file.size, progress: 0, status: 'uploading' }])
+    let stage = 'starting the upload'
     try {
       const reservation = await api<{ attachment_id: string; upload_url: string; required_content_type: string }>(`/api/v1/conversations/${conversationId}/attachments`, {
         method: 'POST', body: JSON.stringify({ file_name: file.name, content_type: file.type || 'application/octet-stream', byte_size: file.size }),
       })
+      if (!activeUploads.current.has(localId)) {
+        void api(`/api/v1/attachments/${reservation.attachment_id}`, { method: 'DELETE' }).catch(() => {})
+        return
+      }
       attachmentIds.current.set(localId, reservation.attachment_id)
       setUploads((current) => current.map((item) => item.localId === localId ? { ...item, attachmentId: reservation.attachment_id } : item))
+      stage = 'sending the file to storage'
       await new Promise<void>((resolve, reject) => {
         const xhr = new XMLHttpRequest()
         xhrs.current.set(localId, xhr)
@@ -127,15 +136,20 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
         xhr.send(file)
       })
       xhrs.current.delete(localId)
+      if (!activeUploads.current.has(localId)) return
+      stage = 'verifying the uploaded file'
       await api(`/api/v1/attachments/${reservation.attachment_id}/complete`, { method: 'POST' })
+      if (!activeUploads.current.has(localId)) return
       setUploads((current) => current.map((item) => item.localId === localId ? { ...item, status: 'ready', progress: 100 } : item))
     } catch (cause) {
       xhrs.current.delete(localId)
-      setUploads((current) => current.some((item) => item.localId === localId) ? current.map((item) => item.localId === localId ? { ...item, status: 'failed', error: errorMessage(cause, 'Upload failed') } : item) : current)
+      if (!activeUploads.current.has(localId)) return
+      setUploads((current) => current.some((item) => item.localId === localId) ? current.map((item) => item.localId === localId ? { ...item, status: 'failed', error: `Problem ${stage}: ${errorMessage(cause, 'Upload failed')}. Remove the file and try again.` } : item) : current)
     }
   }
 
   function cancelUpload(localId: string) {
+    activeUploads.current.delete(localId)
     xhrs.current.get(localId)?.abort()
     xhrs.current.delete(localId)
     const id = attachmentIds.current.get(localId)
@@ -203,7 +217,7 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
     setDraft('')
     try {
       await onSend(content, ready.map((item) => item.attachmentId!))
-      for (const item of ready) attachmentIds.current.delete(item.localId)
+      for (const item of ready) { attachmentIds.current.delete(item.localId); activeUploads.current.delete(item.localId) }
       setUploads((current) => current.filter((item) => item.status !== 'ready'))
       writeDraft(key, '')
     } catch {
@@ -223,7 +237,7 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
       {uploads.length > 0 && <ul className="attachment-staging" aria-label="Attachments being prepared">
         {uploads.map((item) => <li key={item.localId}>
           <span className="attachment-file-mark" aria-hidden="true">↗</span>
-          <span className="attachment-file-copy"><strong>{item.name}</strong><small>{(item.size / 1024 / 1024).toFixed(1)} MB · {item.status === 'ready' ? 'Ready' : item.status === 'failed' ? item.error : `Uploading ${item.progress}%`}</small>
+          <span className="attachment-file-copy"><strong>{item.name}</strong><small role={item.status === 'failed' ? 'alert' : undefined}>{(item.size / 1024 / 1024).toFixed(1)} MB · {item.status === 'ready' ? 'Ready' : item.status === 'failed' ? item.error : `Uploading ${item.progress}%`}</small>
             {item.status === 'uploading' && <progress value={item.progress} max="100" aria-label={`Uploading ${item.name}`} />}
           </span>
           <button type="button" className="attachment-cancel" onClick={() => cancelUpload(item.localId)} aria-label={`Remove ${item.name}`}>×</button>

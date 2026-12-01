@@ -133,3 +133,29 @@ describe('dropping files', () => {
     expect(dataEvent('dragenter', window, { types: ['Files'] }).defaultPrevented).toBe(false)
   })
 })
+
+
+it('explains upload reservation failures and offers a recovery action', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'Storage unavailable' } }), { status: 503 })))
+  const box = setup()
+  dataEvent('paste', box, { files: [file('photo.png', 'image/png')] })
+  expect(await screen.findByRole('alert')).toHaveTextContent('Problem starting the upload: Storage unavailable')
+  expect(screen.getByRole('alert')).toHaveTextContent('Remove the file and try again')
+  expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Remove photo.png' }))
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+
+it('cleans up a reservation that arrives after the user removes the file', async () => {
+  let completeReservation: ((response: Response) => void) | undefined
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method === 'DELETE' ? new Response(null, { status: 204 }) : await new Promise<Response>((resolve) => { completeReservation = resolve }))
+  vi.stubGlobal('fetch', fetchMock)
+  const box = setup()
+  dataEvent('paste', box, { files: [file('photo.png', 'image/png')] })
+  await waitFor(() => expect(completeReservation).toBeDefined())
+  fireEvent.click(screen.getByRole('button', { name: 'Remove photo.png' }))
+  await act(async () => { completeReservation?.(new Response(JSON.stringify({ attachment_id: 'late', upload_url: 'https://objects.test/file', required_content_type: 'application/octet-stream' }), { status: 200 })) })
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/attachments/late', expect.objectContaining({ method: 'DELETE' })))
+  expect(FakeXhr.puts).toEqual([])
+})

@@ -39,8 +39,7 @@ export function AttachmentPreview({ attachment }: { attachment: MessageAttachmen
     return () => { cancelled = true }
   }, [visible, attachment.id])
 
-  // A failed preview simply leaves the regular file row and Download button.
-  if (failed) return null
+  if (failed) return <span className="attachment-error" role="status">Image preview unavailable. Download the file to view it.</span>
   return (
     <div ref={box} className="attachment-preview" data-loaded={url ? 'true' : 'false'}>
       {url && <img src={url} alt={attachment.file_name} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />}

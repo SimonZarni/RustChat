@@ -10,7 +10,7 @@ const root = (replyCount: number, lastReplyAt: string | null = '2026-11-28T10:05
 })
 
 beforeEach(() => { Element.prototype.scrollIntoView = vi.fn() })
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 function list(messages: Message[], extra: { onThread?: (message: Message) => void; threadUnread?: Record<string, number> } = {}) {
   return (
@@ -50,4 +50,25 @@ it('offers no thread link where threads are not supported', () => {
   render(list([root(3)]))
   expect(screen.queryByRole('button', { name: /3 replies/ })).not.toBeInTheDocument()
   expect(screen.getByText('Should we ship Friday?')).toBeInTheDocument()
+})
+
+
+it('shows a useful error when a download cannot be started', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { message: 'File unavailable' } }), { status: 404 })))
+  const message = { ...root(0), attachments: [{ id: 'file-1', message_id: 'root', file_name: 'notes.txt', media_type: 'text/plain', byte_size: 12, created_at: '' }] }
+  render(list([message]))
+  fireEvent.click(screen.getByRole('button', { name: 'Download notes.txt' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('File unavailable')
+  expect(screen.getByRole('alert')).toHaveTextContent('Try again')
+})
+
+
+it('explains where to find the download progress after a link is issued', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ download_url: 'https://storage.test/file' }), { status: 200 })))
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const message = { ...root(0), attachments: [{ id: 'file-1', message_id: 'root', file_name: 'notes.txt', media_type: 'text/plain', byte_size: 12, created_at: '' }] }
+  render(list([message]))
+  fireEvent.click(screen.getByRole('button', { name: 'Download notes.txt' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('Check your browser downloads')
+  expect(click).toHaveBeenCalledOnce()
 })
