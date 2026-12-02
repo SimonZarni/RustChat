@@ -3,6 +3,32 @@ rule_files:
 evaluation_interval: 15s
 tests:
   - interval: 15s
+    input_series:
+      - series: 'rustchat_storage_configured{job="rustchat",instance="server:8080"}'
+        values: '0+0x12'
+      - series: 'rustchat_storage_ready{job="rustchat",instance="server:8080"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 150s
+        alertname: RustChatStorageUnavailable
+        exp_alerts: []
+  - interval: 15s
+    input_series:
+      - series: 'rustchat_storage_configured{job="rustchat",instance="server:8080"}'
+        values: '1+0x12'
+      - series: 'rustchat_storage_ready{job="rustchat",instance="server:8080"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 150s
+        alertname: RustChatStorageUnavailable
+        exp_alerts:
+          - exp_labels:
+              job: rustchat
+              instance: server:8080
+              severity: warning
+            exp_annotations:
+              summary: RustChat cannot access its configured attachment bucket
+  - interval: 15s
     input_series: []
     alert_rule_test:
       - eval_time: 90s

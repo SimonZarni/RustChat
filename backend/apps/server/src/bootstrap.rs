@@ -201,16 +201,29 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }),
         None => state,
     };
-    let attachment_service = config.object_storage.as_ref().map(|storage| {
+    let storage_client = config.object_storage.as_ref().map(|storage| {
+        Arc::new(S3AttachmentStorage::new(
+            &storage.endpoint,
+            &storage.region,
+            &storage.access_key,
+            &storage.secret_key,
+            &storage.bucket,
+        ))
+    });
+    let state = match storage_client.as_ref() {
+        Some(storage) => state.with_storage_probe({
+            let storage = storage.clone();
+            move || {
+                let storage = storage.clone();
+                async move { storage.bucket_ready().await }
+            }
+        }),
+        None => state,
+    };
+    let attachment_service = storage_client.as_ref().map(|storage| {
         let service = AttachmentService::new(
             Arc::new(PgAttachmentRepository::new(pool.clone())),
-            Arc::new(S3AttachmentStorage::new(
-                &storage.endpoint,
-                &storage.region,
-                &storage.access_key,
-                &storage.secret_key,
-                &storage.bucket,
-            )),
+            storage.clone(),
             AttachmentConfig {
                 max_file_bytes: config.attachment_max_file_bytes,
                 quota_bytes: config.attachment_quota_bytes,

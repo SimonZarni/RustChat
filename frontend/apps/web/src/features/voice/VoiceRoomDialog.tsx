@@ -3,6 +3,7 @@ import { Participant, Room, RoomEvent, Track } from 'livekit-client'
 import { Dialog } from '../../components/Dialog'
 import { api, errorMessage } from '../../lib/api'
 import type { VoiceInvitation } from './useVoiceCalls'
+import { microphoneError, voiceConnectionError } from './voiceErrors'
 
 type VoiceToken = { url: string; token: string; expires_at: number }
 export type VoiceTarget = { title: string; tokenPath: string; autoJoin?: boolean; callId?: string }
@@ -41,8 +42,8 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
       track.detach().forEach((element) => element.remove())
     }
     const onReconnecting = () => setConnectionStatus('Reconnecting…')
-    const onReconnected = () => { setConnectionStatus('Connected'); setConnectionQuality(String(room.localParticipant.connectionQuality)) }
-    const onDisconnected = () => setConnectionStatus('Disconnected')
+    const onReconnected = () => { setConnectionStatus('Connected'); setConnectionError(''); setConnectionQuality(String(room.localParticipant.connectionQuality)) }
+    const onDisconnected = () => { setConnectionStatus('Disconnected'); setConnectionError('Disconnected from voice. Leave voice and join again to retry.') }
     const onQualityChanged = (_quality: unknown, participant: Participant) => {
       if (participant === room.localParticipant) setConnectionQuality(String(participant.connectionQuality))
     }
@@ -76,11 +77,14 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
     setConnecting(true)
     setConnectionError('')
     let nextRoom: Room | null = null
+    let duringConnection = false
     try {
       const credentials = await api<VoiceToken>(target.tokenPath, { method: 'POST' })
       if (!mounted.current) return
       nextRoom = new Room({ adaptiveStream: true, dynacast: true })
+      duringConnection = true
       await nextRoom.connect(credentials.url, credentials.token)
+      duringConnection = false
       if (!mounted.current) { nextRoom.disconnect(); return }
       setRoom(nextRoom)
       setConnectionStatus('Connected')
@@ -96,7 +100,7 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
     } catch (cause) {
       nextRoom?.disconnect()
       if (!mounted.current) return
-      const message = errorMessage(cause, 'Could not join voice')
+      const message = voiceConnectionError(cause, duringConnection)
       setConnectionError(message)
       onError(message)
     } finally { if (mounted.current) setConnecting(false) }
@@ -120,11 +124,14 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
     try {
       await room.localParticipant.setMicrophoneEnabled(muted)
       setMuted(!muted)
-      const inputs = await navigator.mediaDevices.enumerateDevices()
-      setDevices(inputs.filter((device) => device.kind === 'audioinput'))
-      setOutputs(inputs.filter((device) => device.kind === 'audiooutput'))
-      setActiveDevice(room.getActiveDevice('audioinput') ?? '')
-    } catch (cause) { setConnectionError(errorMessage(cause, 'Could not change microphone state')) }
+      setConnectionError('')
+      try {
+        const inputs = await navigator.mediaDevices.enumerateDevices()
+        setDevices(inputs.filter((device) => device.kind === 'audioinput'))
+        setOutputs(inputs.filter((device) => device.kind === 'audiooutput'))
+        setActiveDevice(room.getActiveDevice('audioinput') ?? '')
+      } catch { /* A device-list failure does not undo a successful mute change. */ }
+    } catch (cause) { setConnectionError(microphoneError(cause)) }
   }
 
   async function chooseOutput(deviceId: string) {
@@ -145,7 +152,8 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
     try {
       await room.localParticipant.setMicrophoneEnabled(pressed)
       setMuted(!pressed)
-    } catch (cause) { setConnectionError(errorMessage(cause, 'Could not enable push to talk')) }
+      setConnectionError('')
+    } catch (cause) { setConnectionError(microphoneError(cause)) }
   }
 
   async function chooseDevice(deviceId: string) {
@@ -153,7 +161,8 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
     try {
       await room.switchActiveDevice('audioinput', deviceId)
       setActiveDevice(deviceId)
-    } catch (cause) { setConnectionError(errorMessage(cause, 'Could not select microphone')) }
+      setConnectionError('')
+    } catch (cause) { setConnectionError(microphoneError(cause)) }
   }
 
   function close() {

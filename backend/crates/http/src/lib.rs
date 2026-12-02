@@ -73,6 +73,8 @@ impl HttpConfig {
     }
 }
 
+type ReadinessProbe = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) auth: Arc<AuthService>,
@@ -98,7 +100,8 @@ pub struct AppState {
     /// Signals every WebSocket to reconnect and resynchronize (events may have been missed).
     pub(crate) resync_events: broadcast::Sender<()>,
     pub(crate) config: Arc<HttpConfig>,
-    readiness_probe: Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>,
+    readiness_probe: ReadinessProbe,
+    storage_probe: Option<ReadinessProbe>,
     metrics: Arc<HttpMetrics>,
 }
 
@@ -145,6 +148,7 @@ impl AppState {
             resync_events: broadcast::channel(16).0,
             config: Arc::new(config),
             readiness_probe: Arc::new(|| Box::pin(async { true })),
+            storage_probe: None,
             metrics: Arc::new(HttpMetrics::default()),
         }
     }
@@ -277,6 +281,15 @@ impl AppState {
         Fut: Future<Output = bool> + Send + 'static,
     {
         self.readiness_probe = Arc::new(move || Box::pin(probe()));
+        self
+    }
+
+    pub fn with_storage_probe<F, Fut>(mut self, probe: F) -> Self
+    where
+        F: Fn() -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = bool> + Send + 'static,
+    {
+        self.storage_probe = Some(Arc::new(move || Box::pin(probe())));
         self
     }
 }
@@ -789,6 +802,9 @@ async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
     }
     let database_ready = u8::from((state.readiness_probe)().await);
     body.push_str(&format!("# HELP rustchat_database_ready Whether the database readiness probe succeeds.\n# TYPE rustchat_database_ready gauge\nrustchat_database_ready {database_ready}\n"));
+    let storage_ready =
+        measure_storage(&state.storage_probe, std::time::Duration::from_secs(3)).await;
+    append_storage_metrics(&mut body, storage_ready);
     (
         [(
             header::CONTENT_TYPE,
@@ -796,6 +812,32 @@ async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
         )],
         body,
     )
+}
+
+async fn measure_storage(
+    probe: &Option<ReadinessProbe>,
+    deadline: std::time::Duration,
+) -> Option<bool> {
+    match probe {
+        Some(probe) => Some(
+            tokio::time::timeout(deadline, probe())
+                .await
+                .unwrap_or(false),
+        ),
+        None => None,
+    }
+}
+
+fn append_storage_metrics(body: &mut String, ready: Option<bool>) {
+    body.push_str("# HELP rustchat_storage_configured Whether attachment storage is configured.\n# TYPE rustchat_storage_configured gauge\n");
+    body.push_str(&format!(
+        "rustchat_storage_configured {}\n",
+        u8::from(ready.is_some())
+    ));
+    if let Some(ready) = ready {
+        body.push_str("# HELP rustchat_storage_ready Whether the authenticated bucket probe succeeds.\n# TYPE rustchat_storage_ready gauge\n");
+        body.push_str(&format!("rustchat_storage_ready {}\n", u8::from(ready)));
+    }
 }
 
 /// CSRF defence for cookie-authenticated, state-changing requests: browsers
@@ -861,5 +903,32 @@ mod security_header_tests {
         );
         let response = security_headers(response).await;
         assert_eq!(response.headers()[header::REFERRER_POLICY], "same-origin");
+    }
+
+    #[test]
+    fn storage_metrics_distinguish_disabled_healthy_and_unhealthy() {
+        let mut text = String::new();
+        append_storage_metrics(&mut text, None);
+        assert!(text.contains("rustchat_storage_configured 0\n"));
+        assert!(!text.contains("rustchat_storage_ready"));
+        for (ready, value) in [(true, 1), (false, 0)] {
+            let mut text = String::new();
+            append_storage_metrics(&mut text, Some(ready));
+            assert!(text.contains("rustchat_storage_configured 1\n"));
+            assert!(text.contains(&format!("rustchat_storage_ready {value}\n")));
+        }
+    }
+
+    #[tokio::test]
+    async fn storage_probe_is_bounded_and_disabled_storage_is_absent() {
+        assert_eq!(
+            measure_storage(&None, std::time::Duration::from_millis(5)).await,
+            None
+        );
+        let hanging: ReadinessProbe = Arc::new(|| Box::pin(std::future::pending()));
+        assert_eq!(
+            measure_storage(&Some(hanging), std::time::Duration::from_millis(5)).await,
+            Some(false)
+        );
     }
 }
