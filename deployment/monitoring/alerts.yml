@@ -92,6 +92,27 @@ groups:
           severity: warning
         annotations:
           summary: Last full snapshot is more than 26 hours old
+      - alert: RustChatBackupVerificationFailed
+        expr: rustchat_backup_verification_last_attempt_success == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: The latest scratch restore verification failed
+      - alert: RustChatBackupVerificationMissing
+        expr: absent(rustchat_backup_verification_last_success_timestamp_seconds)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: No successful scratch restore verification has been recorded
+      - alert: RustChatBackupVerificationStale
+        expr: time() - rustchat_backup_verification_last_success_timestamp_seconds > 604800
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The last scratch restore verification is more than seven days old
       - alert: RustChatNodeExporterUnavailable
         expr: up{job="node"} == 0
         for: 2m

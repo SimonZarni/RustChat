@@ -1,5 +1,11 @@
 type ApiError = { error?: { message?: string; code?: string } }
 
+export class ApiRequestError extends Error {
+  readonly status: number
+  readonly code?: string
+  constructor(message: string, status: number, code?: string) { super(message); this.name = 'ApiRequestError'; this.status = status; this.code = code }
+}
+
 /** Calls the RustChat API with the session cookie; throws an Error carrying the server's message. */
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -9,7 +15,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   })
   if (response.status === 204) return undefined as T
   const data = await response.json().catch(() => ({})) as T & ApiError
-  if (!response.ok) throw new Error(data.error?.message ?? data.error?.code ?? `Request failed (${response.status})`)
+  if (!response.ok) throw new ApiRequestError(data.error?.message ?? data.error?.code ?? `Request failed (${response.status})`, response.status, data.error?.code)
   return data
 }
 

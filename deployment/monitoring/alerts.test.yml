@@ -2,6 +2,44 @@ rule_files:
   - alerts.yml
 evaluation_interval: 15s
 tests:
+  - interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: RustChatBackupVerificationMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: No successful scratch restore verification has been recorded
+  - interval: 15s
+    input_series:
+      - series: 'rustchat_backup_verification_last_attempt_success{job="node",instance="node-exporter:9100"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: RustChatBackupVerificationFailed
+        exp_alerts:
+          - exp_labels:
+              job: node
+              instance: node-exporter:9100
+              severity: critical
+            exp_annotations:
+              summary: The latest scratch restore verification failed
+  - interval: 1m
+    input_series:
+      - series: 'rustchat_backup_verification_last_success_timestamp_seconds{job="node",instance="node-exporter:9100"}'
+        values: '1+0x12000'
+    alert_rule_test:
+      - eval_time: 170h
+        alertname: RustChatBackupVerificationStale
+        exp_alerts:
+          - exp_labels:
+              job: node
+              instance: node-exporter:9100
+              severity: warning
+            exp_annotations:
+              summary: The last scratch restore verification is more than seven days old
   - interval: 15s
     input_series:
       - series: 'rustchat_storage_configured{job="rustchat",instance="server:8080"}'

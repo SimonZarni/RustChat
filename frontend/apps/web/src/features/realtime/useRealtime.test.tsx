@@ -4,7 +4,7 @@ import { useRealtime } from './useRealtime'
 import type { CommunityState } from '../communities/useCommunities'
 import type { ConversationState } from '../messages/useConversation'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 it('subscribes to direct conversations for presence and clears typing when changing chats', async () => {
   class Socket {
@@ -110,4 +110,35 @@ it('refreshes the conversation list on activity without creating notifications',
   act(() => Socket.latest.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'conversation.activity', payload: { kind: 'conversation_activity' } }) })))
   expect(onConversationActivity).toHaveBeenCalledTimes(1)
   expect(onNotification).not.toHaveBeenCalled()
+})
+
+it('refreshes notifications and voice invitations after reconnect', async () => {
+  vi.useFakeTimers()
+  class Socket {
+    static OPEN = 1
+    static instances: Socket[] = []
+    readyState = 1
+    onopen: (() => void) | null = null
+    onclose: (() => void) | null = null
+    onmessage: ((event: MessageEvent) => void) | null = null
+    onerror: (() => void) | null = null
+    constructor() { Socket.instances.push(this) }
+    send() {}
+    close() { this.onclose?.() }
+  }
+  vi.stubGlobal('WebSocket', Socket)
+  const conversation = { activeIdRef: { current: null }, resync: vi.fn(async () => {}) } as unknown as ConversationState
+  const communities = { selectedCommunityIdRef: { current: null }, loadCommunities: vi.fn(async () => {}) } as unknown as CommunityState
+  const user = { id: 'me', username: 'me', created_at: '2026-01-01T00:00:00Z' }
+  const onNotification = vi.fn()
+  const onVoiceCall = vi.fn()
+  const socketRef = { current: null }
+  renderHook(() => useRealtime({ user, activeId: null, socketRef, conversation, communities, onNotification, onVoiceCall }))
+  await act(async () => { await Socket.instances[0]!.onopen?.() })
+  expect(onVoiceCall).toHaveBeenCalledTimes(1)
+  act(() => Socket.instances[0]!.onclose?.())
+  act(() => vi.advanceTimersByTime(800))
+  await act(async () => { await Socket.instances[1]!.onopen?.() })
+  expect(onVoiceCall).toHaveBeenCalledTimes(2)
+  expect(onNotification).toHaveBeenCalledTimes(1)
 })

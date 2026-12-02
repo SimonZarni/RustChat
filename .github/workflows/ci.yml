@@ -214,11 +214,14 @@ jobs:
         run: |
           sh deployment/backup.sh backups
           test -s deployment/monitoring/textfile/rustchat_backup_database.prom
-          sh deployment/verify-backup.sh backups/*.dump
+          sh deployment/verify-backup-monitored.sh backups/*.dump
+          grep -q 'rustchat_backup_verification_last_attempt_success 1' deployment/monitoring/textfile/rustchat_backup_verification.prom
+          test -s deployment/monitoring/textfile/rustchat_backup_verified.prom
       - name: A damaged backup must be rejected
         run: |
           head -c 3000 backups/*.dump > backups/damaged.dump
-          if sh deployment/verify-backup.sh backups/damaged.dump; then
+          if sh deployment/verify-backup-monitored.sh backups/damaged.dump; then
             echo "::error::a damaged backup was reported as good"
             exit 1
           fi
+          grep -q 'rustchat_backup_verification_last_attempt_success 0' deployment/monitoring/textfile/rustchat_backup_verification.prom
