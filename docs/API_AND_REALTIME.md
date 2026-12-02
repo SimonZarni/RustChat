@@ -344,6 +344,7 @@ Event types are stable, namespaced and versioned (all are version 1 today). Impl
 | `presence.updated` | users sharing a conversation, subject to `presence_visible` | `user_id`, `online` |
 | `channels.updated`, `members.updated` | community members; invalidation only | `community_id` |
 | `notification.created` | named recipient only | `kind`; event ID is a source reference; no message content |
+| `conversation.activity` | current private-conversation members | Content-free list-refresh hint; no conversation ID, push, or persistent notification |
 
 Control replies to client commands are not versioned events: `{"type":"subscribed"|"unsubscribed","conversation_id":"..."}`, `typing_ack` (conversation_id), `delivery_ack` (conversation_id, sequence) and `{"type":"error","conversation_id":<id or null>,"code":"..."}`. Error codes are `BAD_REQUEST` (malformed or unknown command), `NOT_FOUND` (no access to the conversation), `SUBSCRIPTION_LIMIT` (more than 100 subscriptions) and `INVALID_DELIVERY_CURSOR`.
 
@@ -444,7 +445,7 @@ Each entry also carries:
 - `last_message`: `{sender_id, sender_username, sequence, created_at, text, has_attachments}` for the newest message the caller may see, or `null`. `text` is whitespace-collapsed and truncated to 120 characters and is `null` for attachment-only messages; file names are never included. Deleted messages are never previewed (the preview falls back to the newest remaining message), and edited messages show their current text. Messages from a sender the caller has a block relationship with, in either direction, are skipped.
 - `unread_count`: messages from other members after the caller's read cursor, excluding the caller's own messages, deleted messages and blocked senders, capped at 100 (clients show `99+`). Deleting a message therefore lowers the count, and a deletion never changes list order because `last_activity_at` only moves forward. Single-conversation reads (`GET /conversations/{id}`, create responses) do not include these fields.
 
-Previews and counts are read from the database on each list request. The web client refreshes the list (coalesced over 800 ms) after reading or sending, on notifications, focus and reconnect, and every 30 seconds while visible, because realtime message events are only delivered for the open conversation; a group message without a mention in a conversation that is not open can therefore take up to 30 seconds to appear.
+Previews and counts are read from the database on each list request. For new top-level group messages, and edits or deletions in direct and group conversations, members receive a content-free `conversation.activity` hint without subscribing to the conversation. Thread-only replies and community channels do not generate this hint. The web client coalesces refreshes over 800 ms and also refreshes after reads, notifications, focus and reconnect and every 30 seconds while visible. Hints use the bounded cross-instance event bus and are best effort; polling and reconnect recover from missed hints. They do not create inbox items or push alerts and do not disclose message text or a conversation ID.
 
 ## 20. Message search
 

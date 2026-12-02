@@ -318,6 +318,46 @@ afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); localStor
     expect(JSON.parse(String(sendRequest?.[1]?.body))).toMatchObject({ reply_to_message_id: 'message-1', content: 'Thanks for the note.' })
   })
 
+  it('refreshes an unopened group preview and unread badge after an activity hint', async () => {
+    class FakeWebSocket {
+      static OPEN = 1
+      static latest: FakeWebSocket | null = null
+      readyState = 1
+      onopen: (() => void) | null = null
+      onclose: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((event: MessageEvent) => void) | null = null
+      constructor() { FakeWebSocket.latest = this; queueMicrotask(() => this.onopen?.()) }
+      send() {}
+      close() { this.readyState = 3; this.onclose?.() }
+    }
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    const base = { created_by: 'user-1', created_at: '2026-11-15T00:00:00Z', members: ['user-1', 'user-2'] }
+    const direct = { ...base, id: 'direct-1', kind: 'direct' }
+    const group = { ...base, id: 'group-1', kind: 'group', name: 'Study group' }
+    let changed = false
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      if (path === '/api/v1/auth/me') return new Response(JSON.stringify({ user: { id: 'user-1', username: 'alice', created_at: base.created_at } }), { status: 200 })
+      if (path === '/api/v1/auth/profile') return new Response(JSON.stringify({ profile: { id: 'user-1', username: 'alice', display_name: 'Alice', bio: '', updated_at: base.created_at } }), { status: 200 })
+      if (path === '/api/v1/conversations?limit=100') return new Response(JSON.stringify({ conversations: changed ? [{ ...group, last_activity_at: '2026-11-16T00:00:00Z', unread_count: 1, last_message: { sender_id: 'user-2', sender_username: 'bob', sequence: 1, created_at: base.created_at, text: 'Fresh group message', has_attachments: false } }, direct] : [direct, group] }), { status: 200 })
+      if (path === '/api/v1/communities') return new Response(JSON.stringify({ communities: [] }), { status: 200 })
+      if (path.endsWith('/messages?limit=50') || path.endsWith('/messages?limit=100')) return new Response(JSON.stringify({ messages: [], next_before: null }), { status: 200 })
+      if (path.endsWith('/members')) return new Response(JSON.stringify({ members: [{ id: 'user-1', username: 'alice' }, { id: 'user-2', username: 'bob' }] }), { status: 200 })
+      if (path.endsWith('/read-cursors') || path.endsWith('/delivery-cursors')) return new Response(JSON.stringify({ cursors: [] }), { status: 200 })
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<App />)
+    await screen.findByText('Study group')
+    await waitFor(() => expect(FakeWebSocket.latest?.onmessage).toBeTruthy())
+    changed = true
+    FakeWebSocket.latest!.onmessage!(new MessageEvent('message', { data: JSON.stringify({ type: 'conversation.activity', payload: { kind: 'conversation_activity' } }) }))
+    expect(await screen.findByText(/Fresh group message/, {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '1 unread message' })).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Conversations')).getAllByRole('button')[0]).toHaveTextContent('Study group')
+  })
+
   it('refreshes durable read cursors after a websocket reconnect', async () => {
     class FakeWebSocket {
       static OPEN = 1

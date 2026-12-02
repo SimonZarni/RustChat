@@ -222,6 +222,12 @@ impl AppState {
         let _ = self.notification_events.send(event);
     }
 
+    /// A list refresh hint is not a notification and must never dispatch push.
+    pub(crate) fn publish_conversation_activity(&self, event: NotificationEvent) {
+        self.share(cluster::TOPIC_NOTIFICATION, &event);
+        let _ = self.notification_events.send(event);
+    }
+
     /// Enforce per-user and unauthenticated request budgets on authenticated routes.
     pub fn with_api_rate_limiter(
         mut self,

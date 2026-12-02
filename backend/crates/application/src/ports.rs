@@ -655,6 +655,12 @@ pub trait NotificationRepository: Send + Sync {
 
 #[async_trait]
 pub trait ConversationRepository: Send + Sync {
+    async fn private_activity_members(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        group_only: bool,
+    ) -> Result<Vec<UserId>, AppError>;
     async fn create_or_get_direct(
         &self,
         caller: UserId,

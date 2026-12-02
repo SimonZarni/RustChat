@@ -83,3 +83,31 @@ it('updates a thread root and tells an open thread, but keeps thread replies out
   expect(conversation.mergeMessages).toHaveBeenCalledWith([expect.objectContaining({ id: 'r2', thread_root_id: 'root', also_in_channel: true })])
   window.removeEventListener('rustchat:thread-updated', listener)
 })
+
+it('refreshes the conversation list on activity without creating notifications', async () => {
+  class Socket {
+    static OPEN = 1
+    static latest: Socket
+    readyState = 1
+    onopen: (() => void) | null = null
+    onclose: (() => void) | null = null
+    onmessage: ((event: MessageEvent) => void) | null = null
+    onerror: (() => void) | null = null
+    constructor() { Socket.latest = this }
+    send() {}
+    close() { this.onclose?.() }
+  }
+  vi.stubGlobal('WebSocket', Socket)
+  const conversation = { activeIdRef: { current: null }, resync: vi.fn(async () => {}) } as unknown as ConversationState
+  const communities = { selectedCommunityIdRef: { current: null }, loadCommunities: vi.fn(async () => {}) } as unknown as CommunityState
+  const user = { id: 'me', username: 'me', created_at: '2026-01-01T00:00:00Z' }
+  const onNotification = vi.fn()
+  const onConversationActivity = vi.fn()
+  const socketRef = { current: null }
+  renderHook(() => useRealtime({ user, activeId: null, socketRef, conversation, communities, onNotification, onConversationActivity }))
+  await act(async () => { await Socket.latest.onopen?.() })
+  expect(onConversationActivity).not.toHaveBeenCalled()
+  act(() => Socket.latest.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'conversation.activity', payload: { kind: 'conversation_activity' } }) })))
+  expect(onConversationActivity).toHaveBeenCalledTimes(1)
+  expect(onNotification).not.toHaveBeenCalled()
+})

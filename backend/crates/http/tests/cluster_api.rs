@@ -237,6 +237,121 @@ async fn voice_invitation_hints_cross_instances_only_to_recipients(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn unopened_group_activity_refreshes_members_across_instances_without_notifications(
+    pool: PgPool,
+) {
+    let _guard = ONE_AT_A_TIME.lock().await;
+    let options = || Options {
+        cluster: Some(Uuid::now_v7()),
+        ..Options::default()
+    };
+    let first = node(pool.clone(), options());
+    let second = node(pool, options());
+    for name in ["hintalice", "hintbobby", "hintcarol", "hintoutsider"] {
+        register(&first.router, name).await;
+    }
+    let alice = sign_in_existing(&first.router, "hintalice").await;
+    let bobby = sign_in_existing(&first.router, "hintbobby").await;
+    let outsider = sign_in_existing(&first.router, "hintoutsider").await;
+    let created = call(
+        &first.router,
+        Method::POST,
+        "/api/v1/conversations",
+        Some(json!({"type":"group","usernames":["hintbobby","hintcarol"]})),
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(
+        created.status,
+        axum::http::StatusCode::CREATED,
+        "{:?}",
+        created.json
+    );
+    let id = created.json["conversation"]["id"].as_str().unwrap();
+    let muted = call(&first.router, Method::PUT, &format!("/api/v1/conversations/{id}/notification-preferences"), Some(json!({"messages_enabled":true,"mentions_enabled":true,"muted":true,"muted_until":null})), Some(&bobby)).await;
+    assert_eq!(muted.status, axum::http::StatusCode::OK, "{:?}", muted.json);
+    let url = serve(second.router.clone()).await;
+    let mut recipient = connect(&url, &bobby).await;
+    let mut stranger = connect(&url, &outsider).await;
+    let sent = call(
+        &first.router,
+        Method::POST,
+        &format!("/api/v1/conversations/{id}/messages"),
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"new group activity"})),
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(
+        sent.status,
+        axum::http::StatusCode::CREATED,
+        "{:?}",
+        sent.json
+    );
+    let hint = next_matching(&mut recipient, "private activity hint", |v| {
+        v["type"] == "conversation.activity"
+    })
+    .await;
+    assert!(hint.get("conversation_id").is_none());
+    assert!(!hint.to_string().contains("new group activity"));
+    assert!(
+        stays_quiet(&mut stranger, Duration::from_millis(500), |v| v["type"]
+            == "conversation.activity")
+        .await
+    );
+    let list = call(
+        &second.router,
+        Method::GET,
+        "/api/v1/conversations?limit=100",
+        None,
+        Some(&bobby),
+    )
+    .await;
+    let entry = list.json["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap();
+    assert_eq!(entry["last_message"]["text"], "new group activity");
+    assert_eq!(entry["unread_count"], 1);
+    let inbox = call(
+        &second.router,
+        Method::GET,
+        "/api/v1/notifications",
+        None,
+        Some(&bobby),
+    )
+    .await;
+    assert_eq!(inbox.json["unread_count"], 0);
+    let message = sent.json["message"]["id"].as_str().unwrap();
+    let edited = call(
+        &first.router,
+        Method::PATCH,
+        &format!("/api/v1/conversations/{id}/messages/{message}"),
+        Some(json!({"content":"edited"})),
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(edited.status, axum::http::StatusCode::OK);
+    next_matching(&mut recipient, "edit hint", |v| {
+        v["type"] == "conversation.activity"
+    })
+    .await;
+    let hidden = call(&first.router, Method::POST, &format!("/api/v1/conversations/{id}/messages"), Some(json!({"client_message_id":Uuid::now_v7(),"content":"thread only","thread_root_id":message})), Some(&alice)).await;
+    assert_eq!(
+        hidden.status,
+        axum::http::StatusCode::CREATED,
+        "{:?}",
+        hidden.json
+    );
+    assert!(
+        stays_quiet(&mut recipient, Duration::from_millis(500), |v| v["type"]
+            == "conversation.activity")
+        .await
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn a_message_sent_on_one_instance_reaches_a_client_on_another_exactly_once(pool: PgPool) {
     let _serial = ONE_AT_A_TIME.lock().await;
     let f = fixture(pool).await;

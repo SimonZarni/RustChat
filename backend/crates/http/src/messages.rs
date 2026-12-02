@@ -6,7 +6,7 @@ use axum::{
     http::StatusCode,
 };
 use rustchat_domain::{
-    identity::{ConversationId, MessageId},
+    identity::{ConversationId, MessageId, UserId},
     message::Message,
 };
 use serde::{Deserialize, Serialize};
@@ -633,8 +633,8 @@ pub async fn send(
         )
         && let Some(recipient) = conversation
             .members
-            .into_iter()
-            .find(|member| *member != auth.user.id)
+            .iter()
+            .find(|member| **member != auth.user.id)
     {
         state.publish_notification(crate::NotificationEvent {
             event_id: message.id.as_uuid(),
@@ -643,6 +643,7 @@ pub async fn send(
             occurred_at: message.created_at,
         });
     }
+    publish_list_change(&state, auth.user.id, &message, true).await;
     if message.thread_root_id.is_some() {
         for recipient in state
             .messages
@@ -774,6 +775,31 @@ pub struct EditMessage {
     content: String,
 }
 
+async fn publish_list_change(
+    state: &AppState,
+    actor: UserId,
+    message: &rustchat_domain::message::Message,
+    group_only: bool,
+) {
+    if message.thread_root_id.is_some() && !message.also_in_channel {
+        return;
+    }
+    if let Ok(recipients) = state
+        .conversations
+        .private_activity_members(actor, message.conversation_id, group_only)
+        .await
+    {
+        for recipient in recipients {
+            state.publish_conversation_activity(crate::NotificationEvent {
+                event_id: Uuid::now_v7(),
+                recipient_id: recipient.as_uuid(),
+                kind: "conversation_activity".to_owned(),
+                occurred_at: time::OffsetDateTime::now_utc(),
+            });
+        }
+    }
+}
+
 pub async fn edit(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,
@@ -790,6 +816,7 @@ pub async fn edit(
         )
         .await?;
     state.publish_message(&updated);
+    publish_list_change(&state, auth.user.id, &updated, false).await;
     Ok(Json(MessageEnvelope {
         message: updated.into(),
     }))
@@ -809,6 +836,7 @@ pub async fn delete(
         )
         .await?;
     state.publish_message(&deleted);
+    publish_list_change(&state, auth.user.id, &deleted, false).await;
     Ok(Json(MessageEnvelope {
         message: deleted.into(),
     }))

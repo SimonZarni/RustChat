@@ -25,6 +25,16 @@ pub struct ConversationService {
 }
 
 impl ConversationService {
+    pub async fn private_activity_members(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        group_only: bool,
+    ) -> Result<Vec<UserId>, AppError> {
+        self.conversations
+            .private_activity_members(caller, conversation, group_only)
+            .await
+    }
     pub fn new(
         users: Arc<dyn UserRepository>,
         conversations: Arc<dyn ConversationRepository>,
@@ -343,6 +353,14 @@ mod tests {
 
     #[async_trait]
     impl ConversationRepository for Conversations {
+        async fn private_activity_members(
+            &self,
+            _: UserId,
+            _: ConversationId,
+            _: bool,
+        ) -> Result<Vec<UserId>, AppError> {
+            Ok(Vec::new())
+        }
         async fn create_or_get_direct(
             &self,
             caller: UserId,

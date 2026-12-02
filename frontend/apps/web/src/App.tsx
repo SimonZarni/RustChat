@@ -122,7 +122,7 @@ function Shell() {
   }, [refreshNotifications, refreshConversations])
   const handleVoiceCall = useCallback(() => { void voiceCalls.refresh(); void voiceHistory.refresh() }, [voiceCalls.refresh, voiceHistory.refresh])
   const presenceConversationIds = useMemo(() => conversations.filter((item) => item.kind === 'direct').map((item) => item.id), [conversations])
-  const realtime = useRealtime({ user, activeId, socketRef, conversation, communities, onNotification: handleNotification, onVoiceCall: handleVoiceCall, presenceConversationIds })
+  const realtime = useRealtime({ user, activeId, socketRef, conversation, communities, onNotification: handleNotification, onConversationActivity: scheduleConversationRefresh, onVoiceCall: handleVoiceCall, presenceConversationIds })
 
   const notificationTargets = useMemo(() => [
     ...conversations.map((item) => ({ id: item.id, label: item.kind === 'direct' ? item.members.filter((memberId) => memberId !== user?.id).map((memberId) => conversation.profiles[memberId]?.username).find(Boolean) ?? 'Direct message' : item.name ?? 'Group conversation' })),

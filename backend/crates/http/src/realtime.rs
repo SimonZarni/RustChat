@@ -216,7 +216,11 @@ struct NotificationPayload {
 
 fn notification_envelope(event: &crate::NotificationEvent) -> NotificationEnvelope {
     NotificationEnvelope {
-        kind: "notification.created",
+        kind: if event.kind == "conversation_activity" {
+            "conversation.activity"
+        } else {
+            "notification.created"
+        },
         version: 1,
         event_id: event.event_id,
         occurred_at: event.occurred_at,

@@ -43,6 +43,7 @@ type Params = {
   conversation: ConversationState
   communities: CommunityState
   onNotification: () => void
+  onConversationActivity?: () => void
   onVoiceCall?: () => void
   presenceConversationIds?: string[]
 }
@@ -53,15 +54,15 @@ type Params = {
  * events into the conversation and community state. Events are only a
  * low-latency hint; the HTTP history is the source of truth.
  */
-export function useRealtime({ user, activeId, socketRef, conversation, communities, onNotification, onVoiceCall, presenceConversationIds = [] }: Params) {
+export function useRealtime({ user, activeId, socketRef, conversation, communities, onNotification, onConversationActivity, onVoiceCall, presenceConversationIds = [] }: Params) {
   const [connected, setConnected] = useState(false)
   const [presence, setPresence] = useState<Record<string, boolean>>({})
   const [typingUserId, setTypingUserId] = useState<string | null>(null)
   const typingTimers = useRef(new Map<string, number>())
   const subscribed = useRef(new Set<string>())
   // The socket effect restarts only when the signed-in user changes, so it reads the latest state through this ref.
-  const latest = useRef({ conversation, communities, userId: user?.id, onNotification, onVoiceCall })
-  useLayoutEffect(() => { latest.current = { conversation, communities, userId: user?.id, onNotification, onVoiceCall } })
+  const latest = useRef({ conversation, communities, userId: user?.id, onNotification, onConversationActivity, onVoiceCall })
+  useLayoutEffect(() => { latest.current = { conversation, communities, userId: user?.id, onNotification, onConversationActivity, onVoiceCall } })
 
   const userId = user?.id
   useEffect(() => {
@@ -91,6 +92,7 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
         })
         return
       }
+      if (data.type === 'conversation.activity') { latest.current.onConversationActivity?.(); return }
       if (data.type === 'notification.created') { if (payload?.kind === 'voice_call') latest.current.onVoiceCall?.(); else latest.current.onNotification(); return }
       if (data.type === 'thread.updated' && payload?.thread_root_id && data.conversation_id === activeConversationId) {
         void convo.refreshThreadRoot(payload.thread_root_id)

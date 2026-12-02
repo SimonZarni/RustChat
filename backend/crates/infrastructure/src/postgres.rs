@@ -2001,6 +2001,16 @@ async fn conversation_by_id(pool: &PgPool, id: Uuid) -> Result<Conversation, App
 
 #[async_trait]
 impl ConversationRepository for PgConversationRepository {
+    async fn private_activity_members(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        group_only: bool,
+    ) -> Result<Vec<UserId>, AppError> {
+        let ids: Vec<Uuid> = sqlx::query_scalar("SELECT members.user_id FROM conversation_members members JOIN conversations c ON c.id=members.conversation_id WHERE c.id=$1 AND ($3=false OR c.kind='group') AND NOT EXISTS(SELECT 1 FROM community_channels ch WHERE ch.conversation_id=c.id) AND EXISTS(SELECT 1 FROM conversation_members access WHERE access.conversation_id=c.id AND access.user_id=$2)")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(group_only).fetch_all(&self.pool).await.map_err(db_error)?;
+        Ok(ids.into_iter().map(UserId::from_uuid).collect())
+    }
     async fn create_or_get_direct(
         &self,
         caller: UserId,
