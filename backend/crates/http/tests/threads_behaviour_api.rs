@@ -1227,6 +1227,17 @@ async fn spam_controls_are_configurable_atomic_and_audited(pool: PgPool) {
         assert_eq!(retry.status, StatusCode::CREATED);
         assert_eq!(retry.json["message"]["id"], two.json["message"]["id"]);
     }
+    for _ in 0..2 {
+        let blocked = call(
+            &w.app,
+            Method::POST,
+            &first_path,
+            Some(json!({"client_message_id":Uuid::now_v7(),"content":"private blocked content"})),
+            Some(&w.alice),
+        )
+        .await;
+        assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    }
     let audit = call(
         &w.app,
         Method::GET,
@@ -1243,6 +1254,16 @@ async fn spam_controls_are_configurable_atomic_and_audited(pool: PgPool) {
             .any(|e| e["event_type"] == "spam.message_blocked")
     );
     assert!(!audit.json.to_string().contains("first"));
+    assert!(!audit.json.to_string().contains("private blocked content"));
+    assert!(
+        audit.json["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["event_type"] == "spam.message_blocked"
+                && e["details"]["count"].as_i64().unwrap_or(0) >= 2
+                && e["details"]["last_blocked_at"].is_string())
+    );
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

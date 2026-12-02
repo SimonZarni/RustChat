@@ -558,6 +558,10 @@ pub fn router(state: AppState) -> Router {
             post(communities::create_report).get(communities::list_reports),
         )
         .route(
+            "/communities/{community_id}/reports/bulk-resolve",
+            post(communities::bulk_resolve_reports),
+        )
+        .route(
             "/communities/{community_id}/reports/{report_id}/resolve",
             post(communities::resolve_report),
         )

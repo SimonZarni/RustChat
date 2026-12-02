@@ -9,6 +9,127 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn report_pages_filters_and_bulk_resolution_are_scoped_and_atomic(pool: PgPool) {
+    let app = app(pool.clone(), Options::default());
+    let owner = register(&app, "queueowner").await;
+    register(&app, "queueoutsider").await;
+    let owner_cookie = sign_in_existing(&app, "queueowner").await;
+    let outsider_cookie = sign_in_existing(&app, "queueoutsider").await;
+    let community = call(
+        &app,
+        Method::POST,
+        "/api/v1/communities",
+        Some(json!({"name":"Queue"})),
+        Some(&owner_cookie),
+    )
+    .await;
+    let community_id = community.json["community"]["id"].as_str().unwrap();
+    let community_uuid = Uuid::parse_str(community_id).unwrap();
+    let owner_uuid = Uuid::parse_str(owner.json["user"]["id"].as_str().unwrap()).unwrap();
+    sqlx::query("INSERT INTO community_reports(id,community_id,reporter_id,target_user_id,target_kind,reason,created_at) SELECT gen_random_uuid(),$1,$2,$2,CASE WHEN n%2=0 THEN 'user' ELSE 'message' END,'test',now() FROM generate_series(1,110) n")
+        .bind(community_uuid).bind(owner_uuid).execute(&pool).await.unwrap();
+    let path = format!("/api/v1/communities/{community_id}/reports");
+    let mut cursor = None;
+    let mut ids = Vec::new();
+    loop {
+        let url = match &cursor {
+            Some(c) => format!("{path}?limit=40&after={c}"),
+            None => format!("{path}?limit=40"),
+        };
+        let page = call(&app, Method::GET, &url, None, Some(&owner_cookie)).await;
+        assert_eq!(page.status, StatusCode::OK, "{:?}", page.json);
+        ids.extend(
+            page.json["reports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["id"].as_str().unwrap().to_owned()),
+        );
+        cursor = page.json["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(ids.len(), 110);
+    assert_eq!(
+        ids.iter().collect::<std::collections::HashSet<_>>().len(),
+        110
+    );
+    let filtered = call(
+        &app,
+        Method::GET,
+        &format!("{path}?kind=user&limit=100"),
+        None,
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(filtered.json["reports"].as_array().unwrap().len(), 55);
+    for query in [
+        "status=invalid",
+        "kind=invalid",
+        "after=bad",
+        "limit=0",
+        "limit=101",
+    ] {
+        assert_eq!(
+            call(
+                &app,
+                Method::GET,
+                &format!("{path}?{query}"),
+                None,
+                Some(&owner_cookie)
+            )
+            .await
+            .status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let bulk = format!("{path}/bulk-resolve");
+    let body = json!({"report_ids":[ids[0],ids[1]],"resolution":"Reviewed"});
+    assert_eq!(
+        call(
+            &app,
+            Method::POST,
+            &bulk,
+            Some(body.clone()),
+            Some(&outsider_cookie)
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(
+            &app,
+            Method::POST,
+            &bulk,
+            Some(json!({"report_ids":[ids[0],Uuid::now_v7()],"resolution":"Reviewed"})),
+            Some(&owner_cookie)
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&app, Method::POST, &bulk, Some(body), Some(&owner_cookie))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let resolved = call(
+        &app,
+        Method::GET,
+        &format!("{path}?status=resolved"),
+        None,
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(resolved.json["reports"].as_array().unwrap().len(), 2);
+    let audit_count: i64 = sqlx::query_scalar("SELECT count(*) FROM community_audit_log WHERE community_id=$1 AND event_type='report.resolved'").bind(community_uuid).fetch_one(&pool).await.unwrap();
+    assert_eq!(audit_count, 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn reports_are_scoped_and_only_managers_can_review_and_resolve(pool: PgPool) {
     let app = app(pool, Options::default());
     let owner = register(&app, "owner").await;

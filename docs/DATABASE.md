@@ -46,7 +46,7 @@ This is the original planning inventory, not the implemented schema; see **Imple
 
 ### Implemented schema
 
-The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0050_spam_edit_history.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
+The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0051_report_queue_indexes.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
 
 **`users`**
 
@@ -125,7 +125,7 @@ Messages may reference a parent message for replies. The composite foreign key b
 
 **`community_notification_preferences`** (migration `0033_community_notification_preferences.sql`) stores each member's toggles for member events and channel events. Missing rows default to enabled.
 
-**`community_reports`** (migration `0036_community_reports.sql`) stores a member's report of a user or message in a community: reporter, target user or message (each nulled if the account or message is later removed), a 1 to 1,000 character reason, and, once resolved, who resolved it, when, and a required 1 to 1,000 character note (a check keeps resolution time and note together). `community_reports_queue_idx` orders the review queue by `(community_id, created_at DESC, id DESC)`. Reports keep no snapshot of message text.
+**`community_reports`** (migrations `0036_community_reports.sql` and `0051_report_queue_indexes.sql`) stores a member's report of a user or message in a community: reporter, target user or message (each nulled if the account or message is later removed), a 1 to 1,000 character reason, and, once resolved, who resolved it, when, and a required 1 to 1,000 character note (a check keeps resolution time and note together). Partial open and resolved indexes support oldest-first cursor pagination. Reports keep no snapshot of message text. Repeated blocked spam attempts from the same member, channel and reason within one minute share an audit record with a count and last-attempt timestamp; no message contents are recorded.
 
 **`community_bans`** (migration `0037_community_bans.sql`) has one row per banned member per community: who banned them, when, an optional expiry (a check requires it to be later than the creation time) and `target_rank`, the member's highest role rank when banned, which decides who may later lift the ban.
 

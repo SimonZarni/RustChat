@@ -280,8 +280,29 @@ impl CommunityService {
         &self,
         caller: UserId,
         community: CommunityId,
-    ) -> Result<Vec<crate::ports::CommunityReport>, AppError> {
-        self.repo.list_reports(caller, community).await
+        query: crate::ports::ReportQuery,
+    ) -> Result<crate::ports::ReportPage, AppError> {
+        self.repo.list_reports(caller, community, query).await
+    }
+    pub async fn bulk_resolve_reports(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        reports: &[uuid::Uuid],
+        resolution: &str,
+    ) -> Result<(), AppError> {
+        let resolution = resolution.trim();
+        let unique: std::collections::HashSet<_> = reports.iter().collect();
+        if reports.is_empty()
+            || reports.len() > 50
+            || unique.len() != reports.len()
+            || !(1..=1000).contains(&resolution.chars().count())
+        {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        self.repo
+            .bulk_resolve_reports(caller, community, reports, resolution)
+            .await
     }
 
     pub async fn resolve_report(

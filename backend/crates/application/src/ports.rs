@@ -1209,7 +1209,15 @@ pub trait CommunityRepository: Send + Sync {
         &self,
         caller: UserId,
         community: CommunityId,
-    ) -> Result<Vec<CommunityReport>, AppError>;
+        query: ReportQuery,
+    ) -> Result<ReportPage, AppError>;
+    async fn bulk_resolve_reports(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        reports: &[uuid::Uuid],
+        resolution: &str,
+    ) -> Result<(), AppError>;
     async fn resolve_report(
         &self,
         caller: UserId,
@@ -1430,6 +1438,50 @@ pub trait CommunityRepository: Send + Sync {
         allow: u64,
         deny: u64,
     ) -> Result<CommunityId, AppError>;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum ReportStatus {
+    Open,
+    Resolved,
+    All,
+}
+#[derive(Debug, Clone, Copy)]
+pub enum ReportKind {
+    User,
+    Message,
+}
+#[derive(Debug, Clone, Copy)]
+pub struct ReportCursor {
+    pub created_at: OffsetDateTime,
+    pub id: uuid::Uuid,
+}
+impl ReportCursor {
+    pub fn encode(self) -> String {
+        format!(
+            "{}_{}",
+            self.created_at.unix_timestamp_nanos() / 1_000,
+            self.id
+        )
+    }
+    pub fn decode(raw: &str) -> Option<Self> {
+        let (micros, id) = raw.split_once('_')?;
+        let nanos = micros.parse::<i128>().ok()?.checked_mul(1_000)?;
+        Some(Self {
+            created_at: OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()?,
+            id: uuid::Uuid::parse_str(id).ok()?,
+        })
+    }
+}
+pub struct ReportQuery {
+    pub status: ReportStatus,
+    pub kind: Option<ReportKind>,
+    pub after: Option<ReportCursor>,
+    pub limit: usize,
+}
+pub struct ReportPage {
+    pub reports: Vec<CommunityReport>,
+    pub next_cursor: Option<ReportCursor>,
 }
 
 pub struct CommunityReport {

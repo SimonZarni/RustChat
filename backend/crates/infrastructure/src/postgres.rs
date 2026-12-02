@@ -2638,7 +2638,8 @@ impl CommunityRepository for PgCommunityRepository {
         &self,
         caller: UserId,
         community: CommunityId,
-    ) -> Result<Vec<rustchat_application::ports::CommunityReport>, AppError> {
+        query: rustchat_application::ports::ReportQuery,
+    ) -> Result<rustchat_application::ports::ReportPage, AppError> {
         let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,16)")
             .bind(caller.as_uuid())
             .bind(community.as_uuid())
@@ -2648,9 +2649,22 @@ impl CommunityRepository for PgCommunityRepository {
         if !permitted {
             return Err(AppError::NotFound);
         }
-        let rows = sqlx::query("SELECT r.id, r.reporter_id, r.target_user_id, r.target_message_id, r.target_kind, r.reason, r.created_at, r.resolved_at, r.resolved_by, r.resolution, u.username AS target_username, CASE WHEN channel_has_permission($2,c.id,129) THEN c.name END AS channel_name, CASE WHEN channel_has_permission($2,c.id,129) AND m.deleted_at IS NULL THEN m.content END AS message_content FROM community_reports r LEFT JOIN users u ON u.id=r.target_user_id LEFT JOIN messages m ON m.id=r.target_message_id LEFT JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE r.community_id=$1 AND r.resolved_at IS NULL AND community_has_permission($2,r.community_id,16) ORDER BY r.created_at, r.id LIMIT 100")
-            .bind(community.as_uuid()).bind(caller.as_uuid()).fetch_all(&self.pool).await.map_err(db_error)?;
-        rows.iter()
+        use rustchat_application::ports::{ReportCursor, ReportKind, ReportPage, ReportStatus};
+        let status = match query.status {
+            ReportStatus::Open => "open",
+            ReportStatus::Resolved => "resolved",
+            ReportStatus::All => "all",
+        };
+        let kind = query.kind.map(|kind| match kind {
+            ReportKind::User => "user",
+            ReportKind::Message => "message",
+        });
+        let rows = sqlx::query("SELECT r.id, r.reporter_id, r.target_user_id, r.target_message_id, r.target_kind, r.reason, r.created_at, r.resolved_at, r.resolved_by, r.resolution, u.username AS target_username, CASE WHEN channel_has_permission($2,c.id,129) THEN c.name END AS channel_name, CASE WHEN channel_has_permission($2,c.id,129) AND m.deleted_at IS NULL THEN m.content END AS message_content FROM community_reports r LEFT JOIN users u ON u.id=r.target_user_id LEFT JOIN messages m ON m.id=r.target_message_id LEFT JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE r.community_id=$1 AND community_has_permission($2,r.community_id,16) AND ($3::text='all' OR ($3='open' AND r.resolved_at IS NULL) OR ($3='resolved' AND r.resolved_at IS NOT NULL)) AND ($4::text IS NULL OR r.target_kind=$4) AND ($5::timestamptz IS NULL OR (r.created_at,r.id)>($5,$6)) ORDER BY r.created_at,r.id LIMIT $7")
+            .bind(community.as_uuid()).bind(caller.as_uuid()).bind(status).bind(kind).bind(query.after.map(|cursor| cursor.created_at)).bind(query.after.map(|cursor| cursor.id)).bind(i64::try_from(query.limit.saturating_add(1)).unwrap_or(i64::MAX)).fetch_all(&self.pool).await.map_err(db_error)?;
+        let has_more = rows.len() > query.limit;
+        let reports = rows
+            .iter()
+            .take(query.limit)
             .map(|r| {
                 Ok(rustchat_application::ports::CommunityReport {
                     id: r.try_get("id").map_err(db_error)?,
@@ -2668,7 +2682,41 @@ impl CommunityRepository for PgCommunityRepository {
                     resolution: r.try_get("resolution").map_err(db_error)?,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, AppError>>()?;
+        let next_cursor = if has_more {
+            reports.last().map(|report| ReportCursor {
+                created_at: report.created_at,
+                id: report.id,
+            })
+        } else {
+            None
+        };
+        Ok(ReportPage {
+            reports,
+            next_cursor,
+        })
+    }
+
+    async fn bulk_resolve_reports(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        reports: &[Uuid],
+        resolution: &str,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        // Lock in a stable order so overlapping bulk actions do not deadlock.
+        let found: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM community_reports WHERE community_id=$1 AND id=ANY($2) AND resolved_at IS NULL AND community_has_permission($3,$1,16) ORDER BY id FOR UPDATE")
+            .bind(community.as_uuid()).bind(reports).bind(caller.as_uuid()).fetch_all(&mut *tx).await.map_err(db_error)?;
+        if found.len() != reports.len() {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("UPDATE community_reports SET resolved_at=now(),resolved_by=$1,resolution=$3 WHERE community_id=$2 AND id=ANY($4)")
+            .bind(caller.as_uuid()).bind(community.as_uuid()).bind(resolution).bind(&found).execute(&mut *tx).await.map_err(db_error)?;
+        for report in found {
+            sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'report.resolved',jsonb_build_object('report_id',$4::uuid),now())").bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(report).execute(&mut *tx).await.map_err(db_error)?;
+        }
+        tx.commit().await.map_err(db_error)
     }
 
     async fn resolve_report(
@@ -3908,8 +3956,14 @@ async fn record_spam_block(
     conversation: ConversationId,
     reason: &str,
 ) -> Result<(), AppError> {
-    sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) SELECT $1,$2,$3,'spam.message_blocked',jsonb_build_object('conversation_id',$4::uuid,'reason',$5::text),now() WHERE NOT EXISTS (SELECT 1 FROM community_audit_log WHERE community_id=$2 AND actor_id=$3 AND event_type='spam.message_blocked' AND details->>'reason'=$5 AND created_at>now()-interval '1 minute')")
-        .bind(Uuid::now_v7()).bind(community).bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(reason).execute(&mut **tx).await.map_err(db_error)?;
+    // A member's community row is already locked by the caller, so concurrent
+    // attempts for the same member cannot lose increments across instances.
+    let updated = sqlx::query("UPDATE community_audit_log SET details=jsonb_set(jsonb_set(details,'{count}',to_jsonb(COALESCE((details->>'count')::bigint,1)+1)),'{last_blocked_at}',to_jsonb(clock_timestamp())) WHERE id=(SELECT id FROM community_audit_log WHERE community_id=$1 AND actor_id=$2 AND event_type='spam.message_blocked' AND details->>'reason'=$3 AND details->>'conversation_id'=$4::uuid::text AND created_at>clock_timestamp()-interval '1 minute' ORDER BY created_at DESC,id DESC LIMIT 1)")
+        .bind(community).bind(caller.as_uuid()).bind(reason).bind(conversation.as_uuid()).execute(&mut **tx).await.map_err(db_error)?;
+    if updated.rows_affected() == 0 {
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'spam.message_blocked',jsonb_build_object('conversation_id',$4::uuid,'reason',$5::text,'count',1,'last_blocked_at',clock_timestamp()),clock_timestamp())")
+            .bind(Uuid::now_v7()).bind(community).bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(reason).execute(&mut **tx).await.map_err(db_error)?;
+    }
     Ok(())
 }
 

@@ -2,7 +2,7 @@
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
 };
 use rustchat_domain::{
@@ -78,15 +78,66 @@ pub async fn create_report(
     Ok(StatusCode::CREATED)
 }
 
+#[derive(Deserialize)]
+pub struct ReportListParams {
+    status: Option<String>,
+    kind: Option<String>,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BulkResolveReports {
+    report_ids: Vec<Uuid>,
+    resolution: String,
+}
+
 pub async fn list_reports(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,
     Path(raw): Path<String>,
+    Query(params): Query<ReportListParams>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let reports: Vec<ReportDto> = state
+    use rustchat_application::ports::{ReportCursor, ReportKind, ReportQuery, ReportStatus};
+    let status = match params.status.as_deref() {
+        None | Some("open") => ReportStatus::Open,
+        Some("resolved") => ReportStatus::Resolved,
+        Some("all") => ReportStatus::All,
+        _ => return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST)),
+    };
+    let kind = match params.kind.as_deref() {
+        None | Some("all") => None,
+        Some("user") => Some(ReportKind::User),
+        Some("message") => Some(ReportKind::Message),
+        _ => return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST)),
+    };
+    let after = params
+        .after
+        .as_deref()
+        .map(|value| {
+            ReportCursor::decode(value).ok_or(ApiError::BadRequest(StatusCode::BAD_REQUEST))
+        })
+        .transpose()?;
+    let limit = params.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST));
+    }
+    let page = state
         .communities
-        .list_reports(auth.user.id, community_id(&raw)?)
-        .await?
+        .list_reports(
+            auth.user.id,
+            community_id(&raw)?,
+            ReportQuery {
+                status,
+                kind,
+                after,
+                limit,
+            },
+        )
+        .await?;
+    let next_cursor = page.next_cursor.map(|cursor| cursor.encode());
+    let reports: Vec<ReportDto> = page
+        .reports
         .into_iter()
         .map(|r| ReportDto {
             id: r.id,
@@ -104,7 +155,27 @@ pub async fn list_reports(
             resolution: r.resolution,
         })
         .collect();
-    Ok(Json(serde_json::json!({ "reports": reports })))
+    Ok(Json(
+        serde_json::json!({ "reports": reports, "next_cursor": next_cursor }),
+    ))
+}
+
+pub async fn bulk_resolve_reports(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    ApiJson(body): ApiJson<BulkResolveReports>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .communities
+        .bulk_resolve_reports(
+            auth.user.id,
+            community_id(&raw)?,
+            &body.report_ids,
+            &body.resolution,
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn resolve_report(
