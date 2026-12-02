@@ -27,6 +27,8 @@ pub enum AppError {
     Unauthenticated,
     #[error("too many attempts; retry after {retry_after_secs}s")]
     RateLimited { retry_after_secs: u64 },
+    #[error("community joins are temporarily paused; retry after {retry_after_secs}s")]
+    JoinPaused { retry_after_secs: u64 },
     #[error("not found")]
     NotFound,
     #[error("community ownership must be transferred before leaving")]

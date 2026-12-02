@@ -5,6 +5,8 @@ const LABELS: Record<string, (event: AuditEvent) => string> = {
   'user.unsuspended': (event) => `${event.actor?.username ?? 'An administrator'} restored ${event.target?.username ?? 'an account'}`,
   'spam.settings_updated': (event) => `${event.actor?.username ?? 'Someone'} updated spam controls`,
   'spam.message_blocked': (event) => { const count = typeof event.details.count === 'number' && event.details.count > 1 ? event.details.count : 1; return `${count === 1 ? 'A message' : `${count} messages`} from ${event.actor?.username ?? 'a member'} ${count === 1 ? 'was' : 'were'} blocked: ${typeof event.details.reason === 'string' ? event.details.reason : 'spam controls'}` },
+  'join.settings_updated': () => 'Join protection settings updated',
+  'join.paused': (event) => `New joins paused after reaching ${event.details.join_limit} joins per minute`,
   'settings.updated': (event) => `${event.actor?.username ?? 'Someone'} updated the community settings`,
   'ownership.transferred': (event) => `${event.actor?.username ?? 'Someone'} transferred ownership`,
   'community.deleted': (event) => `${event.actor?.username ?? 'Someone'} deleted the community`,

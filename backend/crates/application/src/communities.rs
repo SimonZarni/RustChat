@@ -48,6 +48,28 @@ pub struct CommunityService {
 }
 
 impl CommunityService {
+    pub async fn get_join_controls(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<crate::ports::JoinControls, AppError> {
+        self.repo.get_join_controls(caller, community).await
+    }
+    pub async fn set_join_controls(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        settings: crate::ports::JoinControls,
+    ) -> Result<(), AppError> {
+        if !(0..=600).contains(&settings.join_limit)
+            || !(60..=86400).contains(&settings.pause_seconds)
+        {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        self.repo
+            .set_join_controls(caller, community, settings)
+            .await
+    }
     pub async fn get_spam_settings(
         &self,
         caller: UserId,

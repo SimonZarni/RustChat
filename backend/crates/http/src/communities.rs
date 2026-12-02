@@ -295,6 +295,56 @@ pub struct SpamSettingsDto {
     mention_limit: i32,
     duplicate_limit: i32,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinControlsRequest {
+    join_limit: i32,
+    pause_seconds: i32,
+}
+
+#[derive(Serialize)]
+pub struct JoinControlsDto {
+    join_limit: i32,
+    pause_seconds: i32,
+    #[serde(with = "time::serde::rfc3339::option")]
+    paused_until: Option<time::OffsetDateTime>,
+}
+pub async fn get_join_controls(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+) -> Result<Json<JoinControlsDto>, ApiError> {
+    let settings = state
+        .communities
+        .get_join_controls(auth.user.id, community_id(&raw)?)
+        .await?;
+    Ok(Json(JoinControlsDto {
+        join_limit: settings.join_limit,
+        pause_seconds: settings.pause_seconds,
+        paused_until: settings.paused_until,
+    }))
+}
+pub async fn set_join_controls(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    ApiJson(body): ApiJson<JoinControlsRequest>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .communities
+        .set_join_controls(
+            auth.user.id,
+            community_id(&raw)?,
+            rustchat_application::ports::JoinControls {
+                join_limit: body.join_limit,
+                pause_seconds: body.pause_seconds,
+                paused_until: None,
+            },
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 pub async fn get_spam_settings(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,

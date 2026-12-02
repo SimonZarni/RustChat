@@ -1,0 +1,41 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="rustchat",instance="server:8080"}'
+        values: '0+0x8'
+      - series: 'rustchat_database_ready{job="rustchat",instance="server:8080"}'
+        values: '0+0x8'
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: RustChatServerUnreachable
+        exp_alerts:
+          - exp_labels:
+              job: rustchat
+              instance: server:8080
+              severity: critical
+            exp_annotations:
+              summary: RustChat server cannot be scraped
+      - eval_time: 90s
+        alertname: RustChatDatabaseUnavailable
+        exp_alerts:
+          - exp_labels:
+              job: rustchat
+              instance: server:8080
+              severity: critical
+            exp_annotations:
+              summary: RustChat cannot reach its database
+  - interval: 15s
+    input_series:
+      - series: 'rustchat_http_responses_total{job="rustchat",instance="server:8080",status_class="5xx"}'
+        values: '0+3x40'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: RustChatHighServerErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: RustChat is returning elevated server errors

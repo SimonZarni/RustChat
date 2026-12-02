@@ -1131,8 +1131,26 @@ pub struct SpamSettings {
     pub duplicate_limit: i32,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct JoinControls {
+    pub join_limit: i32,
+    pub pause_seconds: i32,
+    pub paused_until: Option<OffsetDateTime>,
+}
+
 #[async_trait]
 pub trait CommunityRepository: Send + Sync {
+    async fn get_join_controls(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<JoinControls, AppError>;
+    async fn set_join_controls(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        settings: JoinControls,
+    ) -> Result<(), AppError>;
     async fn get_spam_settings(
         &self,
         caller: UserId,

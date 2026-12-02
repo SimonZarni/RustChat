@@ -1,0 +1,24 @@
+groups:
+  - name: rustchat
+    rules:
+      - alert: RustChatServerUnreachable
+        expr: up{job="rustchat"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: RustChat server cannot be scraped
+      - alert: RustChatDatabaseUnavailable
+        expr: rustchat_database_ready == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: RustChat cannot reach its database
+      - alert: RustChatHighServerErrors
+        expr: sum(rate(rustchat_http_responses_total{status_class="5xx"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: RustChat is returning elevated server errors

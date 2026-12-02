@@ -43,6 +43,10 @@ No custom cryptography is implemented; hashing and randomness come from maintain
 
 The application depends on React and React DOM. Development dependencies include Vite, TypeScript, Vitest, jsdom, Testing Library, oxlint, Playwright, and axe-core (`@axe-core/playwright`). `pnpm licenses list` also reports MPL-2.0 packages including axe-core and lightningcss. MPL-2.0 is file-level copyleft; check which packages carry it before distributing a modified copy.
 
+## Optional monitoring service
+
+The opt-in Compose monitoring profile uses the upstream `prom/prometheus:v3.13.3` container. Prometheus is maintained by the Prometheus project and distributed under Apache-2.0 ([upstream licence](https://github.com/prometheus/prometheus/blob/main/LICENSE)). The 3.13.3 LTS release includes fixes for reported security issues ([release notes](https://github.com/prometheus/prometheus/releases)). The image includes transitive software managed by upstream and is outside the Rust and npm lockfiles and their audit checks; operators must monitor upstream advisories and update the pinned image. The Linux/amd64 image was pulled and `promtool` configuration and rule checks were run locally; other platforms and the running service were not verified.
+
 ## Planned services (not yet used)
 
 Licences in this table are stated from general knowledge and have **not** been verified against the actual images or releases. Verify before adoption.

@@ -93,6 +93,21 @@ services:
         condition: service_healthy
     profiles: [operations]
     networks: [private]
+  prometheus:
+    image: prom/prometheus:v3.13.3
+    profiles: [monitoring]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    networks: [private]
   web:
     image: ${RUSTCHAT_WEB_IMAGE:-rustchat-web:local}
     build:
@@ -120,3 +135,4 @@ volumes:
   postgres-data:
   caddy-data:
   caddy-config:
+  prometheus-data:

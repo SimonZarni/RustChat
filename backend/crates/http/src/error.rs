@@ -120,6 +120,17 @@ impl IntoResponse for ApiError {
                         .insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs));
                     response
                 }
+                AppError::JoinPaused { retry_after_secs } => {
+                    let mut response = body(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "JOINS_PAUSED",
+                        "This community has temporarily paused new joins. Please try again later.",
+                    );
+                    response
+                        .headers_mut()
+                        .insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs));
+                    response
+                }
                 AppError::NotFound => {
                     body(StatusCode::NOT_FOUND, "NOT_FOUND", "Resource not found.")
                 }

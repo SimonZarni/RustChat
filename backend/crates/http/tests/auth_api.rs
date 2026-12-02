@@ -423,6 +423,7 @@ async fn healthz_is_ok(pool: PgPool) {
         .to_bytes();
     let metrics_text = String::from_utf8(metrics_body.to_vec()).unwrap();
     assert!(metrics_text.contains("rustchat_http_responses_total{status_class=\"2xx\"} 2"));
+    assert!(metrics_text.contains("rustchat_database_ready 1"));
     let unavailable = app_with_readiness_probe(
         pool,
         RegistrationPolicy::Open,
@@ -433,6 +434,26 @@ async fn healthz_is_ok(pool: PgPool) {
         || async { false },
     );
     let not_ready = get(&unavailable, "/readyz", None).await;
+    let unavailable_metrics = unavailable
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/metrics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    assert!(
+        String::from_utf8(unavailable_metrics.to_vec())
+            .unwrap()
+            .contains("rustchat_database_ready 0")
+    );
     assert_eq!(not_ready.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(not_ready.json, json!({"status": "unavailable"}));
 }

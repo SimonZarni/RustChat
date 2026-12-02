@@ -2377,6 +2377,37 @@ fn role_from(row: &PgRow) -> Result<Role, AppError> {
 
 #[async_trait]
 impl CommunityRepository for PgCommunityRepository {
+    async fn get_join_controls(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<rustchat_application::ports::JoinControls, AppError> {
+        let row = sqlx::query("SELECT join_limit,join_pause_seconds,joins_paused_until FROM communities WHERE id=$1 AND community_has_permission($2,id,2)").bind(community.as_uuid()).bind(caller.as_uuid()).fetch_optional(&self.pool).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
+        Ok(rustchat_application::ports::JoinControls {
+            join_limit: row.try_get("join_limit").map_err(db_error)?,
+            pause_seconds: row.try_get("join_pause_seconds").map_err(db_error)?,
+            paused_until: row.try_get("joins_paused_until").map_err(db_error)?,
+        })
+    }
+    async fn set_join_controls(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        settings: rustchat_application::ports::JoinControls,
+    ) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let updated = sqlx::query("UPDATE communities SET join_limit=$3,join_pause_seconds=$4,joins_paused_until=NULL WHERE id=$1 AND community_has_permission($2,id,2)").bind(community.as_uuid()).bind(caller.as_uuid()).bind(settings.join_limit).bind(settings.pause_seconds).execute(&mut *tx).await.map_err(db_error)?;
+        if updated.rows_affected() == 0 {
+            return Err(AppError::NotFound);
+        }
+        sqlx::query("DELETE FROM community_join_attempts WHERE community_id=$1")
+            .bind(community.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'join.settings_updated',jsonb_build_object('join_limit',$4::int,'pause_seconds',$5::int),now())").bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(settings.join_limit).bind(settings.pause_seconds).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)
+    }
     async fn get_spam_settings(
         &self,
         caller: UserId,
@@ -3259,7 +3290,7 @@ impl CommunityRepository for PgCommunityRepository {
         let row = sqlx::query("SELECT i.id, i.community_id, i.expires_at, i.max_uses, i.use_count, i.revoked_at, c.owner_id, c.name, c.description, c.created_at FROM community_invites i JOIN communities c ON c.id = i.community_id WHERE i.token_hash = $1 FOR UPDATE OF i")
             .bind(token_digest.0.to_vec()).fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
         let community_id: Uuid = row.try_get("community_id").map_err(db_error)?;
-        sqlx::query("SELECT id FROM communities WHERE id=$1 FOR UPDATE")
+        let controls = sqlx::query("SELECT join_limit,join_pause_seconds,joins_paused_until FROM communities WHERE id=$1 FOR UPDATE")
             .bind(community_id)
             .fetch_one(&mut *tx)
             .await
@@ -3280,6 +3311,36 @@ impl CommunityRepository for PgCommunityRepository {
                 || max_uses.is_some_and(|limit| uses >= limit)
             {
                 return Err(AppError::NotFound);
+            }
+            let join_limit: i32 = controls.try_get("join_limit").map_err(db_error)?;
+            if join_limit > 0 {
+                let paused_until: Option<OffsetDateTime> =
+                    controls.try_get("joins_paused_until").map_err(db_error)?;
+                if let Some(until) = paused_until.filter(|until| *until > now) {
+                    return Err(AppError::JoinPaused {
+                        retry_after_secs: u64::try_from((until - now).whole_seconds().max(1))
+                            .unwrap_or(1),
+                    });
+                }
+                sqlx::query("DELETE FROM community_join_attempts WHERE community_id=$1 AND joined_at <= $2 - interval '1 minute'").bind(community_id).bind(now).execute(&mut *tx).await.map_err(db_error)?;
+                let count: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM community_join_attempts WHERE community_id=$1",
+                )
+                .bind(community_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_error)?;
+                if count >= i64::from(join_limit) {
+                    let pause_seconds: i32 =
+                        controls.try_get("join_pause_seconds").map_err(db_error)?;
+                    sqlx::query("UPDATE communities SET joins_paused_until=$2 + $3 * interval '1 second' WHERE id=$1").bind(community_id).bind(now).bind(pause_seconds).execute(&mut *tx).await.map_err(db_error)?;
+                    sqlx::query("INSERT INTO community_audit_log(id,community_id,event_type,details,created_at) VALUES($1,$2,'join.paused',jsonb_build_object('join_limit',$3::int,'pause_seconds',$4::int),$5)").bind(Uuid::now_v7()).bind(community_id).bind(join_limit).bind(pause_seconds).bind(now).execute(&mut *tx).await.map_err(db_error)?;
+                    tx.commit().await.map_err(db_error)?;
+                    return Err(AppError::JoinPaused {
+                        retry_after_secs: u64::try_from(pause_seconds).unwrap_or(60),
+                    });
+                }
+                sqlx::query("INSERT INTO community_join_attempts(id,community_id,joined_at) VALUES($1,$2,$3)").bind(Uuid::now_v7()).bind(community_id).bind(now).execute(&mut *tx).await.map_err(db_error)?;
             }
             sqlx::query("INSERT INTO community_members (community_id, user_id, joined_at) VALUES ($1, $2, $3)")
                 .bind(community_id).bind(caller.as_uuid()).bind(now).execute(&mut *tx).await.map_err(db_error)?;

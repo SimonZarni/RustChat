@@ -633,6 +633,10 @@ pub fn router(state: AppState) -> Router {
             get(communities::get_spam_settings).put(communities::set_spam_settings),
         )
         .route(
+            "/communities/{community_id}/join-controls",
+            get(communities::get_join_controls).put(communities::set_join_controls),
+        )
+        .route(
             "/communities/{community_id}/channels/{channel_id}/slow-mode",
             get(communities::get_slow_mode).put(communities::set_slow_mode),
         )
@@ -777,6 +781,8 @@ async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
             "rustchat_http_responses_total{{status_class=\"{class}\"}} {value}\n"
         ));
     }
+    let database_ready = u8::from((state.readiness_probe)().await);
+    body.push_str(&format!("# HELP rustchat_database_ready Whether the database readiness probe succeeds.\n# TYPE rustchat_database_ready gauge\nrustchat_database_ready {database_ready}\n"));
     (
         [(
             header::CONTENT_TYPE,
