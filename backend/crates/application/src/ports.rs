@@ -1194,7 +1194,8 @@ pub trait CommunityRepository: Send + Sync {
         caller: UserId,
         community: CommunityId,
         now: OffsetDateTime,
-    ) -> Result<Vec<CommunityTimeout>, AppError>;
+        query: TimeoutQuery,
+    ) -> Result<TimeoutPage, AppError>;
     async fn ban_member(
         &self,
         caller: UserId,
@@ -1544,6 +1545,16 @@ pub struct CommunityBan {
     pub expires_at: Option<OffsetDateTime>,
 }
 
+pub struct TimeoutQuery {
+    pub after: Option<ReportCursor>,
+    pub search: String,
+    pub within_hours: Option<i32>,
+    pub limit: usize,
+}
+pub struct TimeoutPage {
+    pub timeouts: Vec<CommunityTimeout>,
+    pub next_cursor: Option<ReportCursor>,
+}
 pub struct CommunityTimeout {
     pub user_id: uuid::Uuid,
     pub username: String,

@@ -805,15 +805,54 @@ pub async fn clear_timeout(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+pub struct TimeoutListParams {
+    search: Option<String>,
+    within_hours: Option<i32>,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
 pub async fn list_timeouts(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,
     Path(raw): Path<String>,
+    Query(params): Query<TimeoutListParams>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let timeouts: Vec<TimeoutDto> = state
+    use rustchat_application::ports::{ReportCursor, TimeoutQuery};
+    let search = params.search.unwrap_or_default().trim().to_owned();
+    let limit = params.limit.unwrap_or(100);
+    if search.chars().count() > 64
+        || !(1..=100).contains(&limit)
+        || params
+            .within_hours
+            .is_some_and(|hours| !(1..=672).contains(&hours))
+    {
+        return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST));
+    }
+    let after = params
+        .after
+        .as_deref()
+        .map(|value| {
+            ReportCursor::decode(value).ok_or(ApiError::BadRequest(StatusCode::BAD_REQUEST))
+        })
+        .transpose()?;
+    let page = state
         .communities
-        .list_timeouts(auth.user.id, community_id(&raw)?)
-        .await?
+        .list_timeouts(
+            auth.user.id,
+            community_id(&raw)?,
+            TimeoutQuery {
+                search,
+                within_hours: params.within_hours,
+                after,
+                limit,
+            },
+        )
+        .await?;
+    let next_cursor = page.next_cursor.map(|cursor| cursor.encode());
+    let timeouts: Vec<TimeoutDto> = page
+        .timeouts
         .into_iter()
         .map(|t| TimeoutDto {
             user_id: t.user_id,
@@ -821,7 +860,9 @@ pub async fn list_timeouts(
             expires_at: t.expires_at,
         })
         .collect();
-    Ok(Json(serde_json::json!({ "timeouts":timeouts })))
+    Ok(Json(
+        serde_json::json!({ "timeouts":timeouts, "next_cursor": next_cursor }),
+    ))
 }
 
 #[derive(Serialize)]

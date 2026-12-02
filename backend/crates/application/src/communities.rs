@@ -237,9 +237,10 @@ impl CommunityService {
         &self,
         caller: UserId,
         community: CommunityId,
-    ) -> Result<Vec<crate::ports::CommunityTimeout>, AppError> {
+        query: crate::ports::TimeoutQuery,
+    ) -> Result<crate::ports::TimeoutPage, AppError> {
         self.repo
-            .list_timeouts(caller, community, self.clock.now())
+            .list_timeouts(caller, community, self.clock.now(), query)
             .await
     }
     pub async fn ban_member(

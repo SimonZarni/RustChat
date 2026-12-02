@@ -38,6 +38,7 @@ For browser clients:
 - Report queues and bulk resolution require community `MANAGE_MEMBERS`; bulk changes are atomic and audit each resolved report. Reported message content is returned only while the reviewer can read the channel. Spam-block summaries contain the reason and count, never the attempted message text.
 - Join protection is configured with `MANAGE_COMMUNITY`, disabled by default, and enforced under a per-community database lock. It records successful joins in a short rolling window without invitation secrets. A valid invitation can trigger a temporary community-wide pause; existing members' retries remain available. This is a rate-control measure, not proof that a join is legitimate.
 - Ban filters and pages require `MANAGE_MEMBERS` on every request; the cursor and username filter do not grant access. Monitoring endpoints and exporter services remain on the private Compose network, and the Alertmanager receiver configuration should be stored outside the repository with restricted permissions.
+- Timeout filters and pages also recheck `MANAGE_MEMBERS` for each request. Cursor values and username filters do not grant access to a community.
 - Rotate session identifiers after authentication and privilege changes.
 - Revoke sessions after logout, credential changes and administrative revocation as appropriate.
 

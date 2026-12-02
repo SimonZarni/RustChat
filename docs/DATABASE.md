@@ -8,6 +8,8 @@ Migration `0052_community_join_controls.sql` adds per-community join limits, pau
 
 Migration `0053_community_ban_paging.sql` indexes bans by community, creation time and user ID for oldest-first cursor pagination; the list excludes expired rows and can filter by ban duration type and username.
 
+Migration `0054_community_timeout_paging.sql` indexes timeouts by community, expiry and user ID for expiry-ordered cursor pagination. Expired rows are excluded from review and enforcement.
+
 PostgreSQL is the primary source of truth for implemented identity, conversation, message and community data.
 
 ## 2. Design principles
@@ -50,7 +52,7 @@ This is the original planning inventory, not the implemented schema; see **Imple
 
 ### Implemented schema
 
-The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0053_community_ban_paging.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
+The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0054_community_timeout_paging.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
 
 **`users`**
 
