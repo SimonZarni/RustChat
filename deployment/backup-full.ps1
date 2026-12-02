@@ -81,6 +81,7 @@ try {
         bucket_configuration = $configFiles
     }
     [IO.File]::WriteAllText((Join-Path $snapshot 'snapshot.json'), ($manifest | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
+    & "$PSScriptRoot\monitoring\write-backup-metric.ps1" -Kind full
     Write-Output "Full snapshot created at $snapshot"
 }
 finally {

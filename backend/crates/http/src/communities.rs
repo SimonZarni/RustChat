@@ -852,15 +852,55 @@ pub async fn ban_member(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+pub struct BanListParams {
+    kind: Option<String>,
+    search: Option<String>,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
 pub async fn list_bans(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,
     Path(raw): Path<String>,
+    Query(params): Query<BanListParams>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let bans: Vec<BanDto> = state
+    use rustchat_application::ports::{BanKind, BanQuery, ReportCursor};
+    let kind = match params.kind.as_deref() {
+        None | Some("all") => BanKind::All,
+        Some("permanent") => BanKind::Permanent,
+        Some("temporary") => BanKind::Temporary,
+        _ => return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST)),
+    };
+    let search = params.search.unwrap_or_default().trim().to_owned();
+    let limit = params.limit.unwrap_or(100);
+    if search.chars().count() > 64 || !(1..=100).contains(&limit) {
+        return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST));
+    }
+    let after = params
+        .after
+        .as_deref()
+        .map(|value| {
+            ReportCursor::decode(value).ok_or(ApiError::BadRequest(StatusCode::BAD_REQUEST))
+        })
+        .transpose()?;
+    let page = state
         .communities
-        .list_bans(auth.user.id, community_id(&raw)?)
-        .await?
+        .list_bans(
+            auth.user.id,
+            community_id(&raw)?,
+            BanQuery {
+                kind,
+                search,
+                after,
+                limit,
+            },
+        )
+        .await?;
+    let next_cursor = page.next_cursor.map(|c| c.encode());
+    let bans: Vec<BanDto> = page
+        .bans
         .into_iter()
         .map(|b| BanDto {
             user_id: b.user_id,
@@ -869,7 +909,9 @@ pub async fn list_bans(
             expires_at: b.expires_at,
         })
         .collect();
-    Ok(Json(serde_json::json!({ "bans": bans })))
+    Ok(Json(
+        serde_json::json!({ "bans": bans, "next_cursor": next_cursor }),
+    ))
 }
 
 pub async fn unban_member(

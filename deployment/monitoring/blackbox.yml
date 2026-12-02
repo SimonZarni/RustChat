@@ -1,0 +1,13 @@
+modules:
+  http_livekit:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+  http_storage:
+    prober: http
+    timeout: 5s
+    http:
+      preferred_ip_protocol: ip4
+      # Private S3 endpoints often respond 403 without signed credentials.
+      valid_status_codes: [200, 204, 301, 302, 400, 403]

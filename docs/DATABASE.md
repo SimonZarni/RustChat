@@ -6,6 +6,8 @@ This document records database conventions and the current PostgreSQL schema. Th
 
 Migration `0052_community_join_controls.sql` adds per-community join limits, pause duration and expiry, and a rolling successful-join table indexed by community and time. Entries older than one minute are removed on a subsequent protected join; saving settings clears that community's entries and pause. With protection disabled, no join entries are added. Entries for an inactive community may remain until settings change, another protected join, or community deletion.
 
+Migration `0053_community_ban_paging.sql` indexes bans by community, creation time and user ID for oldest-first cursor pagination; the list excludes expired rows and can filter by ban duration type and username.
+
 PostgreSQL is the primary source of truth for implemented identity, conversation, message and community data.
 
 ## 2. Design principles
@@ -48,7 +50,7 @@ This is the original planning inventory, not the implemented schema; see **Imple
 
 ### Implemented schema
 
-The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0052_community_join_controls.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
+The implemented tables are described below (`backend/migrations/0001_identity.sql` through `0053_community_ban_paging.sql`). Authentication rate-limit keys are SHA-256 digests with expiry and are shared by server instances using this database. Instance administration adds nullable account suspension timestamps and `instance_admin_audit_log`, retaining suspension and restoration actions with actor and target references. Basic profiles include an editable display name and bio. Attachments store metadata and opaque object keys in PostgreSQL; file bytes live in the configured S3-compatible store. Social relationships are stored in `friend_requests`, canonical `friendships`, and directional `user_blocks`.
 
 **`users`**
 

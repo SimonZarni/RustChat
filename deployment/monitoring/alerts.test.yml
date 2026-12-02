@@ -3,6 +3,17 @@ rule_files:
 evaluation_interval: 15s
 tests:
   - interval: 15s
+    input_series: []
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: RustChatNoServerTargets
+        exp_alerts:
+          - exp_labels:
+              job: rustchat
+              severity: critical
+            exp_annotations:
+              summary: No RustChat servers were discovered
+  - interval: 15s
     input_series:
       - series: 'up{job="rustchat",instance="server:8080"}'
         values: '0+0x8'
@@ -27,6 +38,19 @@ tests:
               severity: critical
             exp_annotations:
               summary: RustChat cannot reach its database
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node",instance="node-exporter:9100"}'
+        values: '1+0x35'
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: RustChatDatabaseBackupMissing
+        exp_alerts:
+          - exp_labels:
+              kind: database
+              severity: warning
+            exp_annotations:
+              summary: No database backup success marker has been observed
   - interval: 15s
     input_series:
       - series: 'rustchat_http_responses_total{job="rustchat",instance="server:8080",status_class="5xx"}'
@@ -39,3 +63,70 @@ tests:
               severity: warning
             exp_annotations:
               summary: RustChat is returning elevated server errors
+  - interval: 15s
+    input_series:
+      - series: 'probe_success{job="livekit",instance="https://voice.example"}'
+        values: '0+0x40'
+      - series: 'node_filesystem_avail_bytes{job="node",mountpoint="/",fstype="ext4"}'
+        values: '5+0x40'
+      - series: 'node_filesystem_size_bytes{job="node",mountpoint="/",fstype="ext4"}'
+        values: '100+0x40'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: RustChatIntegrationUnreachable
+        exp_alerts:
+          - exp_labels:
+              job: livekit
+              instance: https://voice.example
+              severity: warning
+            exp_annotations:
+              summary: A configured RustChat integration endpoint is unreachable
+      - eval_time: 6m
+        alertname: RustChatDiskSpaceLow
+        exp_alerts:
+          - exp_labels:
+              job: node
+              mountpoint: /
+              fstype: ext4
+              severity: warning
+            exp_annotations:
+              summary: The monitored host root filesystem is over 90 percent full
+  - interval: 1m
+    input_series:
+      - series: 'rustchat_backup_last_success_timestamp_seconds{kind="database"}'
+        values: '1+0x1800'
+      - series: 'rustchat_backup_last_success_timestamp_seconds{kind="full"}'
+        values: '1+0x1800'
+    alert_rule_test:
+      - eval_time: 29h
+        alertname: RustChatDatabaseBackupStale
+        exp_alerts:
+          - exp_labels:
+              kind: database
+              severity: warning
+            exp_annotations:
+              summary: Last database backup is more than 26 hours old
+      - eval_time: 29h
+        alertname: RustChatFullBackupStale
+        exp_alerts:
+          - exp_labels:
+              kind: full
+              severity: warning
+            exp_annotations:
+              summary: Last full snapshot is more than 26 hours old
+  - interval: 15s
+    input_series:
+      - series: 'up{job="rustchat",instance="10.0.0.1:8080"}'
+        values: '1+0x10'
+      - series: 'up{job="rustchat",instance="10.0.0.2:8080"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: RustChatServerUnreachable
+        exp_alerts:
+          - exp_labels:
+              job: rustchat
+              instance: 10.0.0.2:8080
+              severity: critical
+            exp_annotations:
+              summary: RustChat server cannot be scraped

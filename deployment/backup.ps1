@@ -14,4 +14,5 @@ docker cp "${container}:/tmp/$name" (Join-Path $directory $name)
 if ($LASTEXITCODE -ne 0) { throw "Could not copy backup from the database container" }
 docker @compose exec -T db rm "/tmp/$name"
 if ($LASTEXITCODE -ne 0) { throw "Could not remove the temporary backup from the database container" }
+& "$PSScriptRoot\monitoring\write-backup-metric.ps1" -Kind database
 Write-Output "Backup written to $(Join-Path $directory $name)"

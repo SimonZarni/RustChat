@@ -2602,7 +2602,8 @@ impl CommunityRepository for PgCommunityRepository {
         caller: UserId,
         community: CommunityId,
         now: OffsetDateTime,
-    ) -> Result<Vec<rustchat_application::ports::CommunityBan>, AppError> {
+        query: rustchat_application::ports::BanQuery,
+    ) -> Result<rustchat_application::ports::BanPage, AppError> {
         let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,16)")
             .bind(caller.as_uuid())
             .bind(community.as_uuid())
@@ -2612,18 +2613,36 @@ impl CommunityRepository for PgCommunityRepository {
         if !permitted {
             return Err(AppError::NotFound);
         }
-        let rows = sqlx::query("SELECT b.user_id,u.username,b.created_at,b.expires_at FROM community_bans b JOIN users u ON u.id=b.user_id WHERE b.community_id=$1 AND (b.expires_at IS NULL OR b.expires_at>$3) AND community_has_permission($2,b.community_id,16) ORDER BY b.created_at,b.user_id LIMIT 100")
-            .bind(community.as_uuid()).bind(caller.as_uuid()).bind(now).fetch_all(&self.pool).await.map_err(db_error)?;
-        rows.iter()
+        use rustchat_application::ports::{BanKind, BanPage, CommunityBan, ReportCursor};
+        let kind = match query.kind {
+            BanKind::All => "all",
+            BanKind::Permanent => "permanent",
+            BanKind::Temporary => "temporary",
+        };
+        let rows = sqlx::query("SELECT b.user_id,u.username,b.created_at,b.expires_at FROM community_bans b JOIN users u ON u.id=b.user_id WHERE b.community_id=$1 AND (b.expires_at IS NULL OR b.expires_at>$3) AND community_has_permission($2,b.community_id,16) AND ($4::text='all' OR ($4='permanent' AND b.expires_at IS NULL) OR ($4='temporary' AND b.expires_at IS NOT NULL)) AND strpos(lower(u.username),lower($5))>0 AND ($6::timestamptz IS NULL OR (b.created_at,b.user_id)>($6,$7)) ORDER BY b.created_at,b.user_id LIMIT $8")
+            .bind(community.as_uuid()).bind(caller.as_uuid()).bind(now).bind(kind).bind(&query.search).bind(query.after.map(|c| c.created_at)).bind(query.after.map(|c| c.id)).bind(i64::try_from(query.limit + 1).unwrap_or(101)).fetch_all(&self.pool).await.map_err(db_error)?;
+        let more = rows.len() > query.limit;
+        let bans = rows
+            .iter()
+            .take(query.limit)
             .map(|r| {
-                Ok(rustchat_application::ports::CommunityBan {
+                Ok(CommunityBan {
                     user_id: r.try_get("user_id").map_err(db_error)?,
                     username: r.try_get("username").map_err(db_error)?,
                     created_at: r.try_get("created_at").map_err(db_error)?,
                     expires_at: r.try_get("expires_at").map_err(db_error)?,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, AppError>>()?;
+        let next_cursor = if more {
+            bans.last().map(|ban| ReportCursor {
+                created_at: ban.created_at,
+                id: ban.user_id,
+            })
+        } else {
+            None
+        };
+        Ok(BanPage { bans, next_cursor })
     }
 
     async fn unban_member(

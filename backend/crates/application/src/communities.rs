@@ -265,9 +265,10 @@ impl CommunityService {
         &self,
         caller: UserId,
         community: CommunityId,
-    ) -> Result<Vec<crate::ports::CommunityBan>, AppError> {
+        query: crate::ports::BanQuery,
+    ) -> Result<crate::ports::BanPage, AppError> {
         self.repo
-            .list_bans(caller, community, self.clock.now())
+            .list_bans(caller, community, self.clock.now(), query)
             .await
     }
 

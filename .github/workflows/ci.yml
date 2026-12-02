@@ -16,6 +16,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  monitoring-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check monitoring configuration and alert rules
+        run: |
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/deployment/monitoring:/etc/prometheus:ro" prom/prometheus:v3.13.3 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/deployment/monitoring:/etc/prometheus:ro" prom/prometheus:v3.13.3 test rules /etc/prometheus/alerts.test.yml
+          docker run --rm --entrypoint /bin/amtool -v "$PWD/deployment/monitoring:/etc/alertmanager:ro" prom/alertmanager:v0.35.1 check-config /etc/alertmanager/alertmanager.yml /etc/alertmanager/alertmanager.webhook.example.yml
+          docker run --rm -v "$PWD/deployment/monitoring/blackbox.yml:/config/blackbox.yml:ro" prom/blackbox-exporter:v0.29.1 --config.file=/config/blackbox.yml --config.check
+          python3 deployment/monitoring/test-backup-metrics.py
   backend:
     # The two newest PostgreSQL major versions are supported (see the PRD).
     name: backend (PostgreSQL ${{ matrix.postgres }})
@@ -202,6 +213,7 @@ jobs:
       - name: Back up and verify the backup restores
         run: |
           sh deployment/backup.sh backups
+          test -s deployment/monitoring/textfile/rustchat_backup_database.prom
           sh deployment/verify-backup.sh backups/*.dump
       - name: A damaged backup must be rejected
         run: |

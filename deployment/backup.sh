@@ -35,4 +35,5 @@ if [ ! -s "$partial" ]; then
 fi
 mv "$partial" "$out/$name"
 trap - EXIT
+sh "$(dirname "$0")/monitoring/write-backup-metric.sh" database
 echo "Backup written to $out/$name"

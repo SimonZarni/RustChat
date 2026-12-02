@@ -25,3 +25,18 @@ it('lists and unbans members', async () => {
   await screen.findByText('No active bans.')
   expect(fetchMock).toHaveBeenCalledWith('/api/v1/communities/c1/bans/member', expect.objectContaining({ method: 'DELETE' }))
 })
+
+it('filters and pages the active ban list', async () => {
+  const ban = (name: string) => ({ user_id: name, username: name, created_at: '2026-01-01T00:00:00Z', expires_at: null })
+  const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(url.includes('after=next') ? { bans: [ban('second')] } : { bans: [ban('first')], next_cursor: 'next' }), { status: 200 }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<DialogsContext.Provider value={{ prompt: async () => null, confirm: async () => true }}><BansPanel communityId="c1" onError={() => {}} /></DialogsContext.Provider>)
+  fireEvent.change(screen.getByLabelText('Ban type'), { target: { value: 'permanent' } })
+  fireEvent.change(screen.getByLabelText('Find banned member'), { target: { value: 'first' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Load bans' }))
+  await screen.findByRole('button', { name: 'Unban first' })
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('kind=permanent&search=first'), expect.anything())
+  fireEvent.click(screen.getByRole('button', { name: 'Load more bans' }))
+  await screen.findByRole('button', { name: 'Unban second' })
+  expect(screen.getByRole('button', { name: 'Unban first' })).toBeInTheDocument()
+})

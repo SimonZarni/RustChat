@@ -27,7 +27,7 @@ The technology stack describes the intended direction. It does not imply that ev
 
 ## Technology stack
 
-The lists below are the intended stack. The current frontend uses React, TypeScript, Vite, plain CSS, and React state with `fetch`, and does not yet use Tailwind CSS, shadcn/ui, TanStack Query, Zustand, Zod or MSW. LiveKit voice-channel integration is implemented, but the LiveKit server must be provisioned separately. Valkey, Tauri, k6 and Grafana are not set up. An optional Prometheus monitoring profile scrapes private `/metrics` and evaluates basic alerts without configured external notification delivery; Garage is selected but not bundled or provisioned by Compose. See [ARCHITECTURE.md](docs/ARCHITECTURE.md).
+The lists below are the intended stack. The current frontend uses React, TypeScript, Vite, plain CSS, and React state with `fetch`, and does not yet use Tailwind CSS, shadcn/ui, TanStack Query, Zustand, Zod or MSW. LiveKit voice-channel integration is implemented, but the LiveKit server must be provisioned separately. Valkey, Tauri, k6 and Grafana are not set up. An optional Prometheus monitoring profile scrapes backend replicas and service, disk and backup checks; Alertmanager can deliver alerts to an operator-configured receiver but does not send notifications by default; Garage is selected but not bundled or provisioned by Compose. See [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ### Backend
 - Rust, Tokio and Axum

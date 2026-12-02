@@ -1208,7 +1208,8 @@ pub trait CommunityRepository: Send + Sync {
         caller: UserId,
         community: CommunityId,
         now: OffsetDateTime,
-    ) -> Result<Vec<CommunityBan>, AppError>;
+        query: BanQuery,
+    ) -> Result<BanPage, AppError>;
     async fn unban_member(
         &self,
         caller: UserId,
@@ -1516,6 +1517,24 @@ pub struct CommunityReport {
     pub resolved_at: Option<OffsetDateTime>,
     pub resolved_by: Option<uuid::Uuid>,
     pub resolution: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub enum BanKind {
+    All,
+    Permanent,
+    Temporary,
+}
+
+pub struct BanQuery {
+    pub after: Option<ReportCursor>,
+    pub kind: BanKind,
+    pub search: String,
+    pub limit: usize,
+}
+pub struct BanPage {
+    pub bans: Vec<CommunityBan>,
+    pub next_cursor: Option<ReportCursor>,
 }
 
 pub struct CommunityBan {

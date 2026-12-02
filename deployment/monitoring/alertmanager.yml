@@ -1,0 +1,9 @@
+route:
+  receiver: unconfigured
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+receivers:
+  # Replace with a private operator-owned config to enable delivery.
+  - name: unconfigured

@@ -33,3 +33,4 @@ graphify-out/
 # Local dev server logs
 /.backend.log
 /.vite.log
+deployment/monitoring/textfile/*.prom
