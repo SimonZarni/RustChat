@@ -21,6 +21,8 @@ Selected direct dependencies:
 | `sqlx` | MIT OR Apache-2.0 | PostgreSQL access and migrations (default features off; no TLS yet) |
 | `argon2` | MIT OR Apache-2.0 | Argon2id password hashing (RustCrypto) |
 | `sha2` | MIT OR Apache-2.0 | SHA-256 of session tokens (RustCrypto) |
+| `hmac` | MIT OR Apache-2.0 | RustCrypto HMAC-SHA256 for signed webhooks; already used by the HTTP crate, now also directly used by infrastructure |
+| `reqwest` | MIT OR Apache-2.0 | HTTPS client for storage probes and outgoing webhooks with pinned DNS, redirect and proxy controls |
 | `getrandom` | MIT OR Apache-2.0 | Operating-system randomness for tokens and salts |
 | `base64` | MIT OR Apache-2.0 | Token encoding |
 | `uuid` | Apache-2.0 OR MIT | UUIDv7 identifiers |

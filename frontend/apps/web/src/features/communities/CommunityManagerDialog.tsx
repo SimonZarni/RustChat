@@ -11,6 +11,7 @@ import { BansPanel } from './BansPanel'
 import { TimeoutsPanel } from './TimeoutsPanel'
 import { SpamControlsPanel } from './SpamControlsPanel'
 import { JoinControlsPanel } from './JoinControlsPanel'
+import { OutgoingWebhooksPanel } from './OutgoingWebhooksPanel'
 
 type Props = {
   community: Community
@@ -99,6 +100,7 @@ export function CommunityManagerDialog({
     <Dialog titleId="manage-community-title" closeLabel="Close community management" onClose={onClose} closeOnBackdrop className="community-manager">
       <p className="eyebrow">COMMUNITY SETTINGS</p>
       <h2 id="manage-community-title">Manage {community.name}</h2>
+      <OutgoingWebhooksPanel communityId={communityId} onError={onError} />
       <InvitesSection communityId={communityId} invites={invites} setInvites={setInvites} onInviteRevoked={onInviteRevoked} onError={onError} />
       <form className="stack-form" onSubmit={saveSettings}>
         <label>Name<input required maxLength={80} value={editName} onChange={(event) => setEditName(event.target.value)} /></label>

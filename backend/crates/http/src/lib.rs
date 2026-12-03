@@ -10,6 +10,7 @@ mod conversations;
 mod error;
 mod messages;
 mod notifications;
+mod outgoing_webhooks;
 mod presence;
 mod realtime;
 mod social;
@@ -84,6 +85,8 @@ pub struct AppState {
     pub(crate) attachments: Option<Arc<rustchat_application::attachments::AttachmentService>>,
     pub(crate) social: Option<Arc<rustchat_application::social::SocialService>>,
     pub(crate) notifications: Option<Arc<rustchat_application::notifications::NotificationService>>,
+    pub(crate) outgoing_webhooks:
+        Option<Arc<dyn rustchat_application::outgoing_webhooks::OutgoingWebhooks>>,
     pub(crate) voice: Option<VoiceConfig>,
     pub(crate) communities: Arc<rustchat_application::communities::CommunityService>,
     pub(crate) events: broadcast::Sender<Message>,
@@ -133,6 +136,7 @@ impl AppState {
             attachments: None,
             social: None,
             notifications: None,
+            outgoing_webhooks: None,
             voice: None,
             communities,
             events: events.messages,
@@ -251,6 +255,14 @@ impl AppState {
 
     pub fn with_social(mut self, social: Arc<rustchat_application::social::SocialService>) -> Self {
         self.social = Some(social);
+        self
+    }
+
+    pub fn with_outgoing_webhooks(
+        mut self,
+        service: Arc<dyn rustchat_application::outgoing_webhooks::OutgoingWebhooks>,
+    ) -> Self {
+        self.outgoing_webhooks = Some(service);
         self
     }
 
@@ -575,6 +587,18 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/communities/{community_id}/reports",
             post(communities::create_report).get(communities::list_reports),
+        )
+        .route(
+            "/communities/{community_id}/outgoing-webhooks",
+            post(outgoing_webhooks::create).get(outgoing_webhooks::list),
+        )
+        .route(
+            "/communities/{community_id}/outgoing-webhooks/{webhook_id}",
+            delete(outgoing_webhooks::delete).put(outgoing_webhooks::update),
+        )
+        .route(
+            "/communities/{community_id}/outgoing-webhooks/{webhook_id}/deliveries",
+            get(outgoing_webhooks::deliveries),
         )
         .route(
             "/communities/{community_id}/reports/bulk-resolve",

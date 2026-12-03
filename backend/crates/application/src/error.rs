@@ -59,6 +59,8 @@ pub enum AppError {
     InvalidMfaCode,
     #[error("conversation request is invalid")]
     InvalidConversationRequest,
+    #[error("outgoing webhook settings are invalid")]
+    InvalidOutgoingWebhook,
     #[error("you are temporarily unable to send messages in this community")]
     MemberTimedOut,
     #[error("slow mode is active; retry in {retry_after_secs} seconds")]

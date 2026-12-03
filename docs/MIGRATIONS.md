@@ -25,6 +25,8 @@ Fifty-four migrations currently exist: `0001_identity.sql` (users and sessions),
 - CI (once at least one released schema exists) also upgrades a database created from the previous release.
 - Integration tests run against real PostgreSQL, not mocks.
 
+Migration `0056_outgoing_webhooks.sql` adds integration and delivery tables and transactional message/member triggers. Apply before starting the new server. Roll back by deploying compatible older code and a corrective migration; deleting the tables loses queued events and integration configuration.
+
 ## 5. Open items
 
 - Migration `0055_report_evidence.sql` adds nullable report snapshots and a partial cleanup index without backfilling older reports. Deploy the migration before the updated server. A rollback to older code leaves evidence columns in place; restoring or deleting backups follows the operator's separate backup retention policy.

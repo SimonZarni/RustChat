@@ -256,3 +256,5 @@ Do not begin with microservices, Kubernetes, sharding or a custom media server.
 - [Database](DATABASE.md)
 - [API and realtime protocol](API_AND_REALTIME.md)
 - [Security](SECURITY.md)
+
+Outgoing webhook integrations use a separate PostgreSQL delivery queue and short leases per instance. Database triggers enqueue identifier-only events in the source transaction. A bounded worker sends signed HTTPS requests using validated and pinned public addresses. See [ADR 0020](adr/0020-outgoing-webhooks.md).

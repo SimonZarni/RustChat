@@ -7,6 +7,7 @@ pub mod conversations;
 pub mod error;
 pub mod messages;
 pub mod notifications;
+pub mod outgoing_webhooks;
 pub mod ports;
 pub mod ratelimit;
 pub mod search;

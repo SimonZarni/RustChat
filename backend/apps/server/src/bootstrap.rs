@@ -18,6 +18,7 @@ use rustchat_infrastructure::{
     attachments::S3AttachmentStorage,
     cluster::{PgEventBus, PgPresenceStore},
     mfa::AesGcmTotpEngine,
+    outgoing_webhooks::PgOutgoingWebhooks,
     postgres::{
         self, PgAttachmentRepository, PgCommunityRepository, PgConversationRepository,
         PgMessageRepository, PgMfaRepository, PgNotificationRepository, PgOutboxRepository,
@@ -193,6 +194,26 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             async move { postgres::ready(&pool).await }
         }
     });
+    let outgoing_webhooks = match std::env::var("RUSTCHAT_OUTGOING_WEBHOOK_KEY") {
+        Ok(value) if !value.trim().is_empty() => {
+            let value = value.trim();
+            if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(
+                    "RUSTCHAT_OUTGOING_WEBHOOK_KEY must be 64 hexadecimal characters".into(),
+                );
+            }
+            let mut key = [0u8; 32];
+            for (index, byte) in key.iter_mut().enumerate() {
+                *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16)?;
+            }
+            Some(Arc::new(PgOutgoingWebhooks::new(pool.clone(), key)))
+        }
+        _ => None,
+    };
+    let state = match outgoing_webhooks.as_ref() {
+        Some(service) => state.with_outgoing_webhooks(service.clone()),
+        None => state,
+    };
     let state = match config.livekit.as_ref() {
         Some(livekit) => state.with_voice(VoiceConfig {
             url: livekit.url.clone(),
@@ -257,6 +278,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let publisher = cluster::spawn_outbox_dispatcher(outbox, event_sender, bus);
     let heartbeat = cluster::spawn_presence_heartbeat(presence_store);
     let missed_calls = rustchat_http::spawn_missed_call_dispatcher(state.clone());
+    let outgoing_dispatcher = outgoing_webhooks.map(|service| service.spawn());
     let attachment_cleanup = attachment_service.map(spawn_attachment_cleanup);
     let spam_edit_cleanup = spawn_spam_edit_cleanup(PgMessageRepository::new(pool.clone()));
     let report_evidence_cleanup =
@@ -270,6 +292,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     publisher.abort();
     heartbeat.abort();
     missed_calls.abort();
+    if let Some(dispatcher) = outgoing_dispatcher {
+        dispatcher.abort();
+    }
     spam_edit_cleanup.abort();
     report_evidence_cleanup.abort();
     if let Some(cleanup) = attachment_cleanup {

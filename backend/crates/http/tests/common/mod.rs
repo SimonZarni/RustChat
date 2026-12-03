@@ -100,6 +100,7 @@ pub struct Options {
     pub rate_limits: RateLimitConfig,
     pub client_ip: ClientIpSource,
     pub voice: Option<VoiceConfig>,
+    pub outgoing_webhooks: bool,
 }
 
 impl Default for Options {
@@ -123,6 +124,7 @@ impl Default for Options {
             },
             client_ip: ClientIpSource::Peer,
             voice: None,
+            outgoing_webhooks: false,
         }
     }
 }
@@ -230,6 +232,14 @@ pub fn node(pool: PgPool, options: Options) -> Node {
     }
     if let Some(voice) = options.voice {
         state = state.with_voice(voice);
+    }
+    if options.outgoing_webhooks {
+        state = state.with_outgoing_webhooks(Arc::new(
+            rustchat_infrastructure::outgoing_webhooks::PgOutgoingWebhooks::new(
+                pool.clone(),
+                [7; 32],
+            ),
+        ));
     }
     if let Some(instance) = options.cluster {
         let outbox = Arc::new(PgOutboxRepository::new(pool.clone()));

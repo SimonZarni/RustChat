@@ -229,6 +229,11 @@ impl IntoResponse for ApiError {
                     "INVALID_CONVERSATION",
                     "The conversation request is invalid.",
                 ),
+                AppError::InvalidOutgoingWebhook => body(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "INVALID_OUTGOING_WEBHOOK",
+                    "Use a valid name, a public HTTPS destination and at least one supported event. A community can have up to 10 outgoing webhooks.",
+                ),
                 AppError::MemberTimedOut => body(
                     StatusCode::FORBIDDEN,
                     "MEMBER_TIMED_OUT",
