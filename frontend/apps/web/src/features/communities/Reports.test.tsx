@@ -24,12 +24,14 @@ it('loads and resolves reports with a resolution', async () => {
   let open = true
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method === 'POST') { open = false; return new Response(null, { status: 204 }) }
-    return new Response(JSON.stringify({ reports: open ? [{ id: 'r1', target_kind: 'message', target_message_id: 'm1', channel_name: 'chat', message_content: 'hello', reason: 'Spam', reporter_id: 'u1', created_at: '2026-01-01T00:00:00Z' }] : [] }), { status: 200 })
+    return new Response(JSON.stringify({ reports: open ? [{ id: 'r1', target_kind: 'message', target_message_id: 'm1', channel_name: 'chat', message_content: 'edited', evidence_content: 'hello', reason: 'Spam', reporter_id: 'u1', created_at: '2026-01-01T00:00:00Z' }] : [] }), { status: 200 })
   }))
   const prompt = vi.fn(async () => 'Reviewed')
   render(<DialogsContext.Provider value={{ prompt, confirm: async () => true }}><ReportsPanel communityId="community" onError={() => {}} /></DialogsContext.Provider>)
   fireEvent.click(screen.getByRole('button', { name: 'Load reports' }))
   await screen.findByText('hello')
+  expect(screen.getByText('Message when reported:')).toBeInTheDocument()
+  expect(screen.queryByText('edited')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Resolve report' }))
   await screen.findByText('No open reports.')
   expect(prompt).toHaveBeenCalled()

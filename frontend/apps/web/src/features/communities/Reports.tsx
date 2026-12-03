@@ -4,7 +4,7 @@ import { useDialogs } from '../../components/dialogs-context'
 import { api, errorMessage } from '../../lib/api'
 import type { User } from '../../types'
 
-type Report = { id: string; reporter_id: string | null; target_user_id: string | null; target_message_id: string | null; target_kind: string; target_username: string | null; channel_name: string | null; message_content: string | null; reason: string; created_at: string; resolved_at?: string | null; resolution?: string | null }
+type Report = { id: string; reporter_id: string | null; target_user_id: string | null; target_message_id: string | null; target_kind: string; target_username: string | null; channel_name: string | null; message_content: string | null; evidence_content?: string | null; reason: string; created_at: string; resolved_at?: string | null; resolution?: string | null }
 
 export function ReportMemberDialog({ communityId, userId, onClose, onError, onSubmitted }: { communityId: string; userId: string; onClose: () => void; onError: (message: string) => void; onSubmitted?: () => void }) {
   const [members, setMembers] = useState<User[]>([])
@@ -64,7 +64,7 @@ export function ReportsPanel({ communityId, onError }: { communityId: string; on
     try { await api(`/api/v1/communities/${communityId}/reports/bulk-resolve`, { method: 'POST', body: JSON.stringify({ report_ids: selected, resolution }) }); await load() }
     catch { onError('Could not resolve the selected reports. They may have changed; refresh and try again.'); setBusy(false) }
   }
-  return <section className="manager-section"><h3>Reports</h3>
+  return <section className="manager-section"><h3>Reports</h3><p>Message snapshots are available for 90 days to reviewers who can read the channel. Backup retention may differ.</p>
     <label>Report status<select disabled={busy} value={status} onChange={(event) => { const value = event.target.value; setStatus(value); setSelected([]); if (reports !== null) { setReports(null); setCursor(null); void load(value, kind) } }}><option value="open">Open</option><option value="resolved">Resolved</option><option value="all">All</option></select></label>
     <label>Report type<select disabled={busy} value={kind} onChange={(event) => { const value = event.target.value; setKind(value); setSelected([]); if (reports !== null) { setReports(null); setCursor(null); void load(status, value) } }}><option value="all">All types</option><option value="user">Member</option><option value="message">Message</option></select></label>
     <button type="button" className="outline-button" disabled={busy} onClick={() => void load()}>{reports ? 'Refresh reports' : 'Load reports'}</button>
@@ -73,7 +73,7 @@ export function ReportsPanel({ communityId, onError }: { communityId: string; on
     {reports?.map((report) => <article key={report.id}>
       {!report.resolved_at && <label><input type="checkbox" aria-label={`Select report ${report.id}`} checked={selected.includes(report.id)} disabled={busy || (selected.length >= 50 && !selected.includes(report.id))} onChange={(event) => { const checked = event.currentTarget.checked; setSelected((current) => checked ? [...current, report.id] : current.filter((id) => id !== report.id)) }} /> Select report</label>}
       <p><strong>{report.target_kind === 'message' ? 'Message' : 'Member'} report</strong> - {new Date(report.created_at).toLocaleString()} - {report.resolved_at ? 'Resolved' : 'Open'}</p>
-      <p>Target: {report.target_username ?? report.target_message_id ?? report.target_user_id ?? 'Removed'}</p>{report.channel_name && <p>Channel: #{report.channel_name}</p>}{report.message_content && <blockquote>{report.message_content}</blockquote>}<p>Reported by: {report.reporter_id ?? 'Removed account'}</p><p>{report.reason}</p>
+      <p>Target: {report.target_username ?? report.target_message_id ?? report.target_user_id ?? 'Removed'}</p>{report.channel_name && <p>Channel: #{report.channel_name}</p>}{report.evidence_content != null ? <><p>Message when reported:</p><blockquote>{report.evidence_content}</blockquote></> : report.message_content && <><p>Current message (no snapshot available):</p><blockquote>{report.message_content}</blockquote></>}<p>Reported by: {report.reporter_id ?? 'Removed account'}</p><p>{report.reason}</p>
       {report.resolved_at ? <p>Resolution: {report.resolution}</p> : <button type="button" disabled={busy} onClick={() => void resolve(report)}>Resolve report</button>}
     </article>)}
     {cursor && <button type="button" className="outline-button" disabled={busy} onClick={() => void load(status, kind, cursor)}>{busy ? 'Loading...' : 'Load more reports'}</button>}

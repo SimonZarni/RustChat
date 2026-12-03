@@ -1519,6 +1519,7 @@ pub struct CommunityReport {
     pub target_username: Option<String>,
     pub channel_name: Option<String>,
     pub message_content: Option<String>,
+    pub evidence_content: Option<String>,
     pub reason: String,
     pub created_at: OffsetDateTime,
     pub resolved_at: Option<OffsetDateTime>,

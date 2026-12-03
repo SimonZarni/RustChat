@@ -27,4 +27,5 @@ Fifty-four migrations currently exist: `0001_identity.sql` (users and sessions),
 
 ## 5. Open items
 
+- Migration `0055_report_evidence.sql` adds nullable report snapshots and a partial cleanup index without backfilling older reports. Deploy the migration before the updated server. A rollback to older code leaves evidence columns in place; restoring or deleting backups follows the operator's separate backup retention policy.
 - PostgreSQL 17 and 18 are supported (the two newest majors); CI runs the backend suite and the backup check on both, and the Compose files default to 18. Drop the oldest major only after announcing it and when a feature needs the newer one.

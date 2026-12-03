@@ -131,7 +131,7 @@ async fn report_pages_filters_and_bulk_resolution_are_scoped_and_atomic(pool: Pg
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn reports_are_scoped_and_only_managers_can_review_and_resolve(pool: PgPool) {
-    let app = app(pool, Options::default());
+    let app = app(pool.clone(), Options::default());
     let owner = register(&app, "owner").await;
     let member = register(&app, "member").await;
     let outsider = register(&app, "outsider").await;
@@ -328,6 +328,93 @@ async fn reports_are_scoped_and_only_managers_can_review_and_resolve(pool: PgPoo
         "reported content"
     );
     assert_eq!(page.json["reports"][0]["channel_name"], "chat");
+    assert_eq!(
+        page.json["reports"][0]["evidence_content"],
+        "reported content"
+    );
+    let message_path = format!("/api/v1/conversations/{conversation}/messages/{message}");
+    assert_eq!(
+        call(
+            &app,
+            Method::PATCH,
+            &message_path,
+            Some(json!({"content":"edited content"})),
+            Some(&owner_cookie)
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    let edited = call(&app, Method::GET, &path, None, Some(&owner_cookie)).await;
+    assert_eq!(
+        edited.json["reports"][0]["message_content"],
+        "edited content"
+    );
+    assert_eq!(
+        edited.json["reports"][0]["evidence_content"],
+        "reported content"
+    );
+    assert_eq!(
+        call(
+            &app,
+            Method::DELETE,
+            &message_path,
+            None,
+            Some(&owner_cookie)
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+    let deleted = call(&app, Method::GET, &path, None, Some(&owner_cookie)).await;
+    assert!(deleted.json["reports"][0]["message_content"].is_null());
+    assert_eq!(
+        deleted.json["reports"][0]["evidence_content"],
+        "reported content"
+    );
+    let community_uuid = Uuid::parse_str(id).unwrap();
+    let member_uuid = Uuid::parse_str(member.json["user"]["id"].as_str().unwrap()).unwrap();
+    let role = Uuid::now_v7();
+    sqlx::query("INSERT INTO community_roles(id,community_id,name,position,permissions) VALUES($1,$2,'Reviewer',1000,16)").bind(role).bind(community_uuid).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO community_member_roles(community_id,user_id,role_id) VALUES($1,$2,$3)",
+    )
+    .bind(community_uuid)
+    .bind(member_uuid)
+    .bind(role)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let hidden_channel = Uuid::parse_str(channel.json["channel"]["id"].as_str().unwrap()).unwrap();
+    sqlx::query(
+        "INSERT INTO channel_role_overrides(channel_id,role_id,deny_permissions) VALUES($1,$2,129)",
+    )
+    .bind(hidden_channel)
+    .bind(role)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let restricted = call(&app, Method::GET, &path, None, Some(&member_cookie)).await;
+    assert_eq!(restricted.status, StatusCode::OK);
+    assert!(restricted.json["reports"][0]["evidence_content"].is_null());
+    sqlx::query("UPDATE community_reports SET created_at=now()-interval '91 days' WHERE target_message_id=$1").bind(Uuid::parse_str(message).unwrap()).execute(&pool).await.unwrap();
+    let expired = call(&app, Method::GET, &path, None, Some(&owner_cookie)).await;
+    assert!(expired.json["reports"][0]["evidence_content"].is_null());
+    assert_eq!(
+        rustchat_infrastructure::postgres::PgCommunityRepository::new(pool.clone())
+            .cleanup_expired_report_evidence()
+            .await
+            .unwrap(),
+        1
+    );
+    let retained: Option<String> = sqlx::query_scalar(
+        "SELECT evidence_content FROM community_reports WHERE target_message_id=$1",
+    )
+    .bind(Uuid::parse_str(message).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(retained.is_none());
     let roles = call(
         &app,
         Method::GET,

@@ -259,6 +259,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let missed_calls = rustchat_http::spawn_missed_call_dispatcher(state.clone());
     let attachment_cleanup = attachment_service.map(spawn_attachment_cleanup);
     let spam_edit_cleanup = spawn_spam_edit_cleanup(PgMessageRepository::new(pool.clone()));
+    let report_evidence_cleanup =
+        spawn_report_evidence_cleanup(PgCommunityRepository::new(pool.clone()));
     let serve_result = axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
@@ -269,11 +271,32 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     heartbeat.abort();
     missed_calls.abort();
     spam_edit_cleanup.abort();
+    report_evidence_cleanup.abort();
     if let Some(cleanup) = attachment_cleanup {
         cleanup.abort();
     }
     serve_result?;
     Ok(())
+}
+
+fn spawn_report_evidence_cleanup(repository: PgCommunityRepository) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            for _ in 0..10 {
+                match repository.cleanup_expired_report_evidence().await {
+                    Ok(1000) => continue,
+                    Ok(_) => break,
+                    Err(error) => {
+                        tracing::warn!(%error, "expired report evidence cleanup failed");
+                        break;
+                    }
+                }
+            }
+        }
+    })
 }
 
 fn spawn_attachment_cleanup(service: Arc<AttachmentService>) -> tokio::task::JoinHandle<()> {

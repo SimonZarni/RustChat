@@ -2327,6 +2327,12 @@ impl PgCommunityRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    pub async fn cleanup_expired_report_evidence(&self) -> Result<u64, AppError> {
+        let result = sqlx::query("UPDATE community_reports SET evidence_content=NULL WHERE id IN (SELECT id FROM community_reports WHERE evidence_content IS NOT NULL AND created_at < now() - interval '90 days' ORDER BY created_at,id LIMIT 1000 FOR UPDATE SKIP LOCKED)")
+            .execute(&self.pool).await.map_err(db_error)?;
+        Ok(result.rows_affected())
+    }
 }
 
 fn community_from(row: &PgRow) -> Result<Community, AppError> {
@@ -2704,7 +2710,7 @@ impl CommunityRepository for PgCommunityRepository {
         target_message: Option<MessageId>,
         reason: &str,
     ) -> Result<(), AppError> {
-        let result = sqlx::query("INSERT INTO community_reports (id, community_id, reporter_id, target_user_id, target_message_id, target_kind, reason) SELECT $1,$2,$3,$4,$5,CASE WHEN $4::uuid IS NULL THEN 'message' ELSE 'user' END,$6 WHERE EXISTS (SELECT 1 FROM community_members WHERE community_id=$2 AND user_id=$3) AND (($4::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM community_members WHERE community_id=$2 AND user_id=$4)) OR ($5::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM messages m JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE m.id=$5 AND c.community_id=$2 AND channel_has_permission($3,c.id,129))))")
+        let result = sqlx::query("INSERT INTO community_reports (id, community_id, reporter_id, target_user_id, target_message_id, target_kind, reason, evidence_channel_id, evidence_content) SELECT $1,$2,$3,$4,$5,CASE WHEN $4::uuid IS NULL THEN 'message' ELSE 'user' END,$6,(SELECT c.id FROM messages m JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE m.id=$5 AND c.community_id=$2 AND channel_has_permission($3,c.id,129)),(SELECT m.content FROM messages m JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE m.id=$5 AND c.community_id=$2 AND m.deleted_at IS NULL AND channel_has_permission($3,c.id,129)) WHERE EXISTS (SELECT 1 FROM community_members WHERE community_id=$2 AND user_id=$3) AND (($4::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM community_members WHERE community_id=$2 AND user_id=$4)) OR ($5::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM messages m JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE m.id=$5 AND c.community_id=$2 AND channel_has_permission($3,c.id,129))))")
             .bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(target_user.map(|v| v.as_uuid())).bind(target_message.map(|v| v.as_uuid())).bind(reason).execute(&self.pool).await.map_err(db_error)?;
         if result.rows_affected() == 0 {
             return Err(AppError::NotFound);
@@ -2737,7 +2743,7 @@ impl CommunityRepository for PgCommunityRepository {
             ReportKind::User => "user",
             ReportKind::Message => "message",
         });
-        let rows = sqlx::query("SELECT r.id, r.reporter_id, r.target_user_id, r.target_message_id, r.target_kind, r.reason, r.created_at, r.resolved_at, r.resolved_by, r.resolution, u.username AS target_username, CASE WHEN channel_has_permission($2,c.id,129) THEN c.name END AS channel_name, CASE WHEN channel_has_permission($2,c.id,129) AND m.deleted_at IS NULL THEN m.content END AS message_content FROM community_reports r LEFT JOIN users u ON u.id=r.target_user_id LEFT JOIN messages m ON m.id=r.target_message_id LEFT JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE r.community_id=$1 AND community_has_permission($2,r.community_id,16) AND ($3::text='all' OR ($3='open' AND r.resolved_at IS NULL) OR ($3='resolved' AND r.resolved_at IS NOT NULL)) AND ($4::text IS NULL OR r.target_kind=$4) AND ($5::timestamptz IS NULL OR (r.created_at,r.id)>($5,$6)) ORDER BY r.created_at,r.id LIMIT $7")
+        let rows = sqlx::query("SELECT r.id, r.reporter_id, r.target_user_id, r.target_message_id, r.target_kind, r.reason, r.created_at, r.resolved_at, r.resolved_by, r.resolution, u.username AS target_username, CASE WHEN channel_has_permission($2,c.id,129) THEN c.name END AS channel_name, CASE WHEN channel_has_permission($2,c.id,129) AND m.deleted_at IS NULL THEN m.content END AS message_content, CASE WHEN r.created_at >= now() - interval '90 days' AND channel_has_permission($2,r.evidence_channel_id,129) THEN r.evidence_content END AS evidence_content FROM community_reports r LEFT JOIN users u ON u.id=r.target_user_id LEFT JOIN messages m ON m.id=r.target_message_id LEFT JOIN community_channels c ON c.conversation_id=m.conversation_id WHERE r.community_id=$1 AND community_has_permission($2,r.community_id,16) AND ($3::text='all' OR ($3='open' AND r.resolved_at IS NULL) OR ($3='resolved' AND r.resolved_at IS NOT NULL)) AND ($4::text IS NULL OR r.target_kind=$4) AND ($5::timestamptz IS NULL OR (r.created_at,r.id)>($5,$6)) ORDER BY r.created_at,r.id LIMIT $7")
             .bind(community.as_uuid()).bind(caller.as_uuid()).bind(status).bind(kind).bind(query.after.map(|cursor| cursor.created_at)).bind(query.after.map(|cursor| cursor.id)).bind(i64::try_from(query.limit.saturating_add(1)).unwrap_or(i64::MAX)).fetch_all(&self.pool).await.map_err(db_error)?;
         let has_more = rows.len() > query.limit;
         let reports = rows
@@ -2753,6 +2759,7 @@ impl CommunityRepository for PgCommunityRepository {
                     target_username: r.try_get("target_username").map_err(db_error)?,
                     channel_name: r.try_get("channel_name").map_err(db_error)?,
                     message_content: r.try_get("message_content").map_err(db_error)?,
+                    evidence_content: r.try_get("evidence_content").map_err(db_error)?,
                     reason: r.try_get("reason").map_err(db_error)?,
                     created_at: r.try_get("created_at").map_err(db_error)?,
                     resolved_at: r.try_get("resolved_at").map_err(db_error)?,

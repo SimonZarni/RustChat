@@ -49,6 +49,7 @@ pub struct ReportDto {
     target_username: Option<String>,
     channel_name: Option<String>,
     message_content: Option<String>,
+    evidence_content: Option<String>,
     reason: String,
     #[serde(with = "time::serde::rfc3339")]
     created_at: time::OffsetDateTime,
@@ -148,6 +149,7 @@ pub async fn list_reports(
             target_username: r.target_username,
             channel_name: r.channel_name,
             message_content: r.message_content,
+            evidence_content: r.evidence_content,
             reason: r.reason,
             created_at: r.created_at,
             resolved_at: r.resolved_at,
