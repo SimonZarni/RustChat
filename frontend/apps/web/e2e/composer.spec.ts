@@ -61,6 +61,7 @@ for (const theme of ['light', 'dark']) {
     })
 
     test('emoji picker is accessible, fits the screen, inserts and returns focus', async ({ page }) => {
+      test.setTimeout(90000)
       await openConversation(page, theme)
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: 800 })

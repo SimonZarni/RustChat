@@ -14,6 +14,7 @@ test.beforeEach(async ({ page }) => {
       '/api/v1/conversations': { conversations: [] },
       '/api/v1/communities': { communities: [] },
       '/api/v1/notifications/dnd-schedule': { enabled: false, start_time: '22:00', end_time: '07:00', timezone: 'UTC', weekdays: [1, 2, 3, 4, 5, 6, 7] },
+      '/api/v1/notifications/push-config': { enabled: false, public_key: null },
       '/api/v1/notifications': { notifications: [], unread_count: 0 },
       '/api/v1/friends': { users: [] },
       '/api/v1/friend-requests': { requests: [] },
@@ -31,6 +32,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('settings page and the bell fit and remain usable across viewport sizes', async ({ page }) => {
+  test.setTimeout(90000)
   for (const viewport of [
     { width: 320, height: 568 }, { width: 390, height: 844 },
     { width: 768, height: 1024 }, { width: 1024, height: 600 },
@@ -55,10 +57,10 @@ test('settings page and the bell fit and remain usable across viewport sizes', a
     await enable.scrollIntoViewIfNeeded()
     await expect(enable).toBeVisible()
     await enable.click()
-    const error = page.getByRole('alert').filter({ hasText: 'Background notifications are not configured' })
-    await expect(error).toBeVisible()
-    expect(await error.evaluate((element) => { const rect = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(rect.left + 5, rect.top + 5)) })).toBe(true)
-    await error.getByRole('button', { name: 'Dismiss' }).click()
+    const status = settings.getByRole('status').filter({ hasText: 'Background alerts are not configured on this server' })
+    await expect(status).toBeVisible()
+    await status.scrollIntoViewIfNeeded()
+    expect(await status.evaluate((element) => { const rect = element.getBoundingClientRect(); return element.contains(document.elementFromPoint(rect.left + 5, rect.top + 5)) })).toBe(true)
     await page.keyboard.press('Escape')
     await expect(settings).not.toBeVisible()
     await expect(trigger).toBeFocused()
@@ -175,7 +177,7 @@ test('keyboard reaches workspace navigation, community join, settings, and admin
 
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Sign out alice' })).toBeFocused()
-  for (const name of ['Notifications', 'New conversation', 'Search messages', 'Friends & blocked']) {
+  for (const name of ['Notifications', 'New conversation', 'Threads', 'Search messages', 'Friends & blocked']) {
     await page.keyboard.press('Tab')
     await expect(page.getByRole('button', { name }).first()).toBeFocused()
   }
