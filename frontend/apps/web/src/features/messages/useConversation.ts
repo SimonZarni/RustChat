@@ -263,7 +263,7 @@ export function useConversation(
   }, [activeId, olderCursor, loadingOlder, onError])
 
   /** Load one bounded historical page, without presenting it as adjacent to recent history. */
-  const jumpToMessage = useCallback(async (message: Message): Promise<boolean> => {
+  const jumpToMessage = useCallback(async (message: Pick<Message, 'id' | 'conversation_id' | 'sequence'>): Promise<boolean> => {
     const id = activeIdRef.current
     if (!id || message.conversation_id !== id) return false
     const request = ++historyRequest.current
@@ -286,7 +286,7 @@ export function useConversation(
       }).catch(() => {})
       return true
     } catch (cause) {
-      if (request === historyRequest.current && activeIdRef.current === id) onError(errorMessage(cause, 'Could not open the pinned message'))
+      if (request === historyRequest.current && activeIdRef.current === id) onError(errorMessage(cause, 'Could not open the message'))
       return false
     } finally { if (request === historyRequest.current) setLoadingSession(null) }
   }, [onError, replaceReactionsForMessages, historySession])

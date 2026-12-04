@@ -34,8 +34,6 @@ const VoiceRoomDialog = lazy(() => import('./features/voice/VoiceRoomDialog').th
 const CONVERSATION_REFRESH_DELAY_MS = 800
 /** Fallback for activity that has no realtime signal, such as group messages in conversations that are not open. */
 const CONVERSATION_POLL_MS = 30_000
-/** Pages of 50 messages searched back through when opening a search result. */
-const MAX_JUMP_PAGES = 20
 const HIGHLIGHT_MS = 3000
 
 export default function App() {
@@ -58,8 +56,9 @@ function Shell() {
   const [showSettings, setShowSettings] = useState(false)
   const [showSearch, setShowSearch] = useState(false)
   const [showThreads, setShowThreads] = useState(false)
-  // A search result being opened: wait for its conversation, load history until the message is there, then highlight it.
-  const [pendingJump, setPendingJump] = useState<{ conversationId: string; messageId: string; pages: number } | null>(null)
+  // Wait for the selected conversation to finish loading before opening the result.
+  const [pendingJump, setPendingJump] = useState<{ conversationId: string; messageId: string; sequence: number } | null>(null)
+  const jumpRequest = useRef(0)
   const [highlightId, setHighlightId] = useState<string | null>(null)
   const [openThread, setOpenThread] = useState<{ conversation: string; root: string; jump?: { id: string; sequence: number } } | null>(null)
   const settingsButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -146,58 +145,50 @@ function Shell() {
           api<{ channels: Channel[] }>(`/api/v1/communities/${communityId}/channels`),
           api<{ categories: Category[] }>(`/api/v1/communities/${communityId}/categories`),
         ])
-        if (request !== navigationRequestRef.current) return
+        if (request !== navigationRequestRef.current) return false
         if (!channels.channels.some((channel) => channel.conversation_id === conversationId)) throw new Error('This channel is no longer available.')
         communities.setSelectedCommunityId(communityId)
         communities.setChannels(channels.channels)
         communities.setCategories(categories.categories)
         setError('')
         openConversation(conversationId)
-        return
+        return true
       }
       const result = await api<{ conversation: Conversation }>(`/api/v1/conversations/${conversationId}`)
-      if (request !== navigationRequestRef.current) return
+      if (request !== navigationRequestRef.current) return false
       conversationRequestRef.current += 1
       setConversations((current) => [result.conversation, ...current.filter((item) => item.id !== result.conversation.id)])
       setError('')
       openConversation(conversationId)
+      return true
     } catch (cause) {
       if (request === navigationRequestRef.current) setError(errorMessage(cause, 'Could not open conversation'))
+      return false
     }
   }, [communities.setSelectedCommunityId, communities.setChannels, communities.setCategories, openConversation])
 
-  const loadOlderMessages = conversation.loadOlder
   function openSearchHit(hit: SearchHit) {
+    const request = ++jumpRequest.current
     setShowSearch(false)
     setHighlightId(null)
-    if (hit.thread_root_id) {
-      // A thread reply is not in the channel timeline: open its thread instead.
-      setPendingJump(null)
-      setOpenThread({ conversation: hit.conversation_id, root: hit.thread_root_id })
-    } else {
-      const pending = { conversationId: hit.conversation_id, messageId: hit.message_id, pages: 0 }
-      if (conversation.viewingHistory && hit.conversation_id === activeId) {
-        void conversation.jumpToLatest().then((loaded) => { if (loaded) setPendingJump(pending) })
-      } else setPendingJump(pending)
-    }
-    void openNotifiedConversation(hit.conversation_id, hit.channel?.community_id ?? null)
+    setPendingJump(null)
+    void openNotifiedConversation(hit.conversation_id, hit.channel?.community_id ?? null).then((opened) => {
+      if (!opened || request !== jumpRequest.current) return
+      if (hit.thread_root_id) setOpenThread({ conversation: hit.conversation_id, root: hit.thread_root_id, jump: { id: hit.message_id, sequence: hit.sequence } })
+      else { setOpenThread(null); setPendingJump({ conversationId: hit.conversation_id, messageId: hit.message_id, sequence: hit.sequence }) }
+    })
   }
 
-  // Finish opening a search result: once its conversation has loaded, page back through history until the message is
-  // present (bounded), then highlight it. A message that was deleted since the search is reported instead of waited for.
+  const { jumpToMessage, activeIdRef } = conversation
+  // Fetch the bounded page containing the result directly, regardless of its age.
   useEffect(() => {
-    if (!pendingJump || activeId !== pendingJump.conversationId || conversation.loading || conversation.loadingOlder) return
-    if (conversation.activeMessages.some((message) => message.id === pendingJump.messageId)) {
-      setHighlightId(pendingJump.messageId)
-      setPendingJump(null)
-    } else if (conversation.olderCursor !== null && pendingJump.pages < MAX_JUMP_PAGES) {
-      setPendingJump({ ...pendingJump, pages: pendingJump.pages + 1 })
-      void loadOlderMessages()
-    } else {
-      setError('Could not find that message in the conversation. It may have been deleted.')
-      setPendingJump(null)
-    }
-  }, [pendingJump, activeId, conversation.loading, conversation.loadingOlder, conversation.activeMessages, conversation.olderCursor, loadOlderMessages])
+    if (!pendingJump || activeId !== pendingJump.conversationId || conversation.loading) return
+    const request = jumpRequest.current
+    setPendingJump(null)
+    void jumpToMessage({ id: pendingJump.messageId, conversation_id: pendingJump.conversationId, sequence: pendingJump.sequence }).then((found) => {
+      if (found && request === jumpRequest.current && activeIdRef.current === pendingJump.conversationId) setHighlightId(pendingJump.messageId)
+    })
+  }, [pendingJump, activeId, conversation.loading, jumpToMessage, activeIdRef])
   useEffect(() => {
     if (!highlightId) return
     const timer = window.setTimeout(() => setHighlightId(null), HIGHLIGHT_MS)
@@ -402,7 +393,7 @@ function Shell() {
       <ChatPanel
         user={user} active={active} hiddenOnMobile={mobileList} inert={showSettings} connected={realtime.connected} error={error}
         highlightMessageId={highlightId} thread={openThread} onThreadChange={setOpenThread} voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
-        onOpenPinned={(message) => { setHighlightId(null); setPendingJump(null); if (message.thread_root_id) { setOpenThread({ conversation: message.conversation_id, root: message.thread_root_id, jump: { id: message.id, sequence: message.sequence } }) } else { setOpenThread(null); void conversation.jumpToMessage(message).then((found) => { if (found) setHighlightId(message.id) }) } }}
+        onOpenPinned={(message) => { jumpRequest.current++; setHighlightId(null); setPendingJump(null); if (message.thread_root_id) { setOpenThread({ conversation: message.conversation_id, root: message.thread_root_id, jump: { id: message.id, sequence: message.sequence } }) } else { setOpenThread(null); void conversation.jumpToMessage(message).then((found) => { if (found) setHighlightId(message.id) }) } }}
         onDismissError={() => setError('')} onBack={() => setMobileList(true)} onMarkedUnread={() => { navigationRequestRef.current += 1; setActiveId(null); setMobileList(true) }} onStart={() => setShowNewConversation(true)}
         onStartVoice={() => void startVoiceCall()}
         startingVoice={startingCall}

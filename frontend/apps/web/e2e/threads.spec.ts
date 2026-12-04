@@ -19,7 +19,7 @@ async function mockWorkspace(page: Page, theme: string, distant = false, pinnedR
     if (distant && path === '/api/v1/conversations/channel-conv/messages') {
       const before = new URL(route.request().url()).searchParams.get('before_sequence')
       const recent = { ...root, id: 'recent-2000', sequence: 2000, content: 'Most recent message', reply_count: 0 }
-      return route.fulfill({ json: { messages: before ? [root] : [recent], next_before: before ? null : 1900, thread_unread: {} } })
+      return route.fulfill({ json: { messages: before === '2' ? [root] : [recent], next_before: before ? null : 1900, thread_unread: {} } })
     }
     if (path === '/api/v1/conversations/channel-conv/pins') return route.fulfill({ json: { messages: pinned ? [pinnedReply ? replies[0] : root] : [] } })
     if (pinnedReply && path === '/api/v1/conversations/channel-conv/messages/root-1/thread' && new URL(route.request().url()).searchParams.has('before_sequence')) return route.fulfill({ json: { root, replies: [replies[0]], next_before: null, read_sequence: 0, unread_count: 1 } })
@@ -78,6 +78,9 @@ test('opens a search result after viewing an older pinned message', async ({ pag
   await search.getByLabel('Search text').fill('recent')
   await search.getByRole('button', { name: /Most recent message/ }).click()
   await expect(page.locator('[data-message-id="recent-2000"]')).toHaveClass(/search-hit/)
+  // Search now opens a bounded historical window even if the result happens to be recent.
+  await expect(page.getByText('Viewing earlier messages')).toBeVisible()
+  await page.getByRole('button', { name: 'Jump to latest' }).click()
   await expect(page.getByText('Viewing earlier messages')).toHaveCount(0)
 })
 
