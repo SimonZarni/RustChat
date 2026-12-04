@@ -27,6 +27,8 @@ Fifty-four migrations currently exist: `0001_identity.sql` (users and sessions),
 
 Migration `0056_outgoing_webhooks.sql` adds integration and delivery tables and transactional message/member triggers. Apply before starting the new server. Roll back by deploying compatible older code and a corrective migration; deleting the tables loses queued events and integration configuration.
 
+Migration `0057_moderation_history.sql` adds short-lived private duplicate-hash storage. Migrations 0058?0062 build indexes on existing tables concurrently, one per non-transactional migration. If a concurrent build is interrupted, check for and drop its invalid index before retrying; SQLx migration bookkeeping may need operator repair. Apply all migrations before running the updated backend; rollback requires a corrective migration.
+
 ## 5. Open items
 
 - Migration `0055_report_evidence.sql` adds nullable report snapshots and a partial cleanup index without backfilling older reports. Deploy the migration before the updated server. A rollback to older code leaves evidence columns in place; restoring or deleting backups follows the operator's separate backup retention policy.

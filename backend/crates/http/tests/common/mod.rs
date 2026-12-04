@@ -101,6 +101,7 @@ pub struct Options {
     pub client_ip: ClientIpSource,
     pub voice: Option<VoiceConfig>,
     pub outgoing_webhooks: bool,
+    pub private_duplicate_limit: u32,
 }
 
 impl Default for Options {
@@ -125,6 +126,7 @@ impl Default for Options {
             client_ip: ClientIpSource::Peer,
             voice: None,
             outgoing_webhooks: false,
+            private_duplicate_limit: 0,
         }
     }
 }
@@ -178,7 +180,10 @@ pub fn node(pool: PgPool, options: Options) -> Node {
         },
     );
     let messages = MessageService::new(
-        Arc::new(PgMessageRepository::new(pool.clone())),
+        Arc::new(
+            PgMessageRepository::new(pool.clone())
+                .with_private_duplicate_limit(options.private_duplicate_limit),
+        ),
         MessageConfig { max_page_size: 100 },
     );
     let communities = CommunityService::new(

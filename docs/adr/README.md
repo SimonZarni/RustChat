@@ -43,5 +43,6 @@ Statuses: `Proposed`, `Accepted`, `Superseded by NNNN`, `Rejected`.
 | [0018](0018-threads.md) | Channel message threads | Accepted |
 | [0019](0019-document-previews.md) | Text and PDF attachment previews | Accepted |
 | [0020](0020-outgoing-webhooks.md) | Outgoing webhooks | Accepted |
+| [0021](0021-webhook-mentions-and-moderation.md) | Webhook mentions and moderation history | Accepted |
 
 ADRs 0001 to 0008 were written on 2026-11-14, after the decisions had been made in earlier work; their dates reflect when they were recorded, not when the choice was first discussed.

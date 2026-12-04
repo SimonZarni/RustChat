@@ -622,6 +622,10 @@ pub fn router(state: AppState) -> Router {
             delete(communities::remove_member),
         )
         .route(
+            "/communities/{community_id}/members/{user_id}/moderation-history",
+            get(communities::moderation_history),
+        )
+        .route(
             "/communities/{community_id}/bans",
             get(communities::list_bans),
         )
@@ -670,6 +674,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/communities/{community_id}/channels/{channel_id}/webhooks/{webhook_id}",
             delete(webhooks::delete),
+        )
+        .route(
+            "/communities/{community_id}/channels/{channel_id}/webhooks/{webhook_id}/rotate",
+            post(webhooks::rotate),
         )
         .route(
             "/communities/{community_id}/spam-settings",

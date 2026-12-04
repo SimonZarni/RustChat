@@ -12,7 +12,7 @@ export function NotificationDialog({
       <div className="notification-heading"><h2 id="notifications-title">Notifications</h2><button className="text-button" disabled={!unreadCount} onClick={() => void onReadAll()}>Mark all read</button></div>
       {items.length === 0 ? <p className="notification-empty">You’re all caught up.</p> : <div className="notification-list">
         {items.map((item) => {
-          const actor = item.actor_username ? `@${item.actor_username}` : 'Someone'
+          const actor = item.actor_username ? `@${item.actor_username}` : item.actor_webhook_name ? `${item.actor_webhook_name} (webhook)` : 'Someone'
           const description = item.kind === 'missed_call' ? 'called you — missed call' : item.kind === 'direct_message' ? 'sent you a message' : item.kind === 'mention' ? 'mentioned you' : item.kind === 'thread_reply' ? 'replied in a thread you follow' : item.kind === 'friend_request' ? 'sent you a friend request' : item.event_type === 'member_joined' ? 'joined your community' : item.event_type === 'member_left' ? 'left your community' : item.event_type === 'member_removed' ? 'removed a community member' : item.event_type === 'channel_created' ? 'created a channel' : item.event_type === 'channel_updated' ? 'updated a channel' : 'deleted a channel'
           return <button className={`notification-row ${item.read_at ? '' : 'unread'}`} key={item.id} onClick={() => {
             void onRead(item.id)

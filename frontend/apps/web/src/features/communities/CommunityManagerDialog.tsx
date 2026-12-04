@@ -12,6 +12,7 @@ import { TimeoutsPanel } from './TimeoutsPanel'
 import { SpamControlsPanel } from './SpamControlsPanel'
 import { JoinControlsPanel } from './JoinControlsPanel'
 import { OutgoingWebhooksPanel } from './OutgoingWebhooksPanel'
+import { ModerationHistory } from './ModerationHistory'
 
 type Props = {
   community: Community
@@ -110,6 +111,7 @@ export function CommunityManagerDialog({
       <CategoriesSection communityId={communityId} categories={categories} setCategories={setCategories} setChannels={setChannels} onError={onError} />
       <ChannelsSection communityId={communityId} channels={channels} categories={categories} setChannels={setChannels} onChannelDeleted={onChannelDeleted} onError={onError} />
       <MembersSection communityId={communityId} ownerId={community.owner_id} currentUserId={user.id} members={members} setMembers={setMembers} selectedMemberId={selectedMemberId} onMemberRemoved={() => setSelectedMemberId('')} onError={onError} />
+      <ModerationHistory communityId={communityId} members={members} onError={onError} />
       <BansPanel communityId={communityId} onError={onError} />
       <TimeoutsPanel communityId={communityId} onError={onError} />
       <SpamControlsPanel communityId={communityId} onError={onError} />

@@ -3,6 +3,8 @@
 - **Status:** Accepted
 - **Date:** 2026-11-29
 
+This historical decision is amended by [ADR 0021](0021-webhook-mentions-and-moderation.md): incoming URL rotation and explicit allowlisted mentions are now supported.
+
 ## Context
 
 Teams want alerts and automation to post into a channel. Every message so far has a `sender_id` that references a user, and many rules (blocks, mentions, edit ownership, read state, search) assume a person wrote it. Webhooks are called by other systems, not browsers, so the cookie and `Origin` protections do not apply. The server must not fetch arbitrary URLs (CLAUDE.md names SSRF as a risk), and secrets must not be stored in a recoverable form.

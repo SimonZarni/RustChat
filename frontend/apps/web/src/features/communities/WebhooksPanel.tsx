@@ -44,6 +44,15 @@ export function WebhooksPanel({ communityId, channel, onClose, onError }: { comm
     } catch (cause) { onError(errorMessage(cause, 'Could not delete webhook')) }
   }
 
+  async function rotate(webhook: Webhook) {
+    if (!await dialogs.confirm({ title: `Rotate webhook ${webhook.name}?`, detail: 'Its current URL will stop working immediately. Update any integrations using it.', confirmLabel: 'Rotate URL', danger: true })) return
+    try {
+      const created = await api<Created>(`${base}/${webhook.id}/rotate`, { method: 'POST' })
+      setFresh({ name: created.webhook.name, url: `${window.location.origin}${created.url_path}` })
+      setCopied(false)
+    } catch (cause) { onError(errorMessage(cause, 'Could not rotate webhook URL')) }
+  }
+
   async function copy() {
     if (!fresh) return
     try { await navigator.clipboard.writeText(fresh.url); setCopied(true) } catch { onError('Copy is not available here; select the URL and copy it.') }
@@ -53,6 +62,7 @@ export function WebhooksPanel({ communityId, channel, onClose, onError }: { comm
     <section className="manager-section webhooks-panel" aria-label={`Webhooks for ${channel.name}`}>
       <div className="manager-row"><h3>Webhooks for #{channel.name}</h3><button type="button" onClick={onClose}>Close</button></div>
       <p className="muted">A webhook is a secret URL. Anything that can send an HTTP POST with {'{"content": "text"}'} to it posts a message in this channel under the webhook's name.</p>
+      <p className="muted">To notify someone, include their user ID in <code>allowed_mentions</code> and write their @username in the content. Webhooks mention nobody by default.</p>
       {fresh && (
         <div className="webhook-secret" role="status">
           <strong>{fresh.name} is ready.</strong>
@@ -64,6 +74,7 @@ export function WebhooksPanel({ communityId, channel, onClose, onError }: { comm
       {webhooks === null ? <p className="muted">Loading…</p> : webhooks.length === 0 ? <p className="muted">No webhooks yet.</p> : webhooks.map((webhook) => (
         <div className="manager-row" key={webhook.id}>
           <span>{webhook.name}<small> · {webhook.last_used_at ? `last used ${new Date(webhook.last_used_at).toLocaleString()}` : 'never used'}</small></span>
+          <button type="button" onClick={() => void rotate(webhook)} aria-label={`Rotate webhook ${webhook.name}`}>Rotate URL</button>
           <button type="button" onClick={() => void remove(webhook)} aria-label={`Delete webhook ${webhook.name}`}>Delete</button>
         </div>
       ))}

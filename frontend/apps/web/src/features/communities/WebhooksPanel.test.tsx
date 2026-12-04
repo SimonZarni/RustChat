@@ -72,3 +72,12 @@ it('reports a load failure once instead of retrying', async () => {
   await vi.waitFor(() => expect(onError).toHaveBeenCalledWith('Not found.'))
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
+
+it('rotates a webhook only after confirmation and displays the replacement URL', async () => {
+  const { fetchMock, confirm } = setup()
+  await screen.findByText(/Deploy bot/)
+  fireEvent.click(screen.getByRole('button', { name: 'Rotate webhook Deploy bot' }))
+  expect(await screen.findByLabelText('Webhook URL')).toHaveValue(`${window.location.origin}/api/v1/webhooks/w2/SECRET`)
+  expect(confirm).toHaveBeenCalled()
+  expect(fetchMock).toHaveBeenCalledWith('/api/v1/communities/c1/channels/ch1/webhooks/w1/rotate', expect.objectContaining({ method: 'POST' }))
+})

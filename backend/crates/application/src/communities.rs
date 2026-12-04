@@ -162,6 +162,31 @@ impl CommunityService {
             .await
     }
 
+    pub async fn rotate_webhook(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        webhook: WebhookId,
+    ) -> Result<CreatedWebhook, AppError> {
+        let token = self.tokens.generate();
+        let webhook = self
+            .repo
+            .rotate_webhook(
+                caller,
+                community,
+                channel,
+                webhook,
+                token.digest,
+                self.clock.now(),
+            )
+            .await?;
+        Ok(CreatedWebhook {
+            webhook,
+            token: token.raw,
+        })
+    }
+
     /// Whether `secret` belongs to this webhook, without posting anything.
     pub async fn verify_webhook(&self, webhook: WebhookId, secret: &str) -> Result<bool, AppError> {
         self.repo
@@ -176,13 +201,24 @@ impl CommunityService {
         webhook: WebhookId,
         secret: &str,
         content: String,
+        allowed_mentions: Vec<UserId>,
     ) -> Result<Message, AppError> {
+        if allowed_mentions.len() > 20
+            || allowed_mentions
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != allowed_mentions.len()
+        {
+            return Err(AppError::InvalidConversationRequest);
+        }
         let content = MessageContent::parse(content)?;
         self.repo
             .post_webhook_message(
                 webhook,
                 self.tokens.digest(secret),
                 content,
+                allowed_mentions,
                 self.clock.now(),
             )
             .await
@@ -307,6 +343,22 @@ impl CommunityService {
         query: crate::ports::ReportQuery,
     ) -> Result<crate::ports::ReportPage, AppError> {
         self.repo.list_reports(caller, community, query).await
+    }
+
+    pub async fn moderation_history(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+        before: Option<crate::ports::ReportCursor>,
+        limit: usize,
+    ) -> Result<crate::ports::ModerationHistoryPage, AppError> {
+        if !(1..=100).contains(&limit) {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        self.repo
+            .moderation_history(caller, community, member, before, limit)
+            .await
     }
     pub async fn bulk_resolve_reports(
         &self,

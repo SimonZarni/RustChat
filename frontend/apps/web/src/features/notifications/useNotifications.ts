@@ -8,6 +8,7 @@ export type Notification = {
   kind: 'direct_message' | 'mention' | 'friend_request' | 'community_event' | 'missed_call' | 'thread_reply'
   actor_id: string | null
   actor_username: string | null
+  actor_webhook_name?: string | null
   conversation_id: string | null
   message_id: string | null
   thread_root_id?: string | null

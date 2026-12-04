@@ -134,3 +134,5 @@ The server is stateless apart from PostgreSQL, so you can run several replicas f
 - These checks and alerts do not establish a tested disaster-recovery objective. Alert thresholds assume daily backups; adjust them and review backup requirements for your deployment. Exporter and alert delivery services are optional third-party containers and are not covered by Rust/npm dependency scans.
 
 Outgoing webhooks are disabled unless `RUSTCHAT_OUTGOING_WEBHOOK_KEY` is set to 32 random bytes encoded as 64 hexadecimal characters (`openssl rand -hex 32`). Use the same secret on every backend replica, and back it up separately from the database. Losing or changing it invalidates existing destinations and receiver signing secrets; delete and recreate integrations. Apply migration 0056 before enabling the worker. Only public HTTPS destinations are supported.
+
+Optional `RUSTCHAT_PRIVATE_DUPLICATE_LIMIT` controls how many matching messages a sender can send or edit across DMs and groups per minute (0 disables; 1?100 enables). Set the same value on every replica. One-minute normalized text hashes are sensitive; backup retention is separate.

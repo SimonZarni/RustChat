@@ -109,8 +109,19 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             max_page_size: 100,
         },
     ));
+    let private_duplicate_limit = match std::env::var("RUSTCHAT_PRIVATE_DUPLICATE_LIMIT") {
+        Ok(value) if !value.trim().is_empty() => value
+            .parse::<u32>()
+            .ok()
+            .filter(|limit| *limit <= 100)
+            .ok_or("RUSTCHAT_PRIVATE_DUPLICATE_LIMIT must be between 0 and 100")?,
+        _ => 0,
+    };
     let messages = Arc::new(MessageService::new(
-        Arc::new(PgMessageRepository::new(pool.clone())),
+        Arc::new(
+            PgMessageRepository::new(pool.clone())
+                .with_private_duplicate_limit(private_duplicate_limit),
+        ),
         MessageConfig { max_page_size: 100 },
     ));
     let communities = Arc::new(CommunityService::new(

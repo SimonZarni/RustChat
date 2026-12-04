@@ -360,6 +360,7 @@ pub struct NotificationRecord {
     pub kind: String,
     pub actor_id: Option<uuid::Uuid>,
     pub actor_username: Option<String>,
+    pub actor_webhook_name: Option<String>,
     pub conversation_id: Option<uuid::Uuid>,
     pub message_id: Option<uuid::Uuid>,
     /// For a thread reply, the root of its thread, so a client can open it.
@@ -1231,6 +1232,14 @@ pub trait CommunityRepository: Send + Sync {
         target_message: Option<MessageId>,
         reason: &str,
     ) -> Result<(), AppError>;
+    async fn moderation_history(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+        before: Option<ReportCursor>,
+        limit: usize,
+    ) -> Result<ModerationHistoryPage, AppError>;
     async fn list_reports(
         &self,
         caller: UserId,
@@ -1318,6 +1327,15 @@ pub trait CommunityRepository: Send + Sync {
         channel: ChannelId,
         webhook: WebhookId,
     ) -> Result<(), AppError>;
+    async fn rotate_webhook(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        webhook: WebhookId,
+        token_digest: TokenDigest,
+        now: OffsetDateTime,
+    ) -> Result<Webhook, AppError>;
     /// Whether `token_digest` is the secret of this live webhook. Lets a caller
     /// spend a rate-limit budget only for requests that know the secret.
     async fn verify_webhook(
@@ -1332,6 +1350,7 @@ pub trait CommunityRepository: Send + Sync {
         webhook: WebhookId,
         token_digest: TokenDigest,
         content: MessageContent,
+        allowed_mentions: Vec<UserId>,
         now: OffsetDateTime,
     ) -> Result<Message, AppError>;
     async fn create_invite(
@@ -1508,6 +1527,19 @@ pub struct ReportQuery {
 pub struct ReportPage {
     pub reports: Vec<CommunityReport>,
     pub next_cursor: Option<ReportCursor>,
+}
+
+pub struct ModerationHistoryPage {
+    pub entries: Vec<ModerationHistoryEntry>,
+    pub next_cursor: Option<ReportCursor>,
+}
+#[derive(serde::Serialize)]
+pub struct ModerationHistoryEntry {
+    pub id: uuid::Uuid,
+    pub event_type: String,
+    pub details: serde_json::Value,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 pub struct CommunityReport {

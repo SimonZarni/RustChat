@@ -258,3 +258,5 @@ Do not begin with microservices, Kubernetes, sharding or a custom media server.
 - [Security](SECURITY.md)
 
 Outgoing webhook integrations use a separate PostgreSQL delivery queue and short leases per instance. Database triggers enqueue identifier-only events in the source transaction. A bounded worker sends signed HTTPS requests using validated and pinned public addresses. See [ADR 0020](adr/0020-outgoing-webhooks.md).
+
+Incoming webhook URLs can be rotated atomically and webhook mentions require an explicit recipient allowlist and channel read access (ADR 0021). A manage-members-only paginated history combines moderation records without message text. Optional private duplicate detection uses short-lived hashes and per-user PostgreSQL row locks shared across backend replicas.

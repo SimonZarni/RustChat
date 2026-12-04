@@ -688,7 +688,7 @@ impl NotificationRepository for PgNotificationRepository {
         Ok(recipients.into_iter().map(UserId::from_uuid).collect())
     }
     async fn list(&self, user: UserId, limit: usize) -> Result<Vec<NotificationRecord>, AppError> {
-        let rows=sqlx::query("SELECT n.id,n.kind,n.actor_id,u.username AS actor_username,n.conversation_id,n.message_id,tm.thread_root_id,COALESCE(n.community_id,ch.community_id) AS community_id,n.event_type,n.created_at,n.read_at FROM notifications n LEFT JOIN users u ON u.id=n.actor_id LEFT JOIN messages tm ON tm.id=n.message_id LEFT JOIN community_channels ch ON ch.conversation_id=n.conversation_id AND EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id=ch.community_id AND cm.user_id=$1) WHERE n.recipient_id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=n.actor_id) OR (b.blocker_id=n.actor_id AND b.blocked_id=$1)) ORDER BY n.created_at DESC,n.id DESC LIMIT $2")
+        let rows=sqlx::query("SELECT n.id,n.kind,n.actor_id,u.username AS actor_username,CASE WHEN tm.sender_id IS NULL AND channel_has_permission($1,ch.id,129) THEN tm.webhook_name END AS actor_webhook_name,n.conversation_id,n.message_id,tm.thread_root_id,COALESCE(n.community_id,ch.community_id) AS community_id,n.event_type,n.created_at,n.read_at FROM notifications n LEFT JOIN users u ON u.id=n.actor_id LEFT JOIN messages tm ON tm.id=n.message_id LEFT JOIN community_channels ch ON ch.conversation_id=n.conversation_id AND EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id=ch.community_id AND cm.user_id=$1) WHERE n.recipient_id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=n.actor_id) OR (b.blocker_id=n.actor_id AND b.blocked_id=$1)) ORDER BY n.created_at DESC,n.id DESC LIMIT $2")
             .bind(user.as_uuid()).bind(i64::try_from(limit.clamp(1,100)).unwrap_or(100)).fetch_all(&self.pool).await.map_err(db_error)?;
         rows.into_iter()
             .map(|r| {
@@ -697,6 +697,7 @@ impl NotificationRepository for PgNotificationRepository {
                     kind: r.try_get("kind").map_err(db_error)?,
                     actor_id: r.try_get("actor_id").map_err(db_error)?,
                     actor_username: r.try_get("actor_username").map_err(db_error)?,
+                    actor_webhook_name: r.try_get("actor_webhook_name").map_err(db_error)?,
                     conversation_id: r.try_get("conversation_id").map_err(db_error)?,
                     message_id: r.try_get("message_id").map_err(db_error)?,
                     thread_root_id: r.try_get("thread_root_id").map_err(db_error)?,
@@ -2718,6 +2719,59 @@ impl CommunityRepository for PgCommunityRepository {
         Ok(())
     }
 
+    async fn moderation_history(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+        before: Option<rustchat_application::ports::ReportCursor>,
+        limit: usize,
+    ) -> Result<rustchat_application::ports::ModerationHistoryPage, AppError> {
+        use rustchat_application::ports::{
+            ModerationHistoryEntry, ModerationHistoryPage, ReportCursor,
+        };
+        let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,16)")
+            .bind(caller.as_uuid())
+            .bind(community.as_uuid())
+            .fetch_one(&self.pool)
+            .await
+            .map_err(db_error)?;
+        if !permitted {
+            return Err(AppError::NotFound);
+        }
+        let rows = sqlx::query("WITH history AS (\
+          SELECT a.id,a.created_at,a.event_type,CASE WHEN a.event_type='spam.message_blocked' THEN jsonb_build_object('reason',a.details->>'reason','count',a.details->'count') ELSE a.details END AS details FROM community_audit_log a WHERE a.community_id=$1 AND community_has_permission($2,a.community_id,16) AND ((a.event_type IN ('member.banned','member.unbanned','member.timed_out','member.timeout_cleared') AND a.details->>'user_id'=$3::uuid::text) OR (a.event_type='member.removed' AND a.details->>'removed_user_id'=$3::uuid::text) OR (a.event_type='spam.message_blocked' AND a.actor_id=$3)) \
+          UNION ALL SELECT r.id,r.created_at,'report.created'::text,jsonb_build_object('report_id',r.id,'target_kind',r.target_kind,'resolved',r.resolved_at IS NOT NULL) FROM community_reports r LEFT JOIN messages m ON m.id=r.target_message_id WHERE r.community_id=$1 AND community_has_permission($2,r.community_id,16) AND (r.target_user_id=$3 OR m.sender_id=$3) \
+          UNION ALL SELECT a.id,a.created_at,a.event_type,jsonb_build_object('report_id',r.id) FROM community_audit_log a JOIN community_reports r ON r.community_id=a.community_id AND a.details->>'report_id'=r.id::text LEFT JOIN messages m ON m.id=r.target_message_id WHERE a.community_id=$1 AND community_has_permission($2,a.community_id,16) AND a.event_type='report.resolved' AND (r.target_user_id=$3 OR m.sender_id=$3)) \
+          SELECT id,created_at,event_type,details FROM history WHERE ($4::timestamptz IS NULL OR (created_at,id)<($4,$5)) ORDER BY created_at DESC,id DESC LIMIT $6")
+            .bind(community.as_uuid()).bind(caller.as_uuid()).bind(member.as_uuid()).bind(before.map(|c|c.created_at)).bind(before.map(|c|c.id)).bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX)).fetch_all(&self.pool).await.map_err(db_error)?;
+        let has_more = rows.len() > limit;
+        let entries: Vec<ModerationHistoryEntry> = rows
+            .iter()
+            .take(limit)
+            .map(|r| {
+                Ok(ModerationHistoryEntry {
+                    id: r.try_get("id").map_err(db_error)?,
+                    event_type: r.try_get("event_type").map_err(db_error)?,
+                    details: r.try_get("details").map_err(db_error)?,
+                    created_at: r.try_get("created_at").map_err(db_error)?,
+                })
+            })
+            .collect::<Result<_, AppError>>()?;
+        let next_cursor = if has_more {
+            entries.last().map(|e| ReportCursor {
+                created_at: e.created_at,
+                id: e.id,
+            })
+        } else {
+            None
+        };
+        Ok(ModerationHistoryPage {
+            entries,
+            next_cursor,
+        })
+    }
+
     async fn list_reports(
         &self,
         caller: UserId,
@@ -3150,6 +3204,36 @@ impl CommunityRepository for PgCommunityRepository {
         Ok(())
     }
 
+    async fn rotate_webhook(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        channel: ChannelId,
+        webhook: WebhookId,
+        token_digest: TokenDigest,
+        now: OffsetDateTime,
+    ) -> Result<Webhook, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let row = sqlx::query("UPDATE channel_webhooks w SET token_digest=$5 FROM community_channels ch WHERE w.id=$1 AND w.channel_id=$2 AND ch.id=w.channel_id AND ch.community_id=$3 AND community_has_permission($4,ch.community_id,4) RETURNING w.name,w.created_by,w.created_at,w.last_used_at")
+            .bind(webhook.as_uuid()).bind(channel.as_uuid()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(token_digest.0.to_vec()).fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'webhook.rotated',jsonb_build_object('webhook_id',$4::uuid,'channel_id',$5::uuid),$6)")
+            .bind(Uuid::now_v7()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(webhook.as_uuid()).bind(channel.as_uuid()).bind(now).execute(&mut *tx).await.map_err(db_error)?;
+        let result = Webhook {
+            id: webhook,
+            community_id: community,
+            channel_id: channel,
+            name: row.try_get("name").map_err(db_error)?,
+            created_by: row
+                .try_get::<Option<Uuid>, _>("created_by")
+                .map_err(db_error)?
+                .map(UserId::from_uuid),
+            created_at: row.try_get("created_at").map_err(db_error)?,
+            last_used_at: row.try_get("last_used_at").map_err(db_error)?,
+        };
+        tx.commit().await.map_err(db_error)?;
+        Ok(result)
+    }
+
     async fn verify_webhook(
         &self,
         webhook: WebhookId,
@@ -3168,10 +3252,11 @@ impl CommunityRepository for PgCommunityRepository {
         webhook: WebhookId,
         token_digest: TokenDigest,
         content: MessageContent,
+        allowed_mentions: Vec<UserId>,
         now: OffsetDateTime,
     ) -> Result<Message, AppError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let found = sqlx::query("SELECT w.name, ch.conversation_id FROM channel_webhooks w JOIN community_channels ch ON ch.id = w.channel_id WHERE w.id = $1 AND w.token_digest = $2 AND ch.channel_type = 'text'")
+        let found = sqlx::query("SELECT w.name, ch.conversation_id, c.id AS community_id, c.spam_mention_limit, c.spam_duplicate_limit FROM channel_webhooks w JOIN community_channels ch ON ch.id = w.channel_id JOIN communities c ON c.id=ch.community_id WHERE w.id = $1 AND w.token_digest = $2 AND ch.channel_type = 'text' FOR UPDATE OF w")
             .bind(webhook.as_uuid()).bind(token_digest.0.to_vec()).fetch_optional(&mut *tx).await.map_err(db_error)?;
         let Some(found) = found else {
             return Err(AppError::NotFound);
@@ -3179,6 +3264,51 @@ impl CommunityRepository for PgCommunityRepository {
         let name: String = found.try_get("name").map_err(db_error)?;
         let conversation =
             ConversationId::from_uuid(found.try_get("conversation_id").map_err(db_error)?);
+        let allowed_ids: Vec<Uuid> = allowed_mentions.iter().map(UserId::as_uuid).collect();
+        let parsed = if allowed_ids.is_empty() {
+            Vec::new()
+        } else {
+            resolve_mentions(&mut tx, conversation, content.as_str()).await?
+        };
+        let parsed_ids: Vec<Uuid> = parsed
+            .iter()
+            .map(UserId::as_uuid)
+            .filter(|id| allowed_ids.contains(id))
+            .collect();
+        let recipients: Vec<Uuid> = sqlx::query_scalar("SELECT cm.user_id FROM conversation_members cm JOIN community_channels ch ON ch.conversation_id=cm.conversation_id WHERE cm.conversation_id=$1 AND cm.user_id=ANY($2) AND channel_has_permission(cm.user_id,ch.id,129) ORDER BY cm.user_id")
+            .bind(conversation.as_uuid()).bind(&parsed_ids).fetch_all(&mut *tx).await.map_err(db_error)?;
+        let mention_limit: i32 = found.try_get("spam_mention_limit").map_err(db_error)?;
+        let duplicate_limit: i32 = found.try_get("spam_duplicate_limit").map_err(db_error)?;
+        let normalized = content.as_str().trim().to_lowercase();
+        let spam_hash: Vec<u8> = if normalized.is_empty() {
+            Vec::new()
+        } else {
+            Sha256::digest(normalized.as_bytes()).to_vec()
+        };
+        let duplicates: i64 = if duplicate_limit > 0 && !spam_hash.is_empty() {
+            sqlx::query_scalar("SELECT count(*) FROM messages WHERE webhook_id=$1 AND spam_content_hash=$2 AND created_at>clock_timestamp()-interval '1 minute'")
+                .bind(webhook.as_uuid()).bind(&spam_hash).fetch_one(&mut *tx).await.map_err(db_error)?
+        } else {
+            0
+        };
+        let reason = if mention_limit > 0 && recipients.len() > mention_limit as usize {
+            Some("too many mentions in one message")
+        } else if duplicate_limit > 0 && duplicates >= i64::from(duplicate_limit) {
+            Some("repeated message limit reached; try again later")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            let community: Uuid = found.try_get("community_id").map_err(db_error)?;
+            let updated=sqlx::query("UPDATE community_audit_log SET details=jsonb_set(jsonb_set(details,'{count}',to_jsonb(COALESCE((details->>'count')::bigint,1)+1)),'{last_blocked_at}',to_jsonb(clock_timestamp())) WHERE id=(SELECT id FROM community_audit_log WHERE community_id=$1 AND event_type='spam.webhook_blocked' AND details->>'webhook_id'=$2::uuid::text AND details->>'reason'=$3 AND created_at>clock_timestamp()-interval '1 minute' ORDER BY created_at DESC,id DESC LIMIT 1)")
+                .bind(community).bind(webhook.as_uuid()).bind(reason).execute(&mut *tx).await.map_err(db_error)?;
+            if updated.rows_affected() == 0 {
+                sqlx::query("INSERT INTO community_audit_log(id,community_id,event_type,details,created_at) VALUES($1,$2,'spam.webhook_blocked',jsonb_build_object('webhook_id',$3::uuid,'conversation_id',$4::uuid,'reason',$5::text,'count',1,'last_blocked_at',clock_timestamp()),clock_timestamp())")
+                    .bind(Uuid::now_v7()).bind(community).bind(webhook.as_uuid()).bind(conversation.as_uuid()).bind(reason).execute(&mut *tx).await.map_err(db_error)?;
+            }
+            tx.commit().await.map_err(db_error)?;
+            return Err(AppError::SpamBlocked { reason });
+        }
         let now = now
             .replace_nanosecond(now.nanosecond() / 1000 * 1000)
             .unwrap_or(now);
@@ -3187,9 +3317,16 @@ impl CommunityRepository for PgCommunityRepository {
         let id = MessageId::new();
         let client_message_id = Uuid::now_v7();
         let fingerprint: [u8; 32] = Sha256::digest(content.as_str().as_bytes()).into();
-        sqlx::query("INSERT INTO messages (id, conversation_id, sequence, sender_id, webhook_id, webhook_name, client_message_id, content, request_fingerprint, created_at) VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9)")
-            .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(sequence).bind(webhook.as_uuid()).bind(&name).bind(client_message_id).bind(content.as_str()).bind(fingerprint.as_slice()).bind(now)
+        sqlx::query("INSERT INTO messages (id, conversation_id, sequence, sender_id, webhook_id, webhook_name, client_message_id, content, request_fingerprint, created_at, spam_content_hash) VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9, $10)")
+            .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(sequence).bind(webhook.as_uuid()).bind(&name).bind(client_message_id).bind(content.as_str()).bind(fingerprint.as_slice()).bind(now).bind(if spam_hash.is_empty() { None } else { Some(&spam_hash) })
             .execute(&mut *tx).await.map_err(db_error)?;
+        let mentioned_user_ids: Vec<UserId> =
+            recipients.iter().copied().map(UserId::from_uuid).collect();
+        insert_mentions(&mut tx, id, conversation, &mentioned_user_ids).await?;
+        for recipient in &recipients {
+            sqlx::query("INSERT INTO notifications(id,recipient_id,actor_id,kind,source_id,conversation_id,message_id,created_at) SELECT $1,$2,NULL,'mention',$3,$4,$3,$5 WHERE NOT EXISTS(SELECT 1 FROM conversation_notification_preferences p WHERE p.user_id=$2 AND p.conversation_id=$4 AND (p.muted OR (p.muted_until IS NOT NULL AND p.muted_until>now()) OR NOT p.mentions_enabled)) ON CONFLICT DO NOTHING")
+                .bind(Uuid::now_v7()).bind(recipient).bind(id.as_uuid()).bind(conversation.as_uuid()).bind(now).execute(&mut *tx).await.map_err(db_error)?;
+        }
         let payload = serde_json::json!({
             "type": "message.created",
             "version": 1,
@@ -3197,7 +3334,7 @@ impl CommunityRepository for PgCommunityRepository {
             "conversation_id": conversation.as_uuid(),
             "sequence": sequence,
             "occurred_at": now.format(&time::format_description::well_known::Rfc3339).map_err(AppError::internal)?,
-            "payload": { "message_id": id.as_uuid(), "sender_id": serde_json::Value::Null, "webhook_name": name, "client_message_id": client_message_id, "reply_to_message_id": serde_json::Value::Null, "mentioned_user_ids": Vec::<Uuid>::new(), "content": content.as_str() }
+            "payload": { "message_id": id.as_uuid(), "sender_id": serde_json::Value::Null, "webhook_name": name, "client_message_id": client_message_id, "reply_to_message_id": serde_json::Value::Null, "mentioned_user_ids": recipients, "content": content.as_str() }
         });
         sqlx::query("INSERT INTO outbox_events (id, conversation_id, sequence, event_type, payload, created_at) VALUES ($1, $2, $3, 'message.created', $4, $5)")
             .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(sequence).bind(payload).bind(now)
@@ -3221,7 +3358,7 @@ impl CommunityRepository for PgCommunityRepository {
             also_in_channel: false,
             thread_reply_count: 0,
             thread_last_reply_at: None,
-            mentioned_user_ids: Vec::new(),
+            mentioned_user_ids,
             content,
             created_at: now,
             edited_at: None,
@@ -3969,15 +4106,26 @@ async fn append_message_update_event(
 #[derive(Clone)]
 pub struct PgMessageRepository {
     pool: PgPool,
+    private_duplicate_limit: u32,
 }
 
 impl PgMessageRepository {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            private_duplicate_limit: 0,
+        }
+    }
+
+    pub fn with_private_duplicate_limit(mut self, limit: u32) -> Self {
+        self.private_duplicate_limit = limit;
+        self
     }
 
     /// Remove a bounded batch of expired edit hashes. Multiple instances can run this safely.
     pub async fn cleanup_expired_spam_edits(&self) -> Result<u64, AppError> {
+        sqlx::query("DELETE FROM private_spam_hashes WHERE ctid IN (SELECT ctid FROM private_spam_hashes WHERE observed_at<=clock_timestamp()-interval '1 minute' ORDER BY observed_at LIMIT 1000 FOR UPDATE SKIP LOCKED)")
+            .execute(&self.pool).await.map_err(db_error)?;
         let result = sqlx::query("WITH expired AS (SELECT ctid FROM community_spam_edit_history WHERE observed_at<=clock_timestamp()-interval '1 minute' ORDER BY observed_at LIMIT 1000 FOR UPDATE SKIP LOCKED) DELETE FROM community_spam_edit_history h USING expired WHERE h.ctid=expired.ctid")
             .execute(&self.pool).await.map_err(db_error)?;
         Ok(result.rows_affected())
@@ -4012,6 +4160,47 @@ async fn enforce_community_timeout(
             return Err(AppError::MemberTimedOut);
         }
     }
+    Ok(())
+}
+
+async fn check_private_duplicate(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    conversation: ConversationId,
+    caller: UserId,
+    hash: &[u8],
+    limit: u32,
+    exclude: Option<MessageId>,
+) -> Result<bool, AppError> {
+    if limit == 0 || hash.is_empty() {
+        return Ok(false);
+    }
+    let private: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations c WHERE c.id=$1 AND c.kind IN ('direct','group') AND NOT EXISTS(SELECT 1 FROM community_channels ch WHERE ch.conversation_id=c.id))").bind(conversation.as_uuid()).fetch_one(&mut **tx).await.map_err(db_error)?;
+    if !private {
+        return Ok(false);
+    }
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+        .bind(caller.as_uuid())
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(db_error)?;
+    let count: i64 = sqlx::query_scalar("SELECT count(DISTINCT message_id) FROM private_spam_hashes WHERE actor_id=$1 AND content_hash=$2 AND observed_at>clock_timestamp()-interval '1 minute' AND ($3::uuid IS NULL OR message_id<>$3)")
+        .bind(caller.as_uuid()).bind(hash).bind(exclude.map(|id|id.as_uuid())).fetch_one(&mut **tx).await.map_err(db_error)?;
+    if count >= i64::from(limit) {
+        return Err(AppError::SpamBlocked {
+            reason: "repeated message limit reached; try again later",
+        });
+    }
+    Ok(true)
+}
+
+async fn remember_private_hash(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    caller: UserId,
+    message: MessageId,
+    hash: &[u8],
+) -> Result<(), AppError> {
+    sqlx::query("INSERT INTO private_spam_hashes(actor_id,message_id,content_hash) VALUES($1,$2,$3) ON CONFLICT(actor_id,message_id,content_hash) DO UPDATE SET observed_at=clock_timestamp()")
+        .bind(caller.as_uuid()).bind(message.as_uuid()).bind(hash).execute(&mut **tx).await.map_err(db_error)?;
     Ok(())
 }
 
@@ -4527,6 +4716,15 @@ impl MessageRepository for PgMessageRepository {
             tx.commit().await.map_err(db_error)?;
             return Err(AppError::SpamBlocked { reason });
         }
+        let remember_private = check_private_duplicate(
+            &mut tx,
+            conversation,
+            caller,
+            &spam_hash,
+            self.private_duplicate_limit,
+            None,
+        )
+        .await?;
         enforce_channel_slow_mode(&mut tx, conversation, caller).await?;
 
         let raw_now = OffsetDateTime::now_utc();
@@ -4540,6 +4738,9 @@ impl MessageRepository for PgMessageRepository {
         sqlx::query("INSERT INTO messages (id, conversation_id, sequence, sender_id, client_message_id, reply_to_message_id, content, request_fingerprint, created_at, thread_root_id, also_in_channel, spam_content_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CASE WHEN EXISTS(SELECT 1 FROM community_channels WHERE conversation_id=$2) THEN $12 ELSE NULL END)")
             .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(sequence).bind(caller.as_uuid()).bind(client_message_id.as_uuid()).bind(reply_to_message_id.map(|reply| reply.as_uuid())).bind(content.as_str()).bind(fingerprint.as_slice()).bind(now).bind(thread_root_id.map(|root| root.as_uuid())).bind(also_in_channel).bind(if spam_hash.is_empty() { None } else { Some(&spam_hash) })
             .execute(&mut *tx).await.map_err(db_error)?;
+        if remember_private {
+            remember_private_hash(&mut tx, caller, id, &spam_hash).await?;
+        }
         if let Some(root) = thread_root_id {
             sqlx::query("UPDATE messages SET thread_reply_count=thread_reply_count+1, thread_last_reply_at=$2 WHERE id=$1").bind(root.as_uuid()).bind(now).execute(&mut *tx).await.map_err(db_error)?;
         }
@@ -4703,12 +4904,24 @@ impl MessageRepository for PgMessageRepository {
             tx.commit().await.map_err(db_error)?;
             return Err(AppError::SpamBlocked { reason });
         }
+        let remember_private = check_private_duplicate(
+            &mut tx,
+            conversation,
+            caller,
+            &spam_hash,
+            self.private_duplicate_limit,
+            Some(message),
+        )
+        .await?;
         let updated = sqlx::query("UPDATE messages m SET content = $4, edited_at = $5 FROM conversation_members cm WHERE m.id = $3 AND m.conversation_id = $2 AND cm.conversation_id = m.conversation_id AND cm.user_id = $1 AND m.deleted_at IS NULL AND (m.sender_id = $1 OR EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND channel_has_permission($1, ch.id, 256))) RETURNING m.id")
             .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).bind(content.as_str()).bind(now)
             .fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
         if !spam_hash.is_empty() {
             sqlx::query("INSERT INTO community_spam_edit_history(community_id,actor_id,message_id,content_hash) SELECT ch.community_id,$1,$2,$3 FROM community_channels ch JOIN communities c ON c.id=ch.community_id WHERE ch.conversation_id=$4 AND c.spam_duplicate_limit>0 ON CONFLICT(community_id,actor_id,message_id,content_hash) DO UPDATE SET observed_at=clock_timestamp()")
                 .bind(caller.as_uuid()).bind(message.as_uuid()).bind(&spam_hash).bind(conversation.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        }
+        if remember_private {
+            remember_private_hash(&mut tx, caller, message, &spam_hash).await?;
         }
         sqlx::query("DELETE FROM message_mentions WHERE message_id = $1")
             .bind(message.as_uuid())

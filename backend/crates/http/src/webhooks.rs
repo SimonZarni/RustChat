@@ -73,6 +73,8 @@ pub struct CreatedWebhookEnvelope {
 #[serde(deny_unknown_fields)]
 pub struct PostWebhookMessage {
     content: String,
+    #[serde(default)]
+    allowed_mentions: Vec<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -161,6 +163,35 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn rotate(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((community, channel, webhook)): Path<(String, String, String)>,
+) -> Result<Json<CreatedWebhookEnvelope>, ApiError> {
+    let webhook = Uuid::parse_str(&webhook)
+        .map(WebhookId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    let created = state
+        .communities
+        .rotate_webhook(
+            auth.user.id,
+            community_id(&community)?,
+            channel_id(&channel)?,
+            webhook,
+        )
+        .await?;
+    let url_path = format!(
+        "/api/v1/webhooks/{}/{}",
+        created.webhook.id.as_uuid(),
+        created.token
+    );
+    Ok(Json(CreatedWebhookEnvelope {
+        webhook: created.webhook.into(),
+        token: created.token,
+        url_path,
+    }))
+}
+
 /// `POST /api/v1/webhooks/{id}/{secret}`. The secret in the URL is the only
 /// credential, so every failure looks the same (`404`) and failures count
 /// against the caller's network.
@@ -184,16 +215,34 @@ pub async fn post(
     }
     match state
         .communities
-        .post_webhook_message(webhook, &secret, body.content)
+        .post_webhook_message(
+            webhook,
+            &secret,
+            body.content,
+            body.allowed_mentions
+                .into_iter()
+                .map(rustchat_domain::identity::UserId::from_uuid)
+                .collect(),
+        )
         .await
     {
-        Ok(message) => Ok((
-            StatusCode::CREATED,
-            Json(PostedMessage {
-                message_id: message.id.as_uuid(),
-                sequence: message.sequence,
-            }),
-        )),
+        Ok(message) => {
+            for recipient in &message.mentioned_user_ids {
+                state.publish_notification(crate::NotificationEvent {
+                    event_id: message.id.as_uuid(),
+                    recipient_id: recipient.as_uuid(),
+                    kind: "mention".to_owned(),
+                    occurred_at: message.created_at,
+                });
+            }
+            Ok((
+                StatusCode::CREATED,
+                Json(PostedMessage {
+                    message_id: message.id.as_uuid(),
+                    sequence: message.sequence,
+                }),
+            ))
+        }
         Err(AppError::NotFound) => Err(refuse(&state, ip).await),
         Err(other) => Err(other.into()),
     }
