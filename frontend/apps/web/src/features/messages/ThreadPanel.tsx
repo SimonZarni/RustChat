@@ -21,6 +21,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   const [cursor, setCursor] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadingOlder, setLoadingOlder] = useState(false)
+  const [viewingHistory, setViewingHistory] = useState(Boolean(jump))
   const [error, setError] = useState('')
   const [unavailable, setUnavailable] = useState(false)
   const [isMobile, setIsMobile] = useState(() => window.matchMedia?.('(max-width: 700px)').matches ?? false)
@@ -31,6 +32,8 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   const request = useRef(0)
   const initialized = useRef(false)
   const jumped = useRef<string | null>(null)
+  const historicalUpper = useRef<number | null>(jump?.sequence ?? null)
+  const initialJump = useRef(jump)
   const retry = useRef<{ key: string; id: string } | null>(null)
   const path = `/api/v1/conversations/${conversationId}/messages/${rootId}/thread`
   const replaceReactions = conversation.replaceReactionsForMessages
@@ -39,9 +42,9 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   const clearUnread = conversation.clearThreadUnread
 
   useEffect(() => {
-    setViewed(rootId)
+    setViewed(viewingHistory ? null : rootId)
     return () => setViewed(null)
-  }, [rootId, setViewed])
+  }, [rootId, setViewed, viewingHistory])
 
   useLayoutEffect(() => {
     heading.current?.focus()
@@ -70,15 +73,31 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
     return () => window.removeEventListener('keydown', keyboard)
   }, [onClose])
 
-  const load = useCallback(async (before?: number) => {
+  const load = useCallback(async (before?: number, replacement?: 'history' | 'latest', expectedId?: string) => {
     const generation = ++request.current
     try {
       const result = await api<ThreadResponse>(`${path}?limit=50${before ? `&before_sequence=${before}` : ''}`)
       if (generation !== request.current) return false
+      if (expectedId && !result.replies.some((reply) => reply.id === expectedId && !reply.deleted_at)) {
+        setError('Could not find that reply. It may have been deleted or is no longer available.')
+        setUnavailable(true)
+        return false
+      }
       setFollowing(result.following ?? (result.read_sequence !== null || result.root.sender_id === user.id))
       setRoot(result.root)
-      setReplies((current) => mergeBySequence(current, result.replies))
-      if (before !== undefined || !initialized.current) { setCursor(result.next_before); initialized.current = true }
+      if (replacement) {
+        historicalUpper.current = replacement === 'history' ? (before ?? 1) - 1 : null
+        setViewingHistory(replacement === 'history')
+        setReplies(mergeBySequence([], result.replies))
+      } else {
+        setReplies((current) => {
+          const upper = historicalUpper.current
+          if (upper === null) return mergeBySequence(current, result.replies)
+          const existing = new Set(current.map((reply) => reply.id))
+          return mergeBySequence(current, result.replies.filter((reply) => reply.sequence <= upper || existing.has(reply.id)))
+        })
+      }
+      if (before !== undefined || replacement === 'latest' || !initialized.current) { setCursor(result.next_before); initialized.current = true }
       setError('')
       setUnavailable(false)
       const ids = [result.root.id, ...result.replies.map((message) => message.id)]
@@ -87,7 +106,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
         if (generation === request.current) replaceReactions(ids, reactions.reactions)
       }
       const latest = Math.max(0, ...result.replies.map((message) => message.sequence))
-      if (latest && (result.following ?? (result.read_sequence !== null || result.root.sender_id === user.id))) void api(`${path}/read`, { method: 'PUT', body: JSON.stringify({ sequence: latest }) }).then(() => { clearUnread(rootId); window.dispatchEvent(new Event('rustchat:thread-inbox-updated')) }).catch(() => {})
+      if (latest && historicalUpper.current === null && (result.following ?? (result.read_sequence !== null || result.root.sender_id === user.id))) void api(`${path}/read`, { method: 'PUT', body: JSON.stringify({ sequence: latest }) }).then(() => { clearUnread(rootId); window.dispatchEvent(new Event('rustchat:thread-inbox-updated')) }).catch(() => {})
       return true
     } catch (cause) { if (generation === request.current) { setError(errorMessage(cause, 'Could not load thread')); setUnavailable(true) }; return false }
     finally { if (generation === request.current) setLoading(false) }
@@ -95,7 +114,9 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
 
   useEffect(() => {
     // Loading starts from a resolved promise, not synchronously, so the effect itself sets no state.
-    void Promise.resolve().then(() => load())
+    const target = initialJump.current
+    if (target) jumped.current = target.id
+    void Promise.resolve().then(() => target ? load(target.sequence + 1, 'history', target.id) : load())
     const update = (event: Event) => { const detail = (event as CustomEvent<{ root: string; conversation: string }>).detail; if (detail.root === rootId && detail.conversation === conversationId) void load() }
     const reconnect = () => { void load() }
     window.addEventListener('rustchat:thread-updated', update)
@@ -106,7 +127,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   useEffect(() => {
     if (!jump || loading || jumped.current === jump.id) return
     jumped.current = jump.id
-    if (!replies.some((reply) => reply.id === jump.id)) void Promise.resolve().then(() => load(jump.sequence + 1))
+    if (!replies.some((reply) => reply.id === jump.id && !reply.deleted_at)) void Promise.resolve().then(() => load(jump.sequence + 1, 'history', jump.id))
   }, [jump, loading, replies, load])
 
   async function toggleFollow() {
@@ -132,15 +153,16 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
       retry.current = null
       setQuote(null)
       setAlsoInChannel(false)
-      setReplies((current) => mergeBySequence(current, [result.message]))
-      await load()
+      if (historicalUpper.current === null) setReplies((current) => mergeBySequence(current, [result.message]))
+      await load(undefined, historicalUpper.current === null ? undefined : 'latest')
       void refreshRoot(rootId)
     } catch (cause) { setError(errorMessage(cause, 'Could not send reply')); throw cause }
   }
 
   return <aside ref={panel} className="thread-panel" role={isMobile ? 'dialog' : 'region'} aria-modal={isMobile ? true : undefined} aria-labelledby="thread-heading">
     <header className="thread-header"><h2 id="thread-heading" ref={heading} tabIndex={-1}>Thread</h2><button type="button" disabled={!root || followPending || unavailable} onClick={() => void toggleFollow()}>{following ? 'Unfollow' : 'Follow'}</button><button type="button" onClick={onClose} aria-label="Close thread">×</button></header>
-    {error && <p role="alert">{error} {unavailable && <button type="button" onClick={() => void load()}>Retry</button>}</p>}
+    {viewingHistory && <div className="history-navigation" role="status"><span>Viewing earlier replies</span><button type="button" onClick={() => void load(undefined, 'latest')}>Jump to latest</button></div>}
+    {error && <p role="alert">{error} {unavailable && <button type="button" onClick={() => void (jump ? load(jump.sequence + 1, 'history', jump.id) : load())}>Retry</button>}</p>}
     {root && <MessageList user={user} title="thread" messages={[root, ...replies]} loading={loading} olderCursor={cursor} loadingOlder={loadingOlder} onLoadOlder={older} profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions} readCursors={{}} deliveryCursors={{}} typingUserId={null} communityId={communityId} highlightMessageId={jump?.id}
       onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)} onReply={setQuote} onPin={onPin} pinnedIds={pinnedIds}
       onEdit={(message) => void conversation.edit(message).then(() => load())} onDelete={(message) => void conversation.remove(message).then(() => load())} />}

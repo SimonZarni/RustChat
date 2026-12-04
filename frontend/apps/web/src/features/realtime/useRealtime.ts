@@ -150,7 +150,7 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
         deleted_at: payload.deleted_at,
       }])
       if (data.type === 'message.created') void convo.refreshAttachments(payload.message_id)
-      if (data.sequence && data.sequence > 0) { convo.recordDelivered(data.sequence); void convo.markRead(data.sequence) }
+      if (data.sequence && data.sequence > 0) { convo.recordDelivered(data.sequence); if (!convo.viewingHistory) void convo.markRead(data.sequence) }
     }
 
     const connect = () => {

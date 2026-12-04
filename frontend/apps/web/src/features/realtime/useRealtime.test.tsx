@@ -84,6 +84,31 @@ it('updates a thread root and tells an open thread, but keeps thread replies out
   window.removeEventListener('rustchat:thread-updated', listener)
 })
 
+it('acknowledges delivery without marking new messages read while viewing older history', async () => {
+  class Socket {
+    static OPEN = 1
+    static latest: Socket
+    readyState = 1
+    onopen: (() => void) | null = null
+    onclose: (() => void) | null = null
+    onmessage: ((event: MessageEvent) => void) | null = null
+    onerror: (() => void) | null = null
+    constructor() { Socket.latest = this }
+    send() {}
+    close() { this.onclose?.() }
+  }
+  vi.stubGlobal('WebSocket', Socket)
+  const conversation = { viewingHistory: true, activeIdRef: { current: 'one' }, resync: vi.fn(async () => {}), mergeMessages: vi.fn(), refreshAttachments: vi.fn(), recordDelivered: vi.fn(), markRead: vi.fn() } as unknown as ConversationState
+  const communities = { selectedCommunityIdRef: { current: null }, loadCommunities: vi.fn(async () => {}) } as unknown as CommunityState
+  const user = { id: 'me', username: 'me', created_at: '2026-01-01T00:00:00Z' }
+  const socketRef = { current: null }
+  renderHook(() => useRealtime({ user, activeId: 'one', socketRef, conversation, communities, onNotification: () => {} }))
+  await act(async () => { await Socket.latest.onopen?.() })
+  act(() => Socket.latest.onmessage?.(new MessageEvent('message', { data: JSON.stringify({ type: 'message.created', conversation_id: 'one', sequence: 2001, payload: { message_id: 'new', sender_id: 'peer', client_message_id: 'key', content: 'new' } }) })))
+  expect(conversation.recordDelivered).toHaveBeenCalledWith(2001)
+  expect(conversation.markRead).not.toHaveBeenCalled()
+})
+
 it('refreshes the conversation list on activity without creating notifications', async () => {
   class Socket {
     static OPEN = 1

@@ -174,7 +174,12 @@ function Shell() {
       // A thread reply is not in the channel timeline: open its thread instead.
       setPendingJump(null)
       setOpenThread({ conversation: hit.conversation_id, root: hit.thread_root_id })
-    } else setPendingJump({ conversationId: hit.conversation_id, messageId: hit.message_id, pages: 0 })
+    } else {
+      const pending = { conversationId: hit.conversation_id, messageId: hit.message_id, pages: 0 }
+      if (conversation.viewingHistory && hit.conversation_id === activeId) {
+        void conversation.jumpToLatest().then((loaded) => { if (loaded) setPendingJump(pending) })
+      } else setPendingJump(pending)
+    }
     void openNotifiedConversation(hit.conversation_id, hit.channel?.community_id ?? null)
   }
 
@@ -397,7 +402,7 @@ function Shell() {
       <ChatPanel
         user={user} active={active} hiddenOnMobile={mobileList} inert={showSettings} connected={realtime.connected} error={error}
         highlightMessageId={highlightId} thread={openThread} onThreadChange={setOpenThread} voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
-        onOpenPinned={(message) => { setHighlightId(null); if (message.thread_root_id) { setPendingJump(null); setOpenThread({ conversation: message.conversation_id, root: message.thread_root_id, jump: { id: message.id, sequence: message.sequence } }) } else { setOpenThread(null); setPendingJump({ conversationId: message.conversation_id, messageId: message.id, pages: 0 }) } }}
+        onOpenPinned={(message) => { setHighlightId(null); setPendingJump(null); if (message.thread_root_id) { setOpenThread({ conversation: message.conversation_id, root: message.thread_root_id, jump: { id: message.id, sequence: message.sequence } }) } else { setOpenThread(null); void conversation.jumpToMessage(message).then((found) => { if (found) setHighlightId(message.id) }) } }}
         onDismissError={() => setError('')} onBack={() => setMobileList(true)} onMarkedUnread={() => { navigationRequestRef.current += 1; setActiveId(null); setMobileList(true) }} onStart={() => setShowNewConversation(true)}
         onStartVoice={() => void startVoiceCall()}
         startingVoice={startingCall}

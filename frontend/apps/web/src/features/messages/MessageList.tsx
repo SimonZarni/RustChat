@@ -111,7 +111,7 @@ export function MessageList({
     if (container && heightBeforePrepend.current !== null) {
       container.scrollTop += container.scrollHeight - heightBeforePrepend.current
       heightBeforePrepend.current = null
-    } else if (!highlightRef.current) {
+    } else if (!highlightRef.current || !messages.some((message) => message.id === highlightRef.current)) {
       endRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
     }
   }, [messages, voiceHistory])

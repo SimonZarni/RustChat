@@ -9,6 +9,8 @@ import { ThreadPanel } from './ThreadPanel'
 import { PinnedMessages } from './PinnedMessages'
 import { usePinnedMessages } from './usePinnedMessages'
 
+const NO_CALLS: VoiceHistoryItem[] = []
+
 type Props = {
   user: User
   /** Null when nothing is selected. */
@@ -69,11 +71,12 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
       {pins.error && <div className="inline-error" role="alert">{pins.error} <button type="button" onClick={() => void pins.reload()}>Retry</button></div>}
       {active ? (
         <>
+          {conversation.viewingHistory && <div className="history-navigation" role="status"><span>Viewing earlier messages</span><button type="button" disabled={conversation.jumpLoading} onClick={() => void conversation.jumpToLatest()}>Jump to latest</button></div>}
           <MessageList
             user={user} title={active.title} messages={conversation.activeMessages} loading={conversation.loading}
             conversationId={active.id} readPositionAtOpen={conversation.openedReadCursors?.[user.id] ?? null}
-            voiceHistory={voiceHistory} highlightMessageId={highlightMessageId}
-            hasMoreCalls={hasMoreCalls}
+            voiceHistory={conversation.viewingHistory ? NO_CALLS : voiceHistory} highlightMessageId={highlightMessageId}
+            hasMoreCalls={!conversation.viewingHistory && hasMoreCalls}
             loadingOlderCalls={loadingOlderCalls}
             onLoadOlderCalls={onLoadOlderCalls}
             olderCursor={conversation.olderCursor} loadingOlder={conversation.loadingOlder} onLoadOlder={conversation.loadOlder}

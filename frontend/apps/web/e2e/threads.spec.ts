@@ -10,12 +10,19 @@ const replies = [
   { id: 'reply-3', conversation_id: 'channel-conv', sender_id: 'user-2', sequence: 3, client_message_id: 'c3', thread_root_id: 'root-1', content: 'Tests are green', created_at: now, mentioned_user_ids: [] },
 ]
 
-async function mockWorkspace(page: Page, theme: string) {
-  let pinned = false
+async function mockWorkspace(page: Page, theme: string, distant = false, pinnedReply = false) {
+  let pinned = distant || pinnedReply
   await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     const method = route.request().method()
-    if (path === '/api/v1/conversations/channel-conv/pins') return route.fulfill({ json: { messages: pinned ? [root] : [] } })
+    if (distant && path === '/api/v1/search/messages') return route.fulfill({ json: { results: [{ message_id: 'recent-2000', conversation_id: 'channel-conv', conversation_kind: 'group', conversation_name: null, channel: { id: 'channel-1', name: 'general', community_id: 'community-1', community_name: 'Garden' }, sequence: 2000, sender_id: 'user-2', sender_username: 'chattwo', created_at: now, edited_at: null, snippet: 'Most recent message' }], next_cursor: null } })
+    if (distant && path === '/api/v1/conversations/channel-conv/messages') {
+      const before = new URL(route.request().url()).searchParams.get('before_sequence')
+      const recent = { ...root, id: 'recent-2000', sequence: 2000, content: 'Most recent message', reply_count: 0 }
+      return route.fulfill({ json: { messages: before ? [root] : [recent], next_before: before ? null : 1900, thread_unread: {} } })
+    }
+    if (path === '/api/v1/conversations/channel-conv/pins') return route.fulfill({ json: { messages: pinned ? [pinnedReply ? replies[0] : root] : [] } })
+    if (pinnedReply && path === '/api/v1/conversations/channel-conv/messages/root-1/thread' && new URL(route.request().url()).searchParams.has('before_sequence')) return route.fulfill({ json: { root, replies: [replies[0]], next_before: null, read_sequence: 0, unread_count: 1 } })
     if (path === '/api/v1/conversations/channel-conv/messages/root-1/pin') { pinned = method === 'PUT'; return route.fulfill({ status: 204 }) }
     const bodies: Record<string, unknown> = {
       '/api/v1/auth/me': { user: { id: 'user-1', username: 'chatone', created_at: now } },
@@ -39,6 +46,54 @@ async function mockWorkspace(page: Page, theme: string) {
   await page.routeWebSocket(/\/api\/v1\/realtime/, (socket) => { socket.onMessage(() => {}) })
   await page.addInitScript((value) => localStorage.setItem('rustchat-theme', value), theme)
 }
+
+test('opens a distant pin directly and returns to recent messages', async ({ page }) => {
+  await mockWorkspace(page, 'dark', true)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Garden/ }).click()
+  await page.getByRole('button', { name: /general/ }).click()
+  await expect(page.getByText('Most recent message')).toBeVisible()
+  await page.getByRole('button', { name: 'Pinned messages' }).click()
+  const historyRequest = page.waitForRequest((request) => request.url().includes('/messages?before_sequence=2&limit=50'))
+  await page.getByRole('dialog', { name: 'Pinned messages' }).getByRole('button', { name: /Should we ship/ }).click()
+  await historyRequest
+  await expect(page.locator('[data-message-id="root-1"]')).toHaveClass(/search-hit/)
+  await expect(page.getByText('Most recent message')).toHaveCount(0)
+  await expect(page.getByText('Viewing earlier messages')).toBeVisible()
+  await page.getByRole('button', { name: 'Jump to latest' }).click()
+  await expect(page.getByText('Most recent message')).toBeVisible()
+  await expect(page.getByText('Viewing earlier messages')).toHaveCount(0)
+})
+
+test('opens a search result after viewing an older pinned message', async ({ page }) => {
+  await mockWorkspace(page, 'dark', true)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Garden/ }).click()
+  await page.getByRole('button', { name: /general/ }).click()
+  await page.getByRole('button', { name: 'Pinned messages' }).click()
+  await page.getByRole('dialog', { name: 'Pinned messages' }).getByRole('button', { name: /Should we ship/ }).click()
+  await expect(page.getByText('Viewing earlier messages')).toBeVisible()
+  await page.getByRole('button', { name: 'Search messages' }).click()
+  const search = page.getByRole('dialog', { name: 'Search messages' })
+  await search.getByLabel('Search text').fill('recent')
+  await search.getByRole('button', { name: /Most recent message/ }).click()
+  await expect(page.locator('[data-message-id="recent-2000"]')).toHaveClass(/search-hit/)
+  await expect(page.getByText('Viewing earlier messages')).toHaveCount(0)
+})
+
+test('opens a pinned thread reply and returns to the latest replies', async ({ page }) => {
+  await mockWorkspace(page, 'dark', false, true)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Garden/ }).click()
+  await page.getByRole('button', { name: /general/ }).click()
+  await page.getByRole('button', { name: 'Pinned messages' }).click()
+  await page.getByRole('dialog', { name: 'Pinned messages' }).getByRole('button', { name: /once the tests pass/ }).click()
+  const thread = page.locator('.thread-panel')
+  await expect(thread.locator('[data-message-id="reply-2"]')).toHaveClass(/search-hit/)
+  await expect(thread.getByText('Tests are green')).toHaveCount(0)
+  await thread.getByRole('button', { name: 'Jump to latest' }).click()
+  await expect(thread.getByText('Tests are green')).toBeVisible()
+})
 
 test('pins can be opened and removed with an accessible panel', async ({ page }) => {
   await mockWorkspace(page, 'dark')

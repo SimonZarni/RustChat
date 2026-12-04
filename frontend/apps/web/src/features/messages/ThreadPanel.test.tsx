@@ -19,13 +19,33 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 
 it('loads the page containing an older pinned thread reply', async () => {
   const olderReply = reply(2, 'Pinned older reply')
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input)
+    if (path.includes('/thread?')) return json({ root, replies: path.includes('before_sequence=3') ? [olderReply] : [reply(100, 'Recent reply')], next_before: null, read_sequence: 0, following: true })
+    return json({ reactions: [] })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const conversation = fakeConversation()
+  render(<DialogProvider><ThreadPanel user={me} conversationId="channel" rootId="root" conversation={conversation} readOnly={false} onClose={vi.fn()} jump={{ id: 'reply-2', sequence: 2 }} /></DialogProvider>)
+  expect(await screen.findByText('Pinned older reply')).toBeInTheDocument()
+  expect(screen.queryByText('Recent reply')).not.toBeInTheDocument()
+  expect(conversation.setViewedThread).not.toHaveBeenCalledWith('root')
+  expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith('/thread/read'))).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }))
+  expect(await screen.findByText('Recent reply')).toBeInTheDocument()
+  await waitFor(() => expect(conversation.setViewedThread).toHaveBeenCalledWith('root'))
+  expect(screen.queryByText('Pinned older reply')).not.toBeInTheDocument()
+})
+
+it('reports a pinned thread reply that became unavailable', async () => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input)
-    if (path.includes('/thread?')) return json({ root, replies: path.includes('before_sequence=3') ? [olderReply] : [reply(100, 'Recent reply')], next_before: null, read_sequence: null })
+    if (path.includes('/thread?')) return json({ root, replies: path.includes('before_sequence=3') ? [] : [reply(100, 'Recent reply')], next_before: null, read_sequence: null })
     return json({ reactions: [] })
   }))
   render(<DialogProvider><ThreadPanel user={me} conversationId="channel" rootId="root" conversation={fakeConversation()} readOnly={false} onClose={vi.fn()} jump={{ id: 'reply-2', sequence: 2 }} /></DialogProvider>)
-  expect(await screen.findByText('Pinned older reply')).toBeInTheDocument()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not find that reply')
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
 })
 
 it('loads a thread and sends a reply without adding it to the channel', async () => {

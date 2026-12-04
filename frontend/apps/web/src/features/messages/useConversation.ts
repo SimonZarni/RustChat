@@ -41,10 +41,25 @@ export function useConversation(
   const olderCursor = older.conversationId === activeId ? older.cursor : null
   const replyTo = reply?.conversation_id === activeId ? reply : null
   const seenReactionEventIds = useRef(new Set<string>())
+  const historyWindow = useRef<{ conversationId: string; upper: number } | null>(null)
+  const historyRequest = useRef(0)
+  const historySession = useMemo(() => ({ conversationId: activeId }), [activeId])
+  const [historicalSession, setHistoricalSession] = useState<object | null>(null)
+  const [loadingSession, setLoadingSession] = useState<object | null>(null)
+  const jumpLoading = loadingSession === historySession && activeId !== null
+  useLayoutEffect(() => {
+    historyWindow.current = null
+    historyRequest.current++
+  }, [activeId])
 
   const mergeMessages = useCallback((incoming: Message[]) => {
     if (!incoming.length) return
-    setMessages((current) => mergeBySequence(current, incoming))
+    setMessages((current) => {
+      const window = historyWindow.current
+      if (!window) return mergeBySequence(current, incoming)
+      const existing = new Set(current.map((message) => message.id))
+      return mergeBySequence(current, incoming.filter((message) => message.conversation_id === window.conversationId && (message.sequence <= window.upper || existing.has(message.id))))
+    })
   }, [])
 
   const refreshThreadRoot = useCallback(async (rootId: string) => {
@@ -233,8 +248,10 @@ export function useConversation(
   const loadOlder = useCallback(async (): Promise<boolean> => {
     if (!activeId || olderCursor === null || loadingOlder) return false
     setLoadingOlder(true)
+    const request = historyRequest.current
     try {
       const page = await api<{ messages: Message[]; next_before: number | null; thread_unread?: Record<string, number> }>(`/api/v1/conversations/${activeId}/messages?before_sequence=${olderCursor}&limit=50`)
+      if (request !== historyRequest.current || activeIdRef.current !== activeId) return false
       setMessages((current) => mergeBySequence(current, page.messages))
       setThreadUnread((current) => ({ ...current, ...page.thread_unread }))
       setOlder({ conversationId: activeId, cursor: page.next_before })
@@ -244,6 +261,62 @@ export function useConversation(
       return false
     } finally { setLoadingOlder(false) }
   }, [activeId, olderCursor, loadingOlder, onError])
+
+  /** Load one bounded historical page, without presenting it as adjacent to recent history. */
+  const jumpToMessage = useCallback(async (message: Message): Promise<boolean> => {
+    const id = activeIdRef.current
+    if (!id || message.conversation_id !== id) return false
+    const request = ++historyRequest.current
+    setLoadingSession(historySession)
+    try {
+      const page = await api<{ messages: Message[]; next_before: number | null; thread_unread?: Record<string, number> }>(`/api/v1/conversations/${id}/messages?before_sequence=${message.sequence + 1}&limit=50`)
+      if (request !== historyRequest.current || activeIdRef.current !== id) return false
+      if (!page.messages.some((item) => item.id === message.id && !item.deleted_at)) {
+        onError('Could not find that message. It may have been deleted or is no longer available.')
+        return false
+      }
+      historyWindow.current = { conversationId: id, upper: message.sequence }
+      setHistoricalSession(historySession)
+      setMessages([...page.messages].reverse())
+      setOlder({ conversationId: id, cursor: page.next_before })
+      setThreadUnread((current) => ({ ...current, ...page.thread_unread }))
+      const ids = page.messages.map((item) => item.id)
+      if (ids.length) void api<{ reactions: MessageReaction[] }>(`/api/v1/conversations/${id}/reactions?message_ids=${ids.join(',')}`).then((result) => {
+        if (request === historyRequest.current && activeIdRef.current === id) replaceReactionsForMessages(ids, result.reactions)
+      }).catch(() => {})
+      return true
+    } catch (cause) {
+      if (request === historyRequest.current && activeIdRef.current === id) onError(errorMessage(cause, 'Could not open the pinned message'))
+      return false
+    } finally { if (request === historyRequest.current) setLoadingSession(null) }
+  }, [onError, replaceReactionsForMessages, historySession])
+
+  const jumpToLatest = useCallback(async (): Promise<boolean> => {
+    const id = activeIdRef.current
+    if (!id) return false
+    const request = ++historyRequest.current
+    setLoadingSession(historySession)
+    try {
+      const page = await api<{ messages: Message[]; next_before: number | null; thread_unread?: Record<string, number> }>(`/api/v1/conversations/${id}/messages?limit=50`)
+      if (request !== historyRequest.current || activeIdRef.current !== id) return false
+      historyWindow.current = null
+      setHistoricalSession(null)
+      setMessages([...page.messages].reverse())
+      setOlder({ conversationId: id, cursor: page.next_before })
+      setThreadUnread((current) => ({ ...current, ...page.thread_unread }))
+      void resync()
+      const latest = page.messages.reduce((sequence, message) => Math.max(sequence, message.sequence), 0)
+      if (latest > 0) { recordDelivered(latest); void markRead(latest) }
+      const ids = page.messages.map((item) => item.id)
+      if (ids.length) void api<{ reactions: MessageReaction[] }>(`/api/v1/conversations/${id}/reactions?message_ids=${ids.join(',')}`).then((result) => {
+        if (request === historyRequest.current && activeIdRef.current === id) replaceReactionsForMessages(ids, result.reactions)
+      }).catch(() => {})
+      return true
+    } catch (cause) {
+      if (request === historyRequest.current && activeIdRef.current === id) onError(errorMessage(cause, 'Could not load recent messages'))
+      return false
+    } finally { if (request === historyRequest.current) setLoadingSession(null) }
+  }, [onError, replaceReactionsForMessages, resync, historySession, recordDelivered, markRead])
 
   /** Sends a message; throws (after reporting the error) so the composer can restore its draft. */
   const send = useCallback(async (content: string, attachmentIds: string[] = []) => {
@@ -256,12 +329,13 @@ export function useConversation(
       })
       setReplyTo(null)
       if (!result.message.thread_root_id || result.message.also_in_channel) mergeMessages([result.message])
+      if (historyWindow.current?.conversationId === activeId) void jumpToLatest()
       void markRead(result.message.sequence)
     } catch (cause) {
       onError(errorMessage(cause, 'Message could not be sent'))
       throw cause
     }
-  }, [activeId, replyTo, mergeMessages, markRead, onError])
+  }, [activeId, replyTo, mergeMessages, markRead, onError, jumpToLatest])
 
   const edit = useCallback(async (message: Message) => {
     const updated = await dialogs.prompt({ title: 'Edit message', label: 'Message', initialValue: message.content, multiline: true, maxLength: 4000, confirmLabel: 'Save' })
@@ -300,6 +374,7 @@ export function useConversation(
     setMessages([]); setLoadedConversationId(null); setProfiles({}); setMemberState(null); setOpenedReadState(null); setReactions({})
     setPendingReactions({}); setReadCursors({}); setDeliveryCursors({}); setReplyTo(null)
     setOlder({ conversationId: null, cursor: null }); seenReactionEventIds.current.clear()
+    historyWindow.current = null; historyRequest.current++; setHistoricalSession(null); setLoadingSession(null)
   }, [])
 
   const openedReadCursors = openedReadState?.conversationId === activeId ? openedReadState.cursors : null
@@ -310,6 +385,7 @@ export function useConversation(
     activeMessages,
     loading: activeId !== null && loadedConversationId !== activeId,
     olderCursor, loadingOlder, loadOlder,
+    viewingHistory: historicalSession === historySession && activeId !== null, jumpLoading, jumpToMessage, jumpToLatest,
     replyTo, setReplyTo,
     profiles, members, openedReadCursors,
     reactions, pendingReactions, toggleReaction, replaceReactionsForMessages, threadUnread, setViewedThread, clearThreadUnread,
