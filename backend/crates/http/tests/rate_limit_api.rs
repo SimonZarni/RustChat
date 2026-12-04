@@ -99,6 +99,7 @@ fn app(pool: PgPool, rate_limits: RateLimitConfig, source: ClientIpSource) -> Ro
             typing: tokio::sync::broadcast::channel(256).0,
             read_cursors: tokio::sync::broadcast::channel(256).0,
             reactions: tokio::sync::broadcast::channel(256).0,
+            pins: tokio::sync::broadcast::channel(256).0,
             delivery_cursors: tokio::sync::broadcast::channel(256).0,
             presence: tokio::sync::broadcast::channel(256).0,
             community: tokio::sync::broadcast::channel(256).0,

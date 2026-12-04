@@ -77,6 +77,10 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
       const { conversation: convo, communities: community } = latest.current
       const payload = data.payload
       const activeConversationId = convo.activeIdRef.current
+      if (data.type === 'pins.updated' && data.conversation_id === activeConversationId) {
+        window.dispatchEvent(new CustomEvent('rustchat:pins-updated', { detail: data.conversation_id }))
+        return
+      }
       if ((data.type === 'members.updated' || data.type === 'channels.updated') && payload?.community_id) {
         const communityId = payload.community_id
         void community.loadCommunities().catch(() => {})
@@ -158,6 +162,7 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
         retryDelay = FIRST_RETRY_MS
         setConnected(true)
         window.dispatchEvent(new CustomEvent('rustchat:thread-reconnected'))
+        window.dispatchEvent(new CustomEvent('rustchat:pins-reconnected'))
         latest.current.onVoiceCall?.()
         if (connectedOnce) latest.current.onNotification()
         connectedOnce = true

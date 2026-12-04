@@ -4302,6 +4302,70 @@ async fn enforce_channel_slow_mode(
 
 #[async_trait]
 impl MessageRepository for PgMessageRepository {
+    async fn pinned_messages(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+    ) -> Result<Vec<Message>, AppError> {
+        let allowed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=$1 AND cm.user_id=$2 AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id=cm.conversation_id AND NOT channel_has_permission($2,ch.id,129)))")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_one(&self.pool).await.map_err(db_error)?;
+        if !allowed {
+            return Err(AppError::NotFound);
+        }
+        let rows = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.thread_root_id, m.also_in_channel, m.thread_reply_count, m.thread_last_reply_at, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id=m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM pinned_messages p JOIN messages m ON m.id=p.message_id AND m.conversation_id=p.conversation_id WHERE p.conversation_id=$1 AND m.deleted_at IS NULL AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=m.conversation_id AND cm.user_id=$2 AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id=cm.conversation_id AND NOT channel_has_permission($2,ch.id,129))) AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=m.sender_id) OR (b.blocker_id=m.sender_id AND b.blocked_id=$2)) ORDER BY p.pinned_at DESC,p.message_id DESC LIMIT 50")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.iter().map(message_from_row).collect()
+    }
+
+    async fn set_message_pinned(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        message: MessageId,
+        pinned: bool,
+    ) -> Result<bool, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let allowed = sqlx::query("SELECT c.id FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2 WHERE c.id=$1 AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id=c.id AND NOT channel_has_permission($2,ch.id,385)) FOR NO KEY UPDATE OF c")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        if allowed.is_none() {
+            return Err(AppError::NotFound);
+        }
+        let target = sqlx::query("SELECT m.id FROM messages m WHERE m.id=$1 AND m.conversation_id=$2 AND m.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$3 AND b.blocked_id=m.sender_id) OR (b.blocker_id=m.sender_id AND b.blocked_id=$3)) FOR UPDATE OF m")
+            .bind(message.as_uuid()).bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        if target.is_none() {
+            return Err(AppError::NotFound);
+        }
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pinned_messages WHERE conversation_id=$1 AND message_id=$2)")
+            .bind(conversation.as_uuid()).bind(message.as_uuid()).fetch_one(&mut *tx).await.map_err(db_error)?;
+        if exists == pinned {
+            tx.commit().await.map_err(db_error)?;
+            return Ok(false);
+        }
+        if pinned {
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM pinned_messages WHERE conversation_id=$1")
+                    .bind(conversation.as_uuid())
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+            if count >= 50 {
+                return Err(AppError::PinnedMessageLimit);
+            }
+            sqlx::query("INSERT INTO pinned_messages(conversation_id,message_id,pinned_by) VALUES($1,$2,$3)")
+                .bind(conversation.as_uuid()).bind(message.as_uuid()).bind(caller.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        } else {
+            sqlx::query("DELETE FROM pinned_messages WHERE conversation_id=$1 AND message_id=$2")
+                .bind(conversation.as_uuid())
+                .bind(message.as_uuid())
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+        }
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) SELECT $1,ch.community_id,$2,$3,jsonb_build_object('channel_id',ch.id,'message_id',$4::uuid),now() FROM community_channels ch WHERE ch.conversation_id=$5")
+            .bind(Uuid::now_v7()).bind(caller.as_uuid()).bind(if pinned { "message.pinned" } else { "message.unpinned" }).bind(message.as_uuid()).bind(conversation.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(true)
+    }
     async fn thread_inbox(
         &self,
         caller: UserId,
@@ -4953,6 +5017,12 @@ impl MessageRepository for PgMessageRepository {
         let updated = sqlx::query("UPDATE messages m SET content = '[deleted]', deleted_at = $4 FROM conversation_members cm WHERE m.id = $3 AND m.conversation_id = $2 AND cm.conversation_id = m.conversation_id AND cm.user_id = $1 AND m.deleted_at IS NULL AND (m.sender_id = $1 OR EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND channel_has_permission($1, ch.id, 256))) RETURNING m.id")
             .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).bind(now)
             .fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
+        sqlx::query("DELETE FROM pinned_messages WHERE conversation_id=$1 AND message_id=$2")
+            .bind(conversation.as_uuid())
+            .bind(message.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
         sqlx::query("DELETE FROM message_mentions WHERE message_id = $1")
             .bind(message.as_uuid())
             .execute(&mut *tx)

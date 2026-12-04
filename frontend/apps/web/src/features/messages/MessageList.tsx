@@ -44,6 +44,8 @@ type Props = {
   onMarkUnread?: (message: Message) => void
   communityId?: string
   onThread?: (message: Message) => void
+  onPin?: (message: Message) => void
+  pinnedIds?: ReadonlySet<string>
   /** Unread replies per followed thread, keyed by root message id. */
   threadUnread?: Record<string, number>
 }
@@ -57,7 +59,7 @@ const countReached = (cursors: Record<string, number>, userId: string, sequence:
 
 export function MessageList({
   user, title, messages, conversationId, readPositionAtOpen = null, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
-  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, onMarkUnread, communityId, onThread, threadUnread, voiceHistory = [], highlightMessageId, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
+  readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, onMarkUnread, communityId, onThread, onPin, pinnedIds, threadUnread, voiceHistory = [], highlightMessageId, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,
 }: Props) {
   const dialogs = useDialogs()
   const [reportStatus, setReportStatus] = useState('')
@@ -170,6 +172,7 @@ export function MessageList({
               <article className={`message-row ${own ? 'own' : ''} ${grouped ? 'grouped' : ''} ${activeId === message.id ? 'active' : ''} ${highlightMessageId === message.id ? 'search-hit' : ''}`} data-message-id={message.id} onClick={() => setActiveId(message.id)}>
                 <div className="message-avatar">{own ? initial(user.username) : initial(authorName ?? '?')}</div>
                 <div className="message-content">
+                  {pinnedIds?.has(message.id) && <small className="pinned-message-label">Pinned message</small>}
                   {!grouped && (
                     <div className="message-meta">
                       <strong>{own ? user.username : (authorName ?? `Member ${shortId(message.sender_id ?? '')}`)}</strong>
@@ -204,6 +207,7 @@ export function MessageList({
                       message={message} own={own} reactions={reactions[message.id]} pendingReactions={pendingReactions}
                       onToggleReaction={onToggleReaction} onReply={onReply} onEdit={onEdit} onDelete={onDelete} onMarkUnread={onMarkUnread}
                       onThread={onThread}
+                      onPin={onPin} pinned={pinnedIds?.has(message.id)}
                       onReport={communityId && !own ? () => void report(message) : undefined}
                     />
                   )}

@@ -93,6 +93,7 @@ pub struct AppState {
     pub(crate) typing_events: broadcast::Sender<TypingEvent>,
     pub(crate) read_cursor_events: broadcast::Sender<ReadCursorEvent>,
     pub(crate) reaction_events: broadcast::Sender<ReactionEvent>,
+    pub(crate) pin_events: broadcast::Sender<PinEvent>,
     pub(crate) delivery_cursor_events: broadcast::Sender<DeliveryCursorEvent>,
     pub(crate) presence_events: broadcast::Sender<PresenceEvent>,
     pub(crate) community_events: broadcast::Sender<CommunityEvent>,
@@ -114,6 +115,7 @@ pub struct AppEvents {
     pub typing: broadcast::Sender<TypingEvent>,
     pub read_cursors: broadcast::Sender<ReadCursorEvent>,
     pub reactions: broadcast::Sender<ReactionEvent>,
+    pub pins: broadcast::Sender<PinEvent>,
     pub delivery_cursors: broadcast::Sender<DeliveryCursorEvent>,
     pub presence: broadcast::Sender<PresenceEvent>,
     pub community: broadcast::Sender<CommunityEvent>,
@@ -143,6 +145,7 @@ impl AppState {
             typing_events: events.typing,
             read_cursor_events: events.read_cursors,
             reaction_events: events.reactions,
+            pin_events: events.pins,
             delivery_cursor_events: events.delivery_cursors,
             presence_events: events.presence,
             community_events: events.community,
@@ -203,6 +206,11 @@ impl AppState {
     pub(crate) fn publish_reaction(&self, event: ReactionEvent) {
         self.share(cluster::TOPIC_REACTION, &event);
         let _ = self.reaction_events.send(event);
+    }
+
+    pub(crate) fn publish_pins(&self, event: PinEvent) {
+        self.share(cluster::TOPIC_PINS, &event);
+        let _ = self.pin_events.send(event);
     }
 
     pub(crate) fn publish_presence(&self, event: PresenceEvent) {
@@ -353,6 +361,12 @@ pub struct ReactionEvent {
     pub occurred_at: time::OffsetDateTime,
 }
 
+/// A content-free hint; clients reload their authorized list of pins.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PinEvent {
+    pub conversation_id: Uuid,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DeliveryCursorEvent {
     pub conversation_id: Uuid,
@@ -500,6 +514,14 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/conversations/{conversation_id}/messages",
             post(messages::send).get(messages::list),
+        )
+        .route(
+            "/conversations/{conversation_id}/pins",
+            get(messages::pinned_messages),
+        )
+        .route(
+            "/conversations/{conversation_id}/messages/{message_id}/pin",
+            put(messages::pin).delete(messages::unpin),
         )
         .route(
             "/conversations/{conversation_id}/attachments",

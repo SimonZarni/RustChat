@@ -265,6 +265,11 @@ impl IntoResponse for ApiError {
                     "MEMBER_LIMIT",
                     "The conversation member limit was reached.",
                 ),
+                AppError::PinnedMessageLimit => body(
+                    StatusCode::CONFLICT,
+                    "PIN_LIMIT",
+                    "This conversation already has 50 pinned messages.",
+                ),
                 AppError::InvalidConversationName(e) => body(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "VALIDATION_ERROR",

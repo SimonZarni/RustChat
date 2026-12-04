@@ -56,6 +56,8 @@ For desktop clients, store credentials using supported operating-system secure s
 
 ## 6. WebSocket security and resource controls
 
+Pinned-message reads require current conversation and channel access and hide blocked senders. In community channels, pin changes additionally require `MANAGE_MESSAGES`; in private conversations any current member may manage pins. Message IDs are checked against the parent conversation, and realtime pin hints contain no message content. Community audit entries identify the actor, channel and message but do not copy its text.
+
 - Require authentication.
 - Validate browser origins according to deployment configuration.
 - Enforce message-size, connection, subscription and rate limits.

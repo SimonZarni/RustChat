@@ -212,6 +212,8 @@ Both routes require the session cookie. Sending also requires an allowed `Origin
 |---|---|---|
 | `POST /api/v1/conversations/{id}/messages` | `201 {"message": {...}}` | Body `{"client_message_id":"<UUIDv7>","content":"Hello","reply_to_message_id":"<optional message UUID>","thread_root_id":"<optional root message UUID>","attachment_ids":["<UUID>"]}`. Reply targets and attachments must belong to this conversation. Empty content is allowed only with at least one attachment. Attachments are associated atomically with message creation. A retry with the same ID and same content/reply/attachment IDs returns the original message; changing any returns `409 IDEMPOTENCY_CONFLICT` |
 | `GET /api/v1/conversations/{id}/messages?before_sequence=42&limit=50` | `200 {"messages":[...],"next_before":...}` | Member-only history, newest sequence first; default limit 50, maximum 100 |
+| `GET /api/v1/conversations/{id}/pins` | `200 {"messages":[...]}` | Lists at most 50 non-deleted pinned messages, newest pin first, filtered for blocks and current channel access. |
+| `PUT /api/v1/conversations/{id}/messages/{message_id}/pin` / `DELETE` | `204` | Idempotently pin or unpin. Private-conversation members can manage pins; community channels require view, history and manage-messages permissions. A 51st pin returns `409 PIN_LIMIT`; unauthorized or unavailable messages return `404`. |
 | `GET /api/v1/conversations/{id}/messages?after_sequence=42&limit=50` | `200 {"messages":[...],"next_after":...}` | Reconnect sync, oldest missed sequence first; `before_sequence` and `after_sequence` cannot be combined |
 | `PATCH /api/v1/conversations/{id}/messages/{message_id}` | `200 {"message":{...}}` | Edit own message; channel moderators with message-management permission may edit others. Body: `{"content":"Updated text"}` |
 | `DELETE /api/v1/conversations/{id}/messages/{message_id}` | `200 {"message":{...}}` | Soft-delete own message or moderate a channel message; returns tombstone |
@@ -260,6 +262,8 @@ Subscriptions are checked against current conversation or channel visibility and
 Community membership and channel mutations emit `members.updated` or `channels.updated` events to connected members of that community. The version 1 envelope carries `payload.community_id`; clients reload the corresponding member, channel, and category resources over HTTP. These events are invalidations rather than authoritative resource snapshots and are not shared across server instances. A connection that falls behind the community event bus is closed with code 1013; on reconnect the client reloads community, channel, category, and open member-management state.
 
 ## 3. Request and response conventions
+
+Pin changes, message edits and deletions send a content-free `pins.updated` hint with `version: 1` and `conversation_id` to authorized subscribers, including other tabs and server instances. The hint is ephemeral; clients reload the durable list after receiving it, after reconnecting and periodically while the conversation is open. It does not use message sequence numbers.
 
 Use explicit request and response types. Avoid exposing database models directly as public API contracts.
 

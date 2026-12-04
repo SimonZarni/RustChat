@@ -383,6 +383,71 @@ impl From<Message> for MessageDto {
 pub struct MessageEnvelope {
     message: MessageDto,
 }
+
+#[derive(Serialize)]
+pub struct PinnedMessagesEnvelope {
+    messages: Vec<MessageDto>,
+}
+
+pub async fn pinned_messages(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+) -> Result<Json<PinnedMessagesEnvelope>, ApiError> {
+    let messages = state
+        .messages
+        .pinned_messages(auth.user.id, parse_id(&raw)?)
+        .await?;
+    Ok(Json(PinnedMessagesEnvelope {
+        messages: messages.into_iter().map(Into::into).collect(),
+    }))
+}
+
+pub async fn pin(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((conversation, message)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let conversation = parse_id(&conversation)?;
+    let changed = state
+        .messages
+        .set_message_pinned(
+            auth.user.id,
+            conversation,
+            parse_message_id(&message)?,
+            true,
+        )
+        .await?;
+    if changed {
+        state.publish_pins(crate::PinEvent {
+            conversation_id: conversation.as_uuid(),
+        });
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn unpin(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((conversation, message)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let conversation = parse_id(&conversation)?;
+    let changed = state
+        .messages
+        .set_message_pinned(
+            auth.user.id,
+            conversation,
+            parse_message_id(&message)?,
+            false,
+        )
+        .await?;
+    if changed {
+        state.publish_pins(crate::PinEvent {
+            conversation_id: conversation.as_uuid(),
+        });
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
 #[derive(Serialize)]
 pub struct MessagesEnvelope {
     messages: Vec<MessageDto>,
@@ -816,6 +881,9 @@ pub async fn edit(
         )
         .await?;
     state.publish_message(&updated);
+    state.publish_pins(crate::PinEvent {
+        conversation_id: updated.conversation_id.as_uuid(),
+    });
     publish_list_change(&state, auth.user.id, &updated, false).await;
     Ok(Json(MessageEnvelope {
         message: updated.into(),
@@ -836,6 +904,9 @@ pub async fn delete(
         )
         .await?;
     state.publish_message(&deleted);
+    state.publish_pins(crate::PinEvent {
+        conversation_id: deleted.conversation_id.as_uuid(),
+    });
     publish_list_change(&state, auth.user.id, &deleted, false).await;
     Ok(Json(MessageEnvelope {
         message: deleted.into(),

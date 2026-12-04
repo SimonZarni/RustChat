@@ -9,9 +9,9 @@ import type { ConversationState } from './useConversation'
 
 type ThreadResponse = { root: Message; replies: Message[]; next_before: number | null; read_sequence: number | null; following?: boolean }
 
-export function ThreadPanel({ user, conversationId, rootId, readOnly, communityId, conversation, onClose }: {
+export function ThreadPanel({ user, conversationId, rootId, readOnly, communityId, conversation, onClose, onPin, pinnedIds, jump }: {
   user: User; conversationId: string; rootId: string; readOnly: boolean; communityId?: string
-  conversation: ConversationState; onClose: () => void
+  conversation: ConversationState; onClose: () => void; onPin?: (message: Message) => void; pinnedIds?: ReadonlySet<string>; jump?: { id: string; sequence: number }
 }) {
   const [alsoInChannel, setAlsoInChannel] = useState(false)
   const [following, setFollowing] = useState(false)
@@ -30,6 +30,7 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   const opener = useRef(document.activeElement)
   const request = useRef(0)
   const initialized = useRef(false)
+  const jumped = useRef<string | null>(null)
   const retry = useRef<{ key: string; id: string } | null>(null)
   const path = `/api/v1/conversations/${conversationId}/messages/${rootId}/thread`
   const replaceReactions = conversation.replaceReactionsForMessages
@@ -102,6 +103,12 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
     return () => { request.current += 1; window.removeEventListener('rustchat:thread-updated', update); window.removeEventListener('rustchat:thread-reconnected', reconnect) }
   }, [load, rootId, conversationId])
 
+  useEffect(() => {
+    if (!jump || loading || jumped.current === jump.id) return
+    jumped.current = jump.id
+    if (!replies.some((reply) => reply.id === jump.id)) void Promise.resolve().then(() => load(jump.sequence + 1))
+  }, [jump, loading, replies, load])
+
   async function toggleFollow() {
     setFollowPending(true)
     try {
@@ -134,8 +141,8 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   return <aside ref={panel} className="thread-panel" role={isMobile ? 'dialog' : 'region'} aria-modal={isMobile ? true : undefined} aria-labelledby="thread-heading">
     <header className="thread-header"><h2 id="thread-heading" ref={heading} tabIndex={-1}>Thread</h2><button type="button" disabled={!root || followPending || unavailable} onClick={() => void toggleFollow()}>{following ? 'Unfollow' : 'Follow'}</button><button type="button" onClick={onClose} aria-label="Close thread">×</button></header>
     {error && <p role="alert">{error} {unavailable && <button type="button" onClick={() => void load()}>Retry</button>}</p>}
-    {root && <MessageList user={user} title="thread" messages={[root, ...replies]} loading={loading} olderCursor={cursor} loadingOlder={loadingOlder} onLoadOlder={older} profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions} readCursors={{}} deliveryCursors={{}} typingUserId={null} communityId={communityId}
-      onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)} onReply={setQuote}
+    {root && <MessageList user={user} title="thread" messages={[root, ...replies]} loading={loading} olderCursor={cursor} loadingOlder={loadingOlder} onLoadOlder={older} profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions} readCursors={{}} deliveryCursors={{}} typingUserId={null} communityId={communityId} highlightMessageId={jump?.id}
+      onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)} onReply={setQuote} onPin={onPin} pinnedIds={pinnedIds}
       onEdit={(message) => void conversation.edit(message).then(() => load())} onDelete={(message) => void conversation.remove(message).then(() => load())} />}
     {!root && loading && <p role="status">Loading thread…</p>}
     {communityId && <label className="thread-channel-option"><input type="checkbox" checked={alsoInChannel} onChange={(event) => setAlsoInChannel(event.target.checked)} disabled={readOnly || unavailable} /> Also send to channel</label>}

@@ -17,6 +17,17 @@ function panel(conversation = fakeConversation(), onClose = vi.fn(), readOnly = 
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
+it('loads the page containing an older pinned thread reply', async () => {
+  const olderReply = reply(2, 'Pinned older reply')
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input)
+    if (path.includes('/thread?')) return json({ root, replies: path.includes('before_sequence=3') ? [olderReply] : [reply(100, 'Recent reply')], next_before: null, read_sequence: null })
+    return json({ reactions: [] })
+  }))
+  render(<DialogProvider><ThreadPanel user={me} conversationId="channel" rootId="root" conversation={fakeConversation()} readOnly={false} onClose={vi.fn()} jump={{ id: 'reply-2', sequence: 2 }} /></DialogProvider>)
+  expect(await screen.findByText('Pinned older reply')).toBeInTheDocument()
+})
+
 it('loads a thread and sends a reply without adding it to the channel', async () => {
   let replies: object[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

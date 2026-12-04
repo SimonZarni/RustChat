@@ -291,6 +291,7 @@ async fn run_socket(socket: WebSocket, state: AppState, user_id: UserId, token: 
     let mut typing_events = state.typing_events.subscribe();
     let mut read_cursor_events = state.read_cursor_events.subscribe();
     let mut reaction_events = state.reaction_events.subscribe();
+    let mut pin_events = state.pin_events.subscribe();
     let mut delivery_cursor_events = state.delivery_cursor_events.subscribe();
     let mut presence_events = state.presence_events.subscribe();
     let mut community_events = state.community_events.subscribe();
@@ -499,6 +500,21 @@ async fn run_socket(socket: WebSocket, state: AppState, user_id: UserId, token: 
                     Ok(_) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         close_socket(&mut outgoing, 1013, "reconnect and sync missed read cursors").await;
+                        break;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            event = pin_events.recv() => {
+                match event {
+                    Ok(event) if subscriptions.iter().any(|id| id.as_uuid() == event.conversation_id)
+                        && state.conversations.get(user_id, ConversationId::from_uuid(event.conversation_id)).await.is_ok() => {
+                        let envelope = serde_json::json!({"type":"pins.updated", "version":1, "conversation_id":event.conversation_id});
+                        if !send_frame(&mut outgoing, WsMessage::Text(envelope.to_string().into())).await { break; }
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        close_socket(&mut outgoing, 1013, "reconnect and sync pins").await;
                         break;
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

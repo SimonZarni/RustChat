@@ -71,6 +71,8 @@ pub enum AppError {
     SocialConflict,
     #[error("conversation member limit reached")]
     ConversationMemberLimit,
+    #[error("the conversation has reached its pinned message limit")]
+    PinnedMessageLimit,
     #[error("invalid group name: {0}")]
     InvalidConversationName(#[from] ConversationNameError),
     #[error("invalid message: {0}")]

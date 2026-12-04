@@ -864,6 +864,18 @@ pub struct ThreadPage {
 
 #[async_trait]
 pub trait MessageRepository: Send + Sync {
+    async fn pinned_messages(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+    ) -> Result<Vec<Message>, AppError>;
+    async fn set_message_pinned(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        message: MessageId,
+        pinned: bool,
+    ) -> Result<bool, AppError>;
     async fn thread_inbox(
         &self,
         caller: UserId,

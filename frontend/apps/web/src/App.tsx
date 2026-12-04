@@ -61,7 +61,7 @@ function Shell() {
   // A search result being opened: wait for its conversation, load history until the message is there, then highlight it.
   const [pendingJump, setPendingJump] = useState<{ conversationId: string; messageId: string; pages: number } | null>(null)
   const [highlightId, setHighlightId] = useState<string | null>(null)
-  const [openThread, setOpenThread] = useState<{ conversation: string; root: string } | null>(null)
+  const [openThread, setOpenThread] = useState<{ conversation: string; root: string; jump?: { id: string; sequence: number } } | null>(null)
   const settingsButtonRef = useRef<HTMLButtonElement | null>(null)
   const settingsWasOpen = useRef(false)
   // Return focus to the Settings button once the page has closed and the sidebar is interactive again.
@@ -397,6 +397,7 @@ function Shell() {
       <ChatPanel
         user={user} active={active} hiddenOnMobile={mobileList} inert={showSettings} connected={realtime.connected} error={error}
         highlightMessageId={highlightId} thread={openThread} onThreadChange={setOpenThread} voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
+        onOpenPinned={(message) => { setHighlightId(null); if (message.thread_root_id) { setPendingJump(null); setOpenThread({ conversation: message.conversation_id, root: message.thread_root_id, jump: { id: message.id, sequence: message.sequence } }) } else { setOpenThread(null); setPendingJump({ conversationId: message.conversation_id, messageId: message.id, pages: 0 }) } }}
         onDismissError={() => setError('')} onBack={() => setMobileList(true)} onMarkedUnread={() => { navigationRequestRef.current += 1; setActiveId(null); setMobileList(true) }} onStart={() => setShowNewConversation(true)}
         onStartVoice={() => void startVoiceCall()}
         startingVoice={startingCall}

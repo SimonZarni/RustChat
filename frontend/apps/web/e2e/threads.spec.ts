@@ -11,9 +11,12 @@ const replies = [
 ]
 
 async function mockWorkspace(page: Page, theme: string) {
+  let pinned = false
   await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     const method = route.request().method()
+    if (path === '/api/v1/conversations/channel-conv/pins') return route.fulfill({ json: { messages: pinned ? [root] : [] } })
+    if (path === '/api/v1/conversations/channel-conv/messages/root-1/pin') { pinned = method === 'PUT'; return route.fulfill({ status: 204 }) }
     const bodies: Record<string, unknown> = {
       '/api/v1/auth/me': { user: { id: 'user-1', username: 'chatone', created_at: now } },
       '/api/v1/conversations': { conversations: [] },
@@ -36,6 +39,34 @@ async function mockWorkspace(page: Page, theme: string) {
   await page.routeWebSocket(/\/api\/v1\/realtime/, (socket) => { socket.onMessage(() => {}) })
   await page.addInitScript((value) => localStorage.setItem('rustchat-theme', value), theme)
 }
+
+test('pins can be opened and removed with an accessible panel', async ({ page }) => {
+  await mockWorkspace(page, 'dark')
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Garden/ }).click()
+  await page.getByRole('button', { name: /general/ }).click()
+  await page.getByText(root.content).click()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Pin message' }).click()
+  await expect(page.getByRole('button', { name: 'Pinned messages' })).toContainText('1')
+  await page.getByRole('button', { name: 'Pinned messages' }).click()
+  const panel = page.getByRole('dialog', { name: 'Pinned messages' })
+  await expect(panel.getByText(root.content)).toBeVisible()
+  const box = await panel.boundingBox()
+  expect(box).not.toBeNull()
+  expect(box!.x).toBeGreaterThanOrEqual(0)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+  const scan = await new AxeBuilder({ page }).include('.pinned-panel').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(scan.violations.map(({ id }) => id)).toEqual([])
+  await panel.getByRole('button', { name: /Should we ship on Friday/ }).click()
+  await expect(page.locator('[data-message-id="root-1"]')).toHaveClass(/search-hit/)
+  await expect(page.getByRole('button', { name: 'Pinned messages' })).toBeFocused()
+  await page.getByText(root.content).click()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Unpin message' }).click()
+  await expect(page.getByRole('button', { name: 'Pinned messages' })).not.toContainText('1')
+})
 
 async function openThread(page: Page) {
   await page.goto('/')

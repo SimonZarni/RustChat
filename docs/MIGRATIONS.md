@@ -6,6 +6,8 @@ Fifty-four migrations currently exist: `0001_identity.sql` (users and sessions),
 
 ## 2. Tooling
 
+Migration `0063_pinned_messages.sql` adds the pin table and ordering index without rewriting existing messages. Apply it before starting an updated backend; rolling back the application leaves the table in place until an operator explicitly removes it.
+
 - SQLx migrations, stored in `backend/migrations/` as forward-only SQL files named `NNNN_description.sql`. Rollback is by restoring a backup or shipping a corrective forward migration; the exact policy is recorded per risky migration.
 - Migrations are embedded in the server binary and run explicitly with `rustchat-server migrate` (idempotent). The server does not migrate on startup, so a deploy decides when the schema changes.
 - The deployment Compose setup uses a least-privilege runtime role and a separate migration role with DDL rights. Local development uses one role for both to keep setup simple.

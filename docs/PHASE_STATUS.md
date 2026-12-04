@@ -48,6 +48,9 @@ The PRD's core communication exit criterion is implemented. Backend API/WebSocke
 
 ## Phase 2 progress
 
+- Pinned messages: conversation members can pin and unpin messages in DMs and groups; channel pins require manage-messages permission. The conversation header opens a bounded list of 50 pins, including thread replies, and changes are shared across instances. Deleted messages are removed from the list and blocked senders are filtered. Channel actions are audited. Jumping to an older top-level pin currently searches at most 20 history pages.
+- Pin checks on 2026-12-04: PostgreSQL `pinned_messages_schema` passed 5 tests, and the focused `cluster_api` selection passed 2 tests including cross-instance pin hints. The full frontend Vitest suite passed 239 tests in 56 files. Playwright `threads.spec.ts` passed 3 tests, including the pin-panel axe check and thread panels in light and dark themes at three viewport sizes. Rust formatting, workspace Clippy with warnings denied, the server build and web production build passed. Oxlint completed with 20 existing warnings. The full backend workspace test suite and full Playwright suite were not run for this feature.
+
 Implemented so far:
 
 - Production Caddy serves an enforcing Content Security Policy and browser security headers; the Rust API, health and webhook responses independently receive restrictive API headers. LiveKit and storage origins are configured at web-container startup. See [ADR 0017](adr/0017-security-headers-and-content-security-policy.md) for policy and unverified integrations.

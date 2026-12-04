@@ -157,6 +157,50 @@ async fn fixture(pool: PgPool) -> Fixture {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn pin_changes_reach_other_instances_without_message_content(pool: PgPool) {
+    let _guard = ONE_AT_A_TIME.lock().await;
+    let fixture = fixture(pool).await;
+    let mut socket = connect(&fixture.url_b, &fixture.bobby).await;
+    subscribe(&mut socket, &fixture.conversation).await;
+    let messages = format!("/api/v1/conversations/{}/messages", fixture.conversation);
+    let message = call(
+        &fixture.node_a.router,
+        Method::POST,
+        &messages,
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"private pinned content"})),
+        Some(&fixture.alice),
+    )
+    .await;
+    let id = message.json["message"]["id"].as_str().unwrap();
+    let pin = format!("{messages}/{id}/pin");
+    let response = call(
+        &fixture.node_a.router,
+        Method::PUT,
+        &pin,
+        None,
+        Some(&fixture.alice),
+    )
+    .await;
+    assert_eq!(response.status, axum::http::StatusCode::NO_CONTENT);
+    let event = next_matching(&mut socket, "pin update", |v| v["type"] == "pins.updated").await;
+    assert_eq!(event["conversation_id"], fixture.conversation);
+    assert!(!event.to_string().contains("private pinned content"));
+    assert_eq!(
+        call(
+            &fixture.node_a.router,
+            Method::DELETE,
+            &pin,
+            None,
+            Some(&fixture.alice)
+        )
+        .await
+        .status,
+        axum::http::StatusCode::NO_CONTENT
+    );
+    next_matching(&mut socket, "unpin update", |v| v["type"] == "pins.updated").await;
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn voice_invitation_hints_cross_instances_only_to_recipients(pool: PgPool) {
     let _guard = ONE_AT_A_TIME.lock().await;
     let options = || Options {

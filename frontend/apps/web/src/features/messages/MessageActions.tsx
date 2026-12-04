@@ -22,6 +22,8 @@ type Props = {
   /** Offered in the More menu on any message; marks the conversation unread from that message. */
   onMarkUnread?: (message: Message) => void
   onThread?: (message: Message) => void
+  onPin?: (message: Message) => void
+  pinned?: boolean
 }
 
 /**
@@ -29,19 +31,19 @@ type Props = {
  * The group stays in the DOM (so keyboard and screen-reader users always reach it) and is only
  * made visible while the message is hovered, focused or last touched.
  */
-export function MessageActions({ message, own, reactions, pendingReactions, onToggleReaction, onReply, onEdit, onDelete, onReport, onMarkUnread, onThread }: Props) {
+export function MessageActions({ message, own, reactions, pendingReactions, onToggleReaction, onReply, onEdit, onDelete, onReport, onMarkUnread, onThread, onPin, pinned }: Props) {
   return (
     <div className="message-toolbar" role="group" aria-label="Message actions">
       <ReactButton className="toolbar-button" message={message} reactions={reactions} pending={pendingReactions} onToggle={onToggleReaction}><SmileIcon /></ReactButton>
       <button type="button" className="toolbar-button" aria-label="Reply" title="Reply" onClick={() => onReply(message)}><ReplyIcon /></button>
       {onThread && <button type="button" className="toolbar-button" onClick={() => onThread(message)} aria-label="Reply in thread">Thread</button>}
       {onReport && <button type="button" className="toolbar-button" onClick={onReport} aria-label="Report message" title="Report message">Report</button>}
-      {(own || onMarkUnread) && <MoreMenu own={own} onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onMarkUnread={onMarkUnread ? () => onMarkUnread(message) : undefined} />}
+      {(own || onMarkUnread || onPin) && <MoreMenu own={own} onEdit={() => onEdit(message)} onDelete={() => onDelete(message)} onMarkUnread={onMarkUnread ? () => onMarkUnread(message) : undefined} onPin={onPin ? () => onPin(message) : undefined} pinned={pinned} />}
     </div>
   )
 }
 
-function MoreMenu({ own, onEdit, onDelete, onMarkUnread }: { own: boolean; onEdit: () => void; onDelete: () => void; onMarkUnread?: () => void }) {
+function MoreMenu({ own, onEdit, onDelete, onMarkUnread, onPin, pinned }: { own: boolean; onEdit: () => void; onDelete: () => void; onMarkUnread?: () => void; onPin?: () => void; pinned?: boolean }) {
   const [open, setOpen] = useState(false)
   const wrapper = useRef<HTMLSpanElement | null>(null)
   const toggle = useRef<HTMLButtonElement | null>(null)
@@ -79,6 +81,7 @@ function MoreMenu({ own, onEdit, onDelete, onMarkUnread }: { own: boolean; onEdi
         <div className="message-menu" role="menu" aria-label="More message actions" ref={menu} onKeyDown={onKeyDown}>
           {own && <button type="button" role="menuitem" onClick={choose(onEdit)}>Edit</button>}
           {onMarkUnread && <button type="button" role="menuitem" onClick={choose(onMarkUnread)}>Mark unread from here</button>}
+          {onPin && <button type="button" role="menuitem" onClick={choose(onPin)}>{pinned ? 'Unpin message' : 'Pin message'}</button>}
           {own && <button type="button" role="menuitem" className="danger" onClick={choose(onDelete)}>Delete</button>}
         </div>
       )}

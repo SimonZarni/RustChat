@@ -1,10 +1,13 @@
-import type { User } from '../../types'
+import { useCallback, useState } from 'react'
+import type { Message, User } from '../../types'
 import { createPortal } from 'react-dom'
 import { MessageComposer } from './MessageComposer'
 import { MessageList } from './MessageList'
 import type { ConversationState } from './useConversation'
 import type { VoiceHistoryItem } from '../voice/useVoiceHistory'
 import { ThreadPanel } from './ThreadPanel'
+import { PinnedMessages } from './PinnedMessages'
+import { usePinnedMessages } from './usePinnedMessages'
 
 type Props = {
   user: User
@@ -14,8 +17,9 @@ type Props = {
   /** A message to scroll to and flash, for example after opening a search result. */
   highlightMessageId?: string | null
   /** The thread open beside the conversation, if any. The shell owns it so search results and notifications can open one. */
-  thread?: { conversation: string; root: string } | null
+  thread?: { conversation: string; root: string; jump?: { id: string; sequence: number } } | null
   onThreadChange?: (thread: { conversation: string; root: string } | null) => void
+  onOpenPinned?: (message: Message) => void
   /** Set while a full-page view (settings) covers the chat so it cannot be reached by keyboard or screen reader. */
   inert?: boolean
   connected: boolean
@@ -36,8 +40,12 @@ type Props = {
   onTyping: (active: boolean) => void
 }
 
-export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, thread, onThreadChange, inert, connected, error, onDismissError, onBack, onMarkedUnread, onStart, onStartVoice, startingVoice, voiceHistory, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls, conversation, typingUserId, onTyping }: Props) {
+export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, thread, onThreadChange, onOpenPinned, inert, connected, error, onDismissError, onBack, onMarkedUnread, onStart, onStartVoice, startingVoice, voiceHistory, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls, conversation, typingUserId, onTyping }: Props) {
   const openedThread = active?.threadCapable && thread?.conversation === active.id ? thread : null
+  const pins = usePinnedMessages(active?.id)
+  const [pinsOpenFor, setPinsOpenFor] = useState<string | null>(null)
+  const showPins = Boolean(active && pinsOpenFor === active.id)
+  const closePins = useCallback(() => setPinsOpenFor(null), [])
   return (
     <section className={`chat-panel ${hiddenOnMobile ? 'mobile-hidden' : ''}`} inert={inert}>
       <header className="chat-header">
@@ -50,6 +58,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
               <span className={connected ? 'status-dot online' : 'status-dot'} />{connected ? 'Live' : 'Reconnecting'}
             </div>
             {active.voiceCapable && <button className="voice-start-button" disabled={startingVoice} onClick={onStartVoice} aria-label="Start voice call" title="Start voice call">◖ Voice</button>}
+            <button type="button" className="voice-start-button" onClick={() => { setPinsOpenFor(active.id); void pins.reload() }} aria-label="Pinned messages">Pins{pins.messages.length ? ` (${pins.messages.length})` : ''}</button>
             <button className="more-button" aria-label="Conversation details">···</button>
           </>
         ) : (
@@ -57,6 +66,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
         )}
       </header>
       {error && createPortal(<div className="inline-error global-error" role="alert">{error}<button onClick={onDismissError} aria-label="Dismiss">×</button></div>, document.body)}
+      {pins.error && <div className="inline-error" role="alert">{pins.error} <button type="button" onClick={() => void pins.reload()}>Retry</button></div>}
       {active ? (
         <>
           <MessageList
@@ -72,6 +82,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
             communityId={active.communityId}
             threadUnread={conversation.threadUnread}
             onThread={active.threadCapable ? (message) => onThreadChange?.({ conversation: active.id, root: message.thread_root_id ?? message.id }) : undefined}
+            onPin={(message) => void pins.toggle(message)} pinnedIds={pins.ids}
             onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)}
             onReply={conversation.setReplyTo} onEdit={(message) => void conversation.edit(message)} onDelete={(message) => void conversation.remove(message)}
             onMarkUnread={(message) => void conversation.markUnreadFrom(message).then((done) => { if (done) onMarkedUnread?.() })}
@@ -93,7 +104,8 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
         </div>
       )}
       <footer className="chat-footer"><span>RUSTCHAT</span><span>Messages are private to their members</span></footer>
-      {active && openedThread && <ThreadPanel key={`${active.id}:${openedThread.root}`} user={user} conversationId={active.id} rootId={openedThread.root} readOnly={active.readOnly} communityId={active.communityId} conversation={conversation} onClose={() => onThreadChange?.(null)} />}
+      {active && openedThread && <ThreadPanel key={`${active.id}:${openedThread.root}`} user={user} conversationId={active.id} rootId={openedThread.root} readOnly={active.readOnly} communityId={active.communityId} conversation={conversation} onClose={() => onThreadChange?.(null)} onPin={(message) => void pins.toggle(message)} pinnedIds={pins.ids} jump={openedThread.jump} />}
+      {active && showPins && <PinnedMessages messages={pins.messages} profiles={conversation.profiles} onClose={closePins} onOpen={(message) => { closePins(); onOpenPinned?.(message) }} />}
     </section>
   )
 }

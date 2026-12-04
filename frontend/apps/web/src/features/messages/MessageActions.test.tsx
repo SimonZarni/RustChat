@@ -14,6 +14,17 @@ function setup(own: boolean) {
 }
 
 describe('MessageActions', () => {
+  it('offers pin and unpin in the message menu', () => {
+    const onPin = vi.fn()
+    const props = { message, own: false, reactions: [], pendingReactions: {}, onToggleReaction: vi.fn(), onReply: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), onPin }
+    const view = render(<MessageActions {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin message' }))
+    expect(onPin).toHaveBeenCalledWith(message)
+    view.rerender(<MessageActions {...props} pinned />)
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Unpin message' })).toBeInTheDocument()
+  })
   it('gives other people\'s messages only React and Reply', () => {
     const { onReply } = setup(false)
     expect(screen.getByRole('group', { name: 'Message actions' })).toBeInTheDocument()

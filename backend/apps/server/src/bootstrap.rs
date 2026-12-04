@@ -147,6 +147,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         typing: typing_sender,
         read_cursors: read_cursor_sender,
         reactions: reaction_sender,
+        pins: tokio::sync::broadcast::channel(256).0,
         delivery_cursors: delivery_cursor_sender,
         presence: presence_sender,
         community: community_sender,

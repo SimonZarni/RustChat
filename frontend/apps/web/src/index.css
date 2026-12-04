@@ -316,9 +316,18 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .thread-header button { border: 0; background: transparent; color: var(--ink); font-size: 24px; cursor: pointer; }
 .thread-panel .message-scroll { flex: 1; min-height: 0; }
 .thread-panel .message-composer { flex: 0 0 auto; }
+.pinned-panel { position: absolute; z-index: 6; top: 0; right: 0; bottom: 0; width: min(440px, 100%); display: flex; flex-direction: column; min-height: 0; padding: 1rem; background: var(--surface); border-left: 1px solid var(--line); box-shadow: -10px 0 30px rgb(0 0 0 / 12%); }
+.pinned-list { list-style: none; padding: 0; margin: 0; overflow-y: auto; }
+.pinned-list li { border-bottom: 1px solid var(--line); }
+.pinned-list button { display: flex; flex-wrap: wrap; gap: .5rem; width: 100%; padding: .85rem; text-align: left; color: inherit; background: transparent; border: 0; cursor: pointer; }
+.pinned-list button:hover, .pinned-list button:focus-visible { background: var(--surface-raised, #252b31); }
+.pinned-list button span { flex-basis: 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
+.pinned-list small { color: var(--muted); }
+.pinned-message-label { display: block; color: var(--muted); font-size: 11px; }
 .thread-channel-option { display: flex; align-items: center; gap: 8px; padding: 8px 18px; color: var(--ink); }
 .thread-summary { display: block; margin-top: 6px; }
 @media (max-width: 700px) { .thread-panel { position: fixed; inset: 0; width: 100%; z-index: 20; } }
+@media (max-width: 700px) { .pinned-panel { position: fixed; inset: 0; width: 100%; z-index: 21; } }
 .call-history-row { display: flex; align-items: center; gap: 10px; margin: 12px 0; color: var(--muted); font-size: 13px; }
 .call-history-row > span:first-child { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; }
 .call-history-row strong, .call-history-row small { display: block; }

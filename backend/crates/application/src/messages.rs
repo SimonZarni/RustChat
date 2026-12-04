@@ -33,6 +33,25 @@ pub struct MessageService {
 }
 
 impl MessageService {
+    pub async fn pinned_messages(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+    ) -> Result<Vec<Message>, AppError> {
+        self.messages.pinned_messages(caller, conversation).await
+    }
+
+    pub async fn set_message_pinned(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        message: MessageId,
+        pinned: bool,
+    ) -> Result<bool, AppError> {
+        self.messages
+            .set_message_pinned(caller, conversation, message, pinned)
+            .await
+    }
     pub async fn thread_inbox(
         &self,
         caller: UserId,

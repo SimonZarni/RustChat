@@ -180,6 +180,8 @@ A message should belong to the appropriate channel or conversation model. The fi
 
 ## 6. Message ordering and idempotency
 
+`pinned_messages` records a conversation/message pair, the nullable user who pinned it, and its pin time. A composite foreign key enforces that the message belongs to the conversation. Hard deletion cascades; soft deletion removes the pin in the same transaction. A conversation lock serializes the 50-pin limit across server instances. Channel pin and unpin actions add content-free audit entries.
+
 For a message-send operation (implemented for plain text):
 
 - The client supplies a stable client message ID, normally UUIDv7.

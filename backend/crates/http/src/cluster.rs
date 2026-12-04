@@ -15,7 +15,7 @@ use tokio::{sync::broadcast, task::JoinHandle};
 use uuid::Uuid;
 
 use crate::{
-    AppEvents, CommunityEvent, DeliveryCursorEvent, NotificationEvent, PresenceEvent,
+    AppEvents, CommunityEvent, DeliveryCursorEvent, NotificationEvent, PinEvent, PresenceEvent,
     ReactionEvent, ReadCursorEvent, TypingEvent,
 };
 
@@ -24,6 +24,7 @@ pub(crate) const TOPIC_TYPING: &str = "typing";
 pub(crate) const TOPIC_READ_CURSOR: &str = "read_cursor";
 pub(crate) const TOPIC_DELIVERY_CURSOR: &str = "delivery_cursor";
 pub(crate) const TOPIC_REACTION: &str = "reaction";
+pub(crate) const TOPIC_PINS: &str = "pins";
 pub(crate) const TOPIC_PRESENCE: &str = "presence";
 pub(crate) const TOPIC_COMMUNITY: &str = "community";
 pub(crate) const TOPIC_NOTIFICATION: &str = "notification";
@@ -78,6 +79,7 @@ pub fn remote_event_handler(
         TOPIC_READ_CURSOR => forward::<ReadCursorEvent>(payload, &events.read_cursors),
         TOPIC_DELIVERY_CURSOR => forward::<DeliveryCursorEvent>(payload, &events.delivery_cursors),
         TOPIC_REACTION => forward::<ReactionEvent>(payload, &events.reactions),
+        TOPIC_PINS => forward::<PinEvent>(payload, &events.pins),
         TOPIC_PRESENCE => forward::<PresenceEvent>(payload, &events.presence),
         TOPIC_NOTIFICATION => forward::<NotificationEvent>(payload, &notifications),
         TOPIC_COMMUNITY => {
