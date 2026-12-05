@@ -21,11 +21,14 @@ use crate::{
 #[serde(deny_unknown_fields)]
 pub struct SendMessage {
     client_message_id: Uuid,
+    expected_user_id: Option<Uuid>,
     reply_to_message_id: Option<Uuid>,
     thread_root_id: Option<Uuid>,
     #[serde(default)]
     also_in_channel: bool,
     content: String,
+    draft_revision: Option<i64>,
+    draft_content: Option<String>,
     #[serde(default)]
     attachment_ids: Vec<Uuid>,
 }
@@ -389,6 +392,83 @@ pub struct PinnedMessagesEnvelope {
     messages: Vec<MessageDto>,
 }
 
+#[derive(Deserialize)]
+pub struct DraftQuery {
+    user_id: Option<Uuid>,
+    thread_root_id: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveDraft {
+    user_id: Option<Uuid>,
+    thread_root_id: Option<Uuid>,
+    content: String,
+    revision: i64,
+    operation_id: Uuid,
+}
+
+#[derive(Serialize)]
+pub struct DraftDto {
+    content: String,
+    revision: i64,
+}
+
+pub async fn get_draft(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    Query(query): Query<DraftQuery>,
+) -> Result<Json<DraftDto>, ApiError> {
+    if query.user_id.is_some_and(|id| id != auth.user.id.as_uuid()) {
+        return Err(rustchat_application::error::AppError::NotFound.into());
+    }
+    let draft = state
+        .messages
+        .get_draft(
+            auth.user.id,
+            parse_id(&raw)?,
+            query.thread_root_id.map(MessageId::from_uuid),
+        )
+        .await?;
+    Ok(Json(draft.map_or(
+        DraftDto {
+            content: String::new(),
+            revision: 0,
+        },
+        |d| DraftDto {
+            content: d.content,
+            revision: d.revision,
+        },
+    )))
+}
+
+pub async fn save_draft(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    ApiJson(body): ApiJson<SaveDraft>,
+) -> Result<Json<DraftDto>, ApiError> {
+    if body.user_id.is_some_and(|id| id != auth.user.id.as_uuid()) {
+        return Err(rustchat_application::error::AppError::NotFound.into());
+    }
+    let draft = state
+        .messages
+        .save_draft(
+            auth.user.id,
+            parse_id(&raw)?,
+            body.thread_root_id.map(MessageId::from_uuid),
+            body.content,
+            body.revision,
+            body.operation_id,
+        )
+        .await?;
+    Ok(Json(DraftDto {
+        content: draft.content,
+        revision: draft.revision,
+    }))
+}
+
 pub async fn pinned_messages(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,
@@ -650,6 +730,12 @@ pub async fn send(
     Path(raw): Path<String>,
     ApiJson(body): ApiJson<SendMessage>,
 ) -> Result<(StatusCode, Json<MessageEnvelope>), ApiError> {
+    if body
+        .expected_user_id
+        .is_some_and(|id| id != auth.user.id.as_uuid())
+    {
+        return Err(rustchat_application::error::AppError::NotFound.into());
+    }
     let conversation_id = parse_id(&raw)?;
     let attachments = body
         .attachment_ids
@@ -659,38 +745,37 @@ pub async fn send(
     if body.also_in_channel && body.thread_root_id.is_none() {
         return Err(ApiError::BadRequest(StatusCode::UNPROCESSABLE_ENTITY));
     }
-    let message = if let Some(root) = body.thread_root_id {
-        let content = rustchat_domain::message::MessageContent::parse_with_attachments(
-            body.content,
-            !attachments.is_empty(),
-        )
-        .map_err(rustchat_application::error::AppError::from)?;
-        state
-            .messages
-            .send_thread_message(rustchat_application::ports::ThreadMessageRequest {
-                caller: auth.user.id,
-                conversation: conversation_id,
-                client_message_id: MessageId::from_uuid(body.client_message_id),
-                reply_to_message_id: body.reply_to_message_id.map(MessageId::from_uuid),
-                thread_root_id: Some(MessageId::from_uuid(root)),
-                also_in_channel: body.also_in_channel,
-                content,
-                attachments,
-            })
-            .await?
-    } else {
-        state
-            .messages
-            .send_with_attachments(
-                auth.user.id,
-                conversation_id,
-                MessageId::from_uuid(body.client_message_id),
-                body.reply_to_message_id.map(MessageId::from_uuid),
-                body.content,
-                attachments,
-            )
-            .await?
+    let draft_clear = match (body.draft_revision, body.draft_content) {
+        (None, None) => None,
+        (Some(revision), Some(content))
+            if revision > 0
+                && content.len() <= 16000
+                && content.chars().count() <= 4000
+                && !content.contains('\0') =>
+        {
+            Some(rustchat_application::ports::DraftClear { revision, content })
+        }
+        _ => return Err(rustchat_application::error::AppError::InvalidDraft.into()),
     };
+    let content = rustchat_domain::message::MessageContent::parse_with_attachments(
+        body.content,
+        !attachments.is_empty(),
+    )
+    .map_err(rustchat_application::error::AppError::from)?;
+    let message = state
+        .messages
+        .send_thread_message(rustchat_application::ports::ThreadMessageRequest {
+            caller: auth.user.id,
+            conversation: conversation_id,
+            client_message_id: MessageId::from_uuid(body.client_message_id),
+            reply_to_message_id: body.reply_to_message_id.map(MessageId::from_uuid),
+            thread_root_id: body.thread_root_id.map(MessageId::from_uuid),
+            also_in_channel: body.also_in_channel,
+            content,
+            attachments,
+            draft_clear,
+        })
+        .await?;
     if let Ok(conversation) = state.conversations.get(auth.user.id, conversation_id).await
         && matches!(
             conversation.kind,

@@ -86,6 +86,7 @@ async fn thread_replies_are_scoped_idempotent_and_keep_channel_history_separate(
     );
     let client_id = MessageId::new();
     let request = || ThreadMessageRequest {
+        draft_clear: None,
         caller: member_id,
         conversation,
         client_message_id: client_id,

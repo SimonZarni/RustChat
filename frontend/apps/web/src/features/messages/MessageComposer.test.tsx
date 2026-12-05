@@ -3,8 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { User } from '../../types'
 import { MessageComposer } from './MessageComposer'
 
-beforeEach(() => localStorage.clear())
-afterEach(cleanup)
+beforeEach(() => {
+  localStorage.clear(); sessionStorage.clear()
+  let content = '', revision = 0
+  vi.stubGlobal('fetch', vi.fn(async (_path: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'PUT') { content = JSON.parse(String(init.body)).content; revision++ }
+    return new Response(JSON.stringify({ content, revision }))
+  }))
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const person = (username: string): User => ({ id: `id-${username}`, username, created_at: '2026-01-01T00:00:00Z' })
 const members = ['alice', 'albert', 'malik', 'bob'].map(person)
@@ -71,7 +78,7 @@ describe('mention suggestions', () => {
     fireEvent.keyDown(box, { key: 'Escape' })
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
     fireEvent.keyDown(box, { key: 'Enter' })
-    return vi.waitFor(() => expect(onSend).toHaveBeenCalledWith('ask @al', []))
+    return vi.waitFor(() => expect(onSend).toHaveBeenCalledWith('ask @al', [], expect.objectContaining({ content: 'ask @al' }), expect.any(String)))
   })
 
   it('come back when the name being typed changes after a dismissal', () => {
@@ -88,6 +95,6 @@ describe('mention suggestions', () => {
     const { box, onSend } = setup()
     type(box, 'plain message')
     fireEvent.keyDown(box, { key: 'Enter' })
-    return vi.waitFor(() => expect(onSend).toHaveBeenCalledWith('plain message', []))
+    return vi.waitFor(() => expect(onSend).toHaveBeenCalledWith('plain message', [], expect.objectContaining({ content: 'plain message' }), expect.any(String)))
   })
 })

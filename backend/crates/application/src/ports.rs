@@ -853,6 +853,13 @@ pub struct ThreadMessageRequest {
     pub also_in_channel: bool,
     pub content: MessageContent,
     pub attachments: Vec<AttachmentId>,
+    pub draft_clear: Option<DraftClear>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DraftClear {
+    pub revision: i64,
+    pub content: String,
 }
 
 pub struct ThreadPage {
@@ -862,8 +869,29 @@ pub struct ThreadPage {
     pub read_sequence: Option<i64>,
 }
 
+#[derive(Debug, Clone)]
+pub struct MessageDraft {
+    pub content: String,
+    pub revision: i64,
+}
+
 #[async_trait]
 pub trait MessageRepository: Send + Sync {
+    async fn get_draft(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: Option<MessageId>,
+    ) -> Result<Option<MessageDraft>, AppError>;
+    async fn save_draft(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: Option<MessageId>,
+        content: String,
+        revision: i64,
+        operation: uuid::Uuid,
+    ) -> Result<MessageDraft, AppError>;
     async fn pinned_messages(
         &self,
         caller: UserId,

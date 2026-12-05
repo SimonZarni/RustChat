@@ -56,6 +56,8 @@ For desktop clients, store credentials using supported operating-system secure s
 
 ## 6. WebSocket security and resource controls
 
+Drafts are private to the authenticated account and require current conversation membership and channel visibility. A supplied account ID must match the session to prevent a stale tab from writing into another signed-in account. Drafts are stored as plaintext on the self-hosted server and in browser storage, and are included in database backups. Conflict recovery copies remain in browser storage until explicitly discarded; users sharing a computer should use separate browser profiles.
+
 Pinned-message reads require current conversation and channel access and hide blocked senders. In community channels, pin changes additionally require `MANAGE_MESSAGES`; in private conversations any current member may manage pins. Message IDs are checked against the parent conversation, and realtime pin hints contain no message content. Community audit entries identify the actor, channel and message but do not copy its text.
 
 - Require authentication.

@@ -520,6 +520,10 @@ pub fn router(state: AppState) -> Router {
             get(messages::pinned_messages),
         )
         .route(
+            "/conversations/{conversation_id}/draft",
+            get(messages::get_draft).put(messages::save_draft),
+        )
+        .route(
             "/conversations/{conversation_id}/messages/{message_id}/pin",
             put(messages::pin).delete(messages::unpin),
         )

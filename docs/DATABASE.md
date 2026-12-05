@@ -180,6 +180,8 @@ A message should belong to the appropriate channel or conversation model. The fi
 
 ## 6. Message ordering and idempotency
 
+`message_drafts` (migration 0064) stores private per-user conversation or thread text, a revision and the last operation ID. Membership and thread-root foreign keys constrain access and cleanup. Empty rows remain as tombstones to prevent stale clients resurrecting a cleared draft. A successful message send can clear only the exact submitted revision and content in the same transaction; a newer draft is preserved. Up to 1,000 nonempty drafts per user per conversation are allowed. Backups contain draft text.
+
 `pinned_messages` records a conversation/message pair, the nullable user who pinned it, and its pin time. A composite foreign key enforces that the message belongs to the conversation. Hard deletion cascades; soft deletion removes the pin in the same transaction. A conversation lock serializes the 50-pin limit across server instances. Channel pin and unpin actions add content-free audit entries.
 
 For a message-send operation (implemented for plain text):

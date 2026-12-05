@@ -145,11 +145,11 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
     setLoadingOlder(true)
     try { return await load(cursor) } finally { setLoadingOlder(false) }
   }
-  async function send(content: string, attachments: string[]) {
+  async function send(content: string, attachments: string[], draftClear?: { userId: string; revision?: number; content?: string }, clientMessageId?: string) {
     const key = JSON.stringify([content, attachments, quote?.id ?? null, alsoInChannel])
-    if (retry.current?.key !== key) retry.current = { key, id: uuid7() }
+    if (retry.current?.key !== key || (clientMessageId && retry.current.id !== clientMessageId)) retry.current = { key, id: clientMessageId ?? uuid7() }
     try {
-      const result = await api<{ message: Message }>(`/api/v1/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ client_message_id: retry.current.id, thread_root_id: rootId, also_in_channel: alsoInChannel, reply_to_message_id: quote?.id ?? null, content, attachment_ids: attachments }) })
+      const result = await api<{ message: Message }>(`/api/v1/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ client_message_id: retry.current.id, thread_root_id: rootId, also_in_channel: alsoInChannel, reply_to_message_id: quote?.id ?? null, content, attachment_ids: attachments, ...(draftClear ? { expected_user_id: draftClear.userId, draft_revision: draftClear.revision, draft_content: draftClear.content } : {}) }) })
       retry.current = null
       setQuote(null)
       setAlsoInChannel(false)
@@ -168,6 +168,6 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
       onEdit={(message) => void conversation.edit(message).then(() => load())} onDelete={(message) => void conversation.remove(message).then(() => load())} />}
     {!root && loading && <p role="status">Loading thread…</p>}
     {communityId && <label className="thread-channel-option"><input type="checkbox" checked={alsoInChannel} onChange={(event) => setAlsoInChannel(event.target.checked)} disabled={readOnly || unavailable} /> Also send to channel</label>}
-    <MessageComposer key={`${user.id}:${rootId}`} userId={user.id} conversationId={conversationId} placeholder="Reply in thread" readOnly={readOnly || !root || unavailable} members={conversation.members.filter((member) => member.id !== user.id)} replyTo={quote} replyAuthor={quote?.sender_id ? conversation.profiles[quote.sender_id]?.username ?? 'member' : quote?.webhook_name ?? ''} onCancelReply={() => setQuote(null)} onSend={send} onTyping={() => {}} />
+    <MessageComposer key={`${user.id}:${rootId}`} userId={user.id} conversationId={conversationId} threadRootId={rootId} sendContext={alsoInChannel ? 'channel' : 'thread'} placeholder="Reply in thread" readOnly={readOnly || !root || unavailable} members={conversation.members.filter((member) => member.id !== user.id)} replyTo={quote} replyAuthor={quote?.sender_id ? conversation.profiles[quote.sender_id]?.username ?? 'member' : quote?.webhook_name ?? ''} onCancelReply={() => setQuote(null)} onSend={send} onTyping={() => {}} />
   </aside>
 }

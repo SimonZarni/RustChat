@@ -270,6 +270,21 @@ impl IntoResponse for ApiError {
                     "PIN_LIMIT",
                     "This conversation already has 50 pinned messages.",
                 ),
+                AppError::DraftConflict => body(
+                    StatusCode::CONFLICT,
+                    "DRAFT_CONFLICT",
+                    "The draft changed on another device.",
+                ),
+                AppError::InvalidDraft => body(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "INVALID_DRAFT",
+                    "The draft is too long or the revision is invalid.",
+                ),
+                AppError::DraftLimit => body(
+                    StatusCode::CONFLICT,
+                    "DRAFT_LIMIT",
+                    "This conversation has reached its draft limit.",
+                ),
                 AppError::InvalidConversationName(e) => body(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "VALIDATION_ERROR",

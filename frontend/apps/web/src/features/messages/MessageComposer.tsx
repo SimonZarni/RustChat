@@ -5,19 +5,7 @@ import { initial } from '../../lib/ids'
 import type { Message, User } from '../../types'
 import { EmojiPicker } from './EmojiPicker'
 import { findMentionQuery, insertMention, rankMembers } from './mentions'
-
-const draftKey = (userId: string, conversationId: string) => `rustchat:draft:${userId}:${conversationId}`
-
-function readDraft(key: string): string {
-  try { return localStorage.getItem(key) ?? '' } catch { return '' }
-}
-
-function writeDraft(key: string, value: string) {
-  try {
-    if (value) localStorage.setItem(key, value)
-    else localStorage.removeItem(key)
-  } catch { /* Drafts are a convenience; storage may be unavailable. */ }
-}
+import { useSyncedDraft } from './useSyncedDraft'
 
 /** File types the server accepts as attachments; anything else is declined up front with an explanation. */
 const ATTACHABLE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain'])
@@ -26,6 +14,8 @@ const MAX_ATTACHMENTS = 10
 type Props = {
   userId: string
   conversationId: string
+  threadRootId?: string
+  sendContext?: string
   placeholder: string
   readOnly: boolean
   replyTo: Message | null
@@ -34,14 +24,16 @@ type Props = {
   members?: User[]
   onCancelReply: () => void
   /** Rejects when the message could not be sent, so the draft is restored. */
-  onSend: (content: string, attachmentIds: string[]) => Promise<void>
+  onSend: (content: string, attachmentIds: string[], draftClear?: { userId: string; revision?: number; content?: string }, clientMessageId?: string) => Promise<void>
   onTyping: (active: boolean) => void
 }
 
 /** Per-conversation composer. Mount it with a `key` per conversation so each keeps its own unsent draft. */
-export function MessageComposer({ userId, conversationId, placeholder, readOnly, replyTo, replyAuthor, members = [], onCancelReply, onSend, onTyping }: Props) {
-  const key = draftKey(userId, conversationId)
-  const [draft, setDraft] = useState(() => readDraft(key))
+export function MessageComposer({ userId, conversationId, threadRootId, sendContext, placeholder, readOnly, replyTo, replyAuthor, members = [], onCancelReply, onSend, onTyping }: Props) {
+  const synced = useSyncedDraft(userId, conversationId, threadRootId)
+  const { draft, update: setDraft } = synced
+  const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
   const [uploads, setUploads] = useState<{ localId: string; attachmentId?: string; name: string; size: number; progress: number; status: 'uploading' | 'ready' | 'failed'; error?: string }[]>([])
   const xhrs = useRef(new Map<string, XMLHttpRequest>())
   const attachmentIds = useRef(new Map<string, string>())
@@ -79,7 +71,6 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
     const next = draft.slice(0, start) + emoji + draft.slice(end)
     if (next.length > 4000) return
     setDraft(next)
-    writeDraft(key, next)
     onTyping(true)
     const position = start + emoji.length
     setCaret(position)
@@ -92,7 +83,6 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
     const next = insertMention(draft, mention, member.username)
     if (next.text.length > 4000) return
     setDraft(next.text)
-    writeDraft(key, next.text)
     setCaret(next.caret)
     setActiveIndex(0)
     pendingCaret.current = next.caret
@@ -212,22 +202,31 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
     event.preventDefault()
     const content = draft.trim()
     const ready = uploads.filter((item) => item.status === 'ready' && item.attachmentId)
-    if (!content && ready.length === 0) return
+    if ((!content && ready.length === 0) || sendingRef.current) return
+    const sentDraft = synced.current.current.content
+    const sentVersion = synced.editVersion.current
+    sendingRef.current = true
+    setSending(true)
     onTyping(false)
-    setDraft('')
     try {
-      await onSend(content, ready.map((item) => item.attachmentId!))
+      const draftClear = await synced.prepareSend(sentDraft)
+      const readyIds = ready.map((item) => item.attachmentId!)
+      const clientMessageId = synced.sendId(JSON.stringify([content, readyIds, replyTo?.id ?? null, sendContext ?? null]))
+      await onSend(content, readyIds, draftClear, clientMessageId)
+      synced.sent(clientMessageId)
       for (const item of ready) { attachmentIds.current.delete(item.localId); activeUploads.current.delete(item.localId) }
-      setUploads((current) => current.filter((item) => item.status !== 'ready'))
-      writeDraft(key, '')
-    } catch {
-      setDraft(content)
-      writeDraft(key, content)
-    }
+      const sentUploads = new Set(ready.map((item) => item.localId))
+      setUploads((current) => current.filter((item) => !sentUploads.has(item.localId)))
+      if (synced.editVersion.current === sentVersion && synced.current.current.content === sentDraft) setDraft('')
+    } catch { /* Preserve the original text and any edits made while sending. */ }
+    finally { sendingRef.current = false; setSending(false) }
   }
 
   return (
     <form className="message-composer" onSubmit={submit}>
+      {synced.status && <p role="status">{synced.status}</p>}
+      {synced.conflict && <div className="draft-conflict" role="group" aria-label="Draft conflict"><p>Server draft:</p><pre>{synced.conflict.content || '(empty)'}</pre><button type="button" onClick={() => synced.resolve(true)}>Keep my draft</button><button type="button" onClick={() => synced.resolve(false)}>Use server draft</button></div>}
+      {synced.recoveries.length > 0 && <details><summary>Recover local drafts ({synced.recoveries.length})</summary>{synced.recoveries.map((item) => <div key={item.key}><pre>{item.content || '(empty draft)'}</pre><button type="button" onClick={() => synced.recover(item)}>Restore this draft</button><button type="button" onClick={() => synced.discardRecovery(item)}>Discard saved copy</button></div>)}</details>}
       {replyTo && (
         <div className="replying-to">
           <span>Replying to {replyAuthor}: {replyTo.content}</span>
@@ -260,7 +259,6 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
         onChange={(event) => {
           const value = event.target.value
           setDraft(value)
-          writeDraft(key, value)
           onTyping(Boolean(value.trim()))
           const position = event.target.selectionStart
           setCaret(position)
@@ -301,7 +299,7 @@ export function MessageComposer({ userId, conversationId, placeholder, readOnly,
         <div className="composer-actions">
           <EmojiPicker onPick={insertEmoji} disabled={readOnly} />
           <label className="attach-button" aria-label="Add attachments">Attach<input type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain" disabled={readOnly || uploads.length >= 10} onChange={(event) => { chooseFiles(event.currentTarget.files); event.currentTarget.value = '' }} /></label>
-          <button className="send-button" disabled={(!draft.trim() && !uploads.some((item) => item.status === 'ready')) || readOnly || uploads.some((item) => item.status === 'uploading' || item.status === 'failed')} aria-label="Send message">↑</button>
+          <button className="send-button" disabled={sending || (!draft.trim() && !uploads.some((item) => item.status === 'ready')) || readOnly || uploads.some((item) => item.status === 'uploading' || item.status === 'failed')} aria-label="Send message">↑</button>
         </div>
       </div>
     </form>

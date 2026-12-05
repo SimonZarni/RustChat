@@ -86,3 +86,27 @@ it('ignores a historical response after the user switches conversations', async 
   expect(result.current.activeMessages[0]?.id).toBe('other')
   expect(result.current.viewingHistory).toBe(false)
 })
+
+it('does not insert a completed send into a newly opened conversation', async () => {
+  let finish!: (response: Response) => void
+  const deferred = new Promise<Response>((resolve) => { finish = resolve })
+  const other = { ...recent, id: 'other', conversation_id: 'd' }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input)
+    if (path.endsWith('/messages') && init?.method === 'POST') return deferred
+    if (path.includes('/messages?limit=')) return response({ messages: [path.includes('/d/') ? other : recent], next_before: null })
+    if (path.endsWith('/members')) return response({ members: [] })
+    if (path.includes('/reactions?')) return response({ reactions: [] })
+    if (path.endsWith('/read-cursors') || path.endsWith('/delivery-cursors')) return response({ cursors: [] })
+    return response({ cursor: { user_id: 'me', sequence: 2000 } })
+  }))
+  const onError = vi.fn(), onRead = vi.fn(), socket = { current: null }
+  const { result, rerender } = renderHook(({ id }) => useConversation(id, socket, onError, onRead), { wrapper, initialProps: { id: 'c' } })
+  await waitFor(() => expect(result.current.activeMessages[0]?.id).toBe('recent'))
+  let pending!: Promise<void>
+  act(() => { pending = result.current.send('sent') })
+  rerender({ id: 'd' })
+  await waitFor(() => expect(result.current.activeMessages[0]?.id).toBe('other'))
+  await act(async () => { finish(response({ message: message('sent', 2001) })); await pending })
+  expect(result.current.activeMessages.map((item) => item.id)).toEqual(['other'])
+})

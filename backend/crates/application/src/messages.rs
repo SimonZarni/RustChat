@@ -33,6 +33,35 @@ pub struct MessageService {
 }
 
 impl MessageService {
+    pub async fn get_draft(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: Option<MessageId>,
+    ) -> Result<Option<crate::ports::MessageDraft>, AppError> {
+        self.messages.get_draft(caller, conversation, root).await
+    }
+
+    pub async fn save_draft(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        root: Option<MessageId>,
+        content: String,
+        revision: i64,
+        operation: uuid::Uuid,
+    ) -> Result<crate::ports::MessageDraft, AppError> {
+        if revision < 0
+            || content.chars().count() > 4000
+            || content.len() > 16000
+            || content.contains('\0')
+        {
+            return Err(AppError::InvalidDraft);
+        }
+        self.messages
+            .save_draft(caller, conversation, root, content, revision, operation)
+            .await
+    }
     pub async fn pinned_messages(
         &self,
         caller: UserId,

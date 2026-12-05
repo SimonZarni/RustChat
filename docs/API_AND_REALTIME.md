@@ -208,10 +208,16 @@ The current permission evaluator combines member role grants, then channel allow
 
 Both routes require the session cookie. Sending also requires an allowed `Origin`.
 
+A message send may include `expected_user_id`, `draft_revision` and `draft_content`. The expected user must match the session. When the revision and exact draft text still match, the send clears that draft atomically; a newer draft is retained. Older clients may omit these fields.
+
+Drafts contain text only; staged attachments and reply targets are local to the composer. Each user may have at most 1,000 non-empty drafts per conversation. Empty revision tombstones remain until membership is removed. The web client refreshes open drafts on focus and every 15 seconds, and asks the user to resolve conflicting edits. If browser storage is unavailable, recovery of an unsent or uncertain send after closing the tab is not guaranteed. Deploy the updated backend before the updated web client: a client that cannot synchronize a non-empty draft will retain it locally and refuse to send until synchronization is available.
+
 | Method and path | Success | Notes |
 |---|---|---|
 | `POST /api/v1/conversations/{id}/messages` | `201 {"message": {...}}` | Body `{"client_message_id":"<UUIDv7>","content":"Hello","reply_to_message_id":"<optional message UUID>","thread_root_id":"<optional root message UUID>","attachment_ids":["<UUID>"]}`. Reply targets and attachments must belong to this conversation. Empty content is allowed only with at least one attachment. Attachments are associated atomically with message creation. A retry with the same ID and same content/reply/attachment IDs returns the original message; changing any returns `409 IDEMPOTENCY_CONFLICT` |
 | `GET /api/v1/conversations/{id}/messages?before_sequence=42&limit=50` | `200 {"messages":[...],"next_before":...}` | Member-only history, newest sequence first; default limit 50, maximum 100 |
+| `GET /api/v1/conversations/{id}/draft?user_id={id}&thread_root_id={optional}` | `200 {"content":"...","revision":0}` | Private to the authenticated member. An absent draft has revision 0. A supplied user ID must match the session; thread roots must belong to the conversation. |
+| `PUT /api/v1/conversations/{id}/draft` | `200 {"content":"...","revision":1}` | Body includes `user_id`, optional `thread_root_id`, `content`, `revision`, and `operation_id`. Revision comparison rejects conflicting edits with `409 DRAFT_CONFLICT`; retrying the same operation and content is idempotent. Empty content creates a revision tombstone. |
 | `GET /api/v1/conversations/{id}/pins` | `200 {"messages":[...]}` | Lists at most 50 non-deleted pinned messages, newest pin first, filtered for blocks and current channel access. |
 | `PUT /api/v1/conversations/{id}/messages/{message_id}/pin` / `DELETE` | `204` | Idempotently pin or unpin. Private-conversation members can manage pins; community channels require view, history and manage-messages permissions. A 51st pin returns `409 PIN_LIMIT`; unauthorized or unavailable messages return `404`. |
 | `GET /api/v1/conversations/{id}/messages?after_sequence=42&limit=50` | `200 {"messages":[...],"next_after":...}` | Reconnect sync, oldest missed sequence first; `before_sequence` and `after_sequence` cannot be combined |

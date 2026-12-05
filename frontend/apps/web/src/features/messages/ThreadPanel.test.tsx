@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DialogProvider } from '../../components/Dialogs'
 import type { ConversationState } from './useConversation'
 import { ThreadPanel } from './ThreadPanel'
 
+beforeEach(() => { localStorage.clear(); sessionStorage.clear() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const root = { id: 'root', conversation_id: 'channel', sender_id: 'me', sequence: 1, client_message_id: 'root-client', content: 'Root message', created_at: '2026-11-30T00:00:00Z' }
@@ -16,6 +17,13 @@ function panel(conversation = fakeConversation(), onClose = vi.fn(), readOnly = 
   return render(<DialogProvider><ThreadPanel user={me} conversationId="channel" rootId="root" communityId="community" readOnly={readOnly} conversation={conversation} onClose={onClose} /></DialogProvider>)
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+function draftServer() {
+  let content = '', revision = 0
+  return (init?: RequestInit) => {
+    if (init?.method === 'PUT') { content = JSON.parse(String(init.body)).content; revision++ }
+    return json({ content, revision })
+  }
+}
 
 it('loads the page containing an older pinned thread reply', async () => {
   const olderReply = reply(2, 'Pinned older reply')
@@ -50,8 +58,10 @@ it('reports a pinned thread reply that became unavailable', async () => {
 
 it('loads a thread and sends a reply without adding it to the channel', async () => {
   let replies: object[] = []
+  const draft = draftServer()
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
+    if (path.includes('/draft')) return draft(init)
     if (path.includes('/thread?')) return json({ root, replies, next_before: null, read_sequence: 0 })
     if (path.includes('/reactions?')) return json({ reactions: [] })
     if (path.endsWith('/thread/read')) return json({ sequence: 2 })
@@ -131,8 +141,10 @@ it('reports a thread that cannot be loaded, disables replying and retries on req
 it('keeps the typed reply for a retry when sending fails, reusing the same client id', async () => {
   const sent: string[] = []
   let failing = true
+  const draft = draftServer()
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
+    if (path.includes('/draft')) return draft(init)
     if (path.includes('/thread?')) return json({ root, replies: [], next_before: null, read_sequence: null })
     if (path.includes('/reactions?')) return json({ reactions: [] })
     if (init?.method === 'POST') {
@@ -184,8 +196,10 @@ it('updates following and leaves it unchanged on failure', async () => {
 
 
 it('sends the selected channel sharing option with a thread reply', async () => {
+  const draft = draftServer()
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
+    if (path.includes('/draft')) return draft(init)
     if (path.includes('/thread?')) return json({ root, replies: [], next_before: null, read_sequence: null })
     if (path.includes('/reactions?')) return json({ reactions: [] })
     if (init?.method === 'POST') return json({ message: reply(2, 'Shared') }, 201)

@@ -73,6 +73,12 @@ pub enum AppError {
     ConversationMemberLimit,
     #[error("the conversation has reached its pinned message limit")]
     PinnedMessageLimit,
+    #[error("draft has changed on another device")]
+    DraftConflict,
+    #[error("invalid draft")]
+    InvalidDraft,
+    #[error("draft limit reached")]
+    DraftLimit,
     #[error("invalid group name: {0}")]
     InvalidConversationName(#[from] ConversationNameError),
     #[error("invalid message: {0}")]
