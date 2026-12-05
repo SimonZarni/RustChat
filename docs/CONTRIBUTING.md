@@ -75,6 +75,8 @@ Run the frontend checks from `frontend/`:
 
 These correspond to `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm --filter @rustchat/web test:e2e` and `pnpm build` from `frontend/`. Install the browser once with `pnpm --filter @rustchat/web exec playwright install chromium`. axe-core scans cover the sign-in view, authenticated shell, new-conversation dialog, populated message history and channel workspace in light mode, plus the shell in dark mode. Browser keyboard coverage exercises workspace navigation, community join, settings, administration controls, modal focus restoration, and a conversation/message/community/channel workflow using stateful API mocks. Backend APIs are tested separately against PostgreSQL. Manual screen-reader review is still needed; axe and DOM accessibility checks cannot validate spoken output.
 
+The opt-in `e2e/drafts-real.spec.ts` runs the actual web client and backend with two browser sessions. Start a local deployment with registration enabled, set `E2E_BASE_URL` to its web origin and `RUSTCHAT_REAL_E2E=1`, then run `pnpm --filter @rustchat/web exec playwright test e2e/drafts-real.spec.ts --workers=1`. The test only accepts a loopback origin and creates and deletes two generated accounts; account tombstones and sent messages are retained, so a disposable database is recommended. The regular Playwright run skips this test unless explicitly enabled.
+
 Do not report a check as passing unless it was actually executed successfully.
 
 ## Security-sensitive changes
