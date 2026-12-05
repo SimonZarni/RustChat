@@ -873,22 +873,47 @@ pub struct ThreadPage {
 pub struct MessageDraft {
     pub content: String,
     pub revision: i64,
+    pub reply_to_message_id: Option<MessageId>,
+    pub reply_to_preview: Option<String>,
+    pub operation_id: uuid::Uuid,
+}
+
+pub struct SharedFile {
+    pub attachment: Attachment,
+    pub message_sequence: i64,
+    pub thread_root_id: Option<MessageId>,
+}
+
+pub struct SharedFilesPage {
+    pub files: Vec<SharedFile>,
+    pub next_before: Option<(i64, uuid::Uuid)>,
+    pub used_bytes: i64,
 }
 
 #[async_trait]
 pub trait MessageRepository: Send + Sync {
+    async fn shared_files(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        category: &str,
+        before: Option<(i64, uuid::Uuid)>,
+        limit: usize,
+    ) -> Result<SharedFilesPage, AppError>;
     async fn get_draft(
         &self,
         caller: UserId,
         conversation: ConversationId,
         root: Option<MessageId>,
     ) -> Result<Option<MessageDraft>, AppError>;
+    #[allow(clippy::too_many_arguments)] // One revision-checked write, including its quote target.
     async fn save_draft(
         &self,
         caller: UserId,
         conversation: ConversationId,
         root: Option<MessageId>,
         content: String,
+        reply_to_message_id: Option<MessageId>,
         revision: i64,
         operation: uuid::Uuid,
     ) -> Result<MessageDraft, AppError>;

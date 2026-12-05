@@ -404,6 +404,7 @@ pub struct SaveDraft {
     user_id: Option<Uuid>,
     thread_root_id: Option<Uuid>,
     content: String,
+    reply_to_message_id: Option<Uuid>,
     revision: i64,
     operation_id: Uuid,
 }
@@ -412,6 +413,79 @@ pub struct SaveDraft {
 pub struct DraftDto {
     content: String,
     revision: i64,
+    reply_to_message_id: Option<Uuid>,
+    reply_to_preview: Option<String>,
+    operation_id: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+pub struct SharedFilesQuery {
+    category: Option<String>,
+    before_sequence: Option<i64>,
+    before_id: Option<Uuid>,
+    limit: Option<usize>,
+}
+
+#[derive(Serialize)]
+pub struct SharedFileDto {
+    #[serde(flatten)]
+    attachment: crate::attachments::AttachmentDto,
+    message_sequence: i64,
+    thread_root_id: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+pub struct SharedFilesEnvelope {
+    files: Vec<SharedFileDto>,
+    next_before_sequence: Option<i64>,
+    next_before_id: Option<Uuid>,
+    used_bytes: i64,
+    quota_bytes: Option<i64>,
+}
+
+pub async fn shared_files(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    Query(query): Query<SharedFilesQuery>,
+) -> Result<Json<SharedFilesEnvelope>, ApiError> {
+    let category = query.category.as_deref().unwrap_or("all");
+    if !matches!(category, "all" | "image" | "pdf" | "text") {
+        return Err(ApiError::BadRequest(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+    let before = match (query.before_sequence, query.before_id) {
+        (None, None) => None,
+        (Some(sequence), Some(id)) if sequence > 0 => Some((sequence, id)),
+        _ => return Err(ApiError::BadRequest(StatusCode::UNPROCESSABLE_ENTITY)),
+    };
+    let page = state
+        .messages
+        .shared_files(
+            auth.user.id,
+            parse_id(&raw)?,
+            category,
+            before,
+            query.limit.unwrap_or(50),
+        )
+        .await?;
+    Ok(Json(SharedFilesEnvelope {
+        files: page
+            .files
+            .into_iter()
+            .map(|file| SharedFileDto {
+                attachment: file.attachment.into(),
+                message_sequence: file.message_sequence,
+                thread_root_id: file.thread_root_id.map(|id| id.as_uuid()),
+            })
+            .collect(),
+        next_before_sequence: page.next_before.map(|cursor| cursor.0),
+        next_before_id: page.next_before.map(|cursor| cursor.1),
+        used_bytes: page.used_bytes,
+        quota_bytes: state
+            .attachments
+            .as_ref()
+            .map(|service| service.quota_bytes()),
+    }))
 }
 
 pub async fn get_draft(
@@ -435,10 +509,16 @@ pub async fn get_draft(
         DraftDto {
             content: String::new(),
             revision: 0,
+            reply_to_message_id: None,
+            reply_to_preview: None,
+            operation_id: None,
         },
         |d| DraftDto {
             content: d.content,
             revision: d.revision,
+            reply_to_message_id: d.reply_to_message_id.map(|id| id.as_uuid()),
+            reply_to_preview: d.reply_to_preview,
+            operation_id: Some(d.operation_id),
         },
     )))
 }
@@ -459,6 +539,7 @@ pub async fn save_draft(
             parse_id(&raw)?,
             body.thread_root_id.map(MessageId::from_uuid),
             body.content,
+            body.reply_to_message_id.map(MessageId::from_uuid),
             body.revision,
             body.operation_id,
         )
@@ -466,6 +547,9 @@ pub async fn save_draft(
     Ok(Json(DraftDto {
         content: draft.content,
         revision: draft.revision,
+        reply_to_message_id: draft.reply_to_message_id.map(|id| id.as_uuid()),
+        reply_to_preview: draft.reply_to_preview,
+        operation_id: Some(draft.operation_id),
     }))
 }
 

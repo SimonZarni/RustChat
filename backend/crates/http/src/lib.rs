@@ -549,6 +549,10 @@ pub fn router(state: AppState) -> Router {
             get(attachments::list_for_message).post(attachments::link_to_message),
         )
         .route(
+            "/conversations/{conversation_id}/files",
+            get(messages::shared_files),
+        )
+        .route(
             "/conversations/{conversation_id}/messages/{message_id}",
             axum::routing::patch(messages::edit).delete(messages::delete),
         )

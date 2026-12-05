@@ -34,6 +34,7 @@ async function mockWorkspace(page: Page, theme: string, distant = false, pinnedR
       '/api/v1/voice-calls': { calls: [] },
       '/api/v1/conversations/channel-conv/members': { members: [{ id: 'user-1', username: 'chatone', created_at: now }, { id: 'user-2', username: 'chattwo', created_at: now }] },
       '/api/v1/conversations/channel-conv/messages': { messages: [root], next_before: null, thread_unread: { 'root-1': 1 } },
+      '/api/v1/conversations/channel-conv/files': { files: [{ id: 'file-1', message_id: 'root-1', message_sequence: 1, thread_root_id: null, file_name: 'notes.txt', media_type: 'text/plain', byte_size: 1024, created_at: now }], next_before_sequence: null, next_before_id: null, used_bytes: 1024, quota_bytes: 2097152 },
       '/api/v1/conversations/channel-conv/messages/root-1/thread': { root, replies: [...replies].reverse(), next_before: null, read_sequence: 0, unread_count: 1 },
       '/api/v1/conversations/channel-conv/read-cursors': { cursors: [] },
       '/api/v1/conversations/channel-conv/delivery-cursors': { cursors: [] },
@@ -46,6 +47,23 @@ async function mockWorkspace(page: Page, theme: string, distant = false, pinnedR
   await page.routeWebSocket(/\/api\/v1\/realtime/, (socket) => { socket.onMessage(() => {}) })
   await page.addInitScript((value) => localStorage.setItem('rustchat-theme', value), theme)
 }
+
+test('shared files panel is accessible and opens the original message on phone and desktop', async ({ page }) => {
+  await mockWorkspace(page, 'dark')
+  await page.goto('/')
+  await page.getByRole('button', { name: /Garden/ }).click()
+  await page.getByRole('button', { name: /general/ }).click()
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.getByRole('button', { name: 'Files', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Shared files' })
+    await expect(dialog.getByRole('button', { name: /notes.txt/ })).toBeVisible()
+    const violations = await new AxeBuilder({ page }).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    expect(violations.violations).toEqual([])
+    await dialog.getByRole('button', { name: /notes.txt/ }).click()
+    await expect(dialog).toHaveCount(0)
+  }
+})
 
 test('opens a distant pin directly and returns to recent messages', async ({ page }) => {
   await mockWorkspace(page, 'dark', true)

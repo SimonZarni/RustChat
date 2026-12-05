@@ -320,20 +320,21 @@ export function useConversation(
   }, [onError, replaceReactionsForMessages, resync, historySession, recordDelivered, markRead])
 
   /** Sends a message; throws (after reporting the error) so the composer can restore its draft. */
-  const send = useCallback(async (content: string, attachmentIds: string[] = [], draftClear?: { userId: string; revision?: number; content?: string }, clientMessageId?: string) => {
+  const send = useCallback(async (content: string, attachmentIds: string[] = [], draftClear?: { userId: string; revision?: number; content?: string; replyToId?: string | null }, clientMessageId?: string) => {
     if (!activeId) return
     onError('')
-    const key = JSON.stringify([activeId, content, attachmentIds, replyTo?.id ?? null])
+    const replyId = draftClear && 'replyToId' in draftClear ? draftClear.replyToId ?? null : replyTo?.id ?? null
+    const key = JSON.stringify([activeId, content, attachmentIds, replyId])
     if (pendingSend.current?.key !== key || (clientMessageId && pendingSend.current.id !== clientMessageId)) pendingSend.current = { key, id: clientMessageId ?? uuid7() }
     const attempt = pendingSend.current
     try {
       const result = await api<{ message: Message }>(`/api/v1/conversations/${activeId}/messages`, {
         method: 'POST',
-        body: JSON.stringify({ client_message_id: attempt.id, reply_to_message_id: replyTo?.id ?? null, content, attachment_ids: attachmentIds, ...(draftClear ? { expected_user_id: draftClear.userId, draft_revision: draftClear.revision, draft_content: draftClear.content } : {}) }),
+        body: JSON.stringify({ client_message_id: attempt.id, reply_to_message_id: replyId, content, attachment_ids: attachmentIds, ...(draftClear ? { expected_user_id: draftClear.userId, draft_revision: draftClear.revision, draft_content: draftClear.content } : {}) }),
       })
       if (pendingSend.current === attempt) pendingSend.current = null
       if (activeIdRef.current !== activeId) return
-      setReplyTo(null)
+      setReplyTo((current) => current?.id === replyId ? null : current)
       if (!result.message.thread_root_id || result.message.also_in_channel) mergeMessages([result.message])
       if (historyWindow.current?.conversationId === activeId) void jumpToLatest()
       void markRead(result.message.sequence)

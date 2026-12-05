@@ -4316,6 +4316,46 @@ async fn authorize_draft(
 
 #[async_trait]
 impl MessageRepository for PgMessageRepository {
+    async fn shared_files(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        category: &str,
+        before: Option<(i64, Uuid)>,
+        limit: usize,
+    ) -> Result<rustchat_application::ports::SharedFilesPage, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        authorize_draft(&mut tx, caller, conversation, None).await?;
+        let rows = sqlx::query("SELECT a.id,a.conversation_id,a.owner_id,a.message_id,a.file_name,a.media_type,a.byte_size,a.created_at,m.sequence AS message_sequence,m.thread_root_id FROM messages m JOIN message_attachments a ON a.message_id=m.id AND a.conversation_id=m.conversation_id WHERE m.conversation_id=$1 AND m.deleted_at IS NULL AND a.state='ready' AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=m.sender_id) OR (b.blocker_id=m.sender_id AND b.blocked_id=$2)) AND ($3='all' OR ($3='image' AND a.media_type LIKE 'image/%') OR ($3='pdf' AND a.media_type='application/pdf') OR ($3='text' AND a.media_type='text/plain')) AND ($4::bigint IS NULL OR (m.sequence,a.id)<($4,$5)) ORDER BY m.sequence DESC,a.id DESC LIMIT $6")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(category).bind(before.map(|v|v.0)).bind(before.map(|v|v.1)).bind((limit+1) as i64).fetch_all(&mut *tx).await.map_err(db_error)?;
+        let mut files = Vec::with_capacity(rows.len());
+        for row in &rows {
+            files.push(rustchat_application::ports::SharedFile {
+                attachment: attachment_from_row(row)?,
+                message_sequence: row.try_get("message_sequence").map_err(db_error)?,
+                thread_root_id: row
+                    .try_get::<Option<Uuid>, _>("thread_root_id")
+                    .map_err(db_error)?
+                    .map(MessageId::from_uuid),
+            });
+        }
+        let next_before = if files.len() > limit {
+            files.pop();
+            files
+                .last()
+                .map(|item| (item.message_sequence, item.attachment.id.as_uuid()))
+        } else {
+            None
+        };
+        let used_bytes: i64 = sqlx::query_scalar("SELECT COALESCE(sum(byte_size),0)::bigint FROM message_attachments WHERE owner_id=$1 AND (state='ready' OR (state='pending' AND expires_at>now()))")
+            .bind(caller.as_uuid()).fetch_one(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(rustchat_application::ports::SharedFilesPage {
+            files,
+            next_before,
+            used_bytes,
+        })
+    }
     async fn get_draft(
         &self,
         caller: UserId,
@@ -4324,59 +4364,81 @@ impl MessageRepository for PgMessageRepository {
     ) -> Result<Option<rustchat_application::ports::MessageDraft>, AppError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         authorize_draft(&mut tx, caller, conversation, root).await?;
-        let row = sqlx::query("SELECT content,revision FROM message_drafts WHERE conversation_id=$1 AND user_id=$2 AND thread_root_id IS NOT DISTINCT FROM $3")
+        let row = sqlx::query("SELECT d.content,d.revision,d.reply_to_message_id,d.operation_id,(SELECT CASE WHEN m.content='' THEN 'Attachment' ELSE left(m.content,120) END FROM messages m WHERE m.id=d.reply_to_message_id AND m.conversation_id=d.conversation_id AND m.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$2 AND b.blocked_id=m.sender_id) OR (b.blocker_id=m.sender_id AND b.blocked_id=$2))) AS reply_to_preview FROM message_drafts d WHERE d.conversation_id=$1 AND d.user_id=$2 AND d.thread_root_id IS NOT DISTINCT FROM $3")
             .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(root.map(|id| id.as_uuid())).fetch_optional(&mut *tx).await.map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
         row.map(|r| {
             Ok(rustchat_application::ports::MessageDraft {
                 content: r.try_get("content").map_err(db_error)?,
                 revision: r.try_get("revision").map_err(db_error)?,
+                reply_to_message_id: r
+                    .try_get::<Option<Uuid>, _>("reply_to_message_id")
+                    .map_err(db_error)?
+                    .map(MessageId::from_uuid),
+                reply_to_preview: r.try_get("reply_to_preview").map_err(db_error)?,
+                operation_id: r.try_get("operation_id").map_err(db_error)?,
             })
         })
         .transpose()
     }
 
+    #[allow(clippy::too_many_arguments)] // One revision-checked write, including its quote target.
     async fn save_draft(
         &self,
         caller: UserId,
         conversation: ConversationId,
         root: Option<MessageId>,
         content: String,
+        reply_to_message_id: Option<MessageId>,
         revision: i64,
         operation: Uuid,
     ) -> Result<rustchat_application::ports::MessageDraft, AppError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         authorize_draft(&mut tx, caller, conversation, root).await?;
-        let current = sqlx::query("SELECT content,revision,operation_id FROM message_drafts WHERE conversation_id=$1 AND user_id=$2 AND thread_root_id IS NOT DISTINCT FROM $3 FOR UPDATE")
+        if let Some(reply) = reply_to_message_id {
+            let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM messages m WHERE m.id=$1 AND m.conversation_id=$2 AND m.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$3 AND b.blocked_id=m.sender_id) OR (b.blocker_id=m.sender_id AND b.blocked_id=$3)))")
+                .bind(reply.as_uuid()).bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_one(&mut *tx).await.map_err(db_error)?;
+            if !valid {
+                return Err(AppError::NotFound);
+            }
+        }
+        let current = sqlx::query("SELECT content,revision,operation_id,reply_to_message_id FROM message_drafts WHERE conversation_id=$1 AND user_id=$2 AND thread_root_id IS NOT DISTINCT FROM $3 FOR UPDATE")
             .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(root.map(|id| id.as_uuid())).fetch_optional(&mut *tx).await.map_err(db_error)?;
         let needs_slot;
         if let Some(ref row) = current {
             let old_operation: Uuid = row.try_get("operation_id").map_err(db_error)?;
             let old_content: String = row.try_get("content").map_err(db_error)?;
             let old_revision: i64 = row.try_get("revision").map_err(db_error)?;
+            let old_reply: Option<Uuid> = row.try_get("reply_to_message_id").map_err(db_error)?;
             if old_operation == operation {
-                if old_content != content {
+                if old_content != content || old_reply != reply_to_message_id.map(|id| id.as_uuid())
+                {
                     return Err(AppError::DraftConflict);
                 }
                 tx.commit().await.map_err(db_error)?;
                 return Ok(rustchat_application::ports::MessageDraft {
                     content: old_content,
                     revision: old_revision,
+                    reply_to_message_id,
+                    reply_to_preview: None,
+                    operation_id: operation,
                 });
             }
             if old_revision != revision {
                 return Err(AppError::DraftConflict);
             }
-            needs_slot = old_content.is_empty() && !content.is_empty();
+            needs_slot = old_content.is_empty()
+                && old_reply.is_none()
+                && (!content.is_empty() || reply_to_message_id.is_some());
         } else {
             if revision != 0 {
                 return Err(AppError::DraftConflict);
             }
-            needs_slot = !content.is_empty();
+            needs_slot = !content.is_empty() || reply_to_message_id.is_some();
         }
         if needs_slot {
             let count: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM message_drafts WHERE conversation_id=$1 AND user_id=$2 AND content<>''",
+                "SELECT count(*) FROM message_drafts WHERE conversation_id=$1 AND user_id=$2 AND (content<>'' OR reply_to_message_id IS NOT NULL)",
             )
             .bind(conversation.as_uuid())
             .bind(caller.as_uuid())
@@ -4387,11 +4449,17 @@ impl MessageRepository for PgMessageRepository {
                 return Err(AppError::DraftLimit);
             }
         }
-        let row = sqlx::query("INSERT INTO message_drafts(conversation_id,user_id,thread_root_id,content,revision,operation_id) VALUES($1,$2,$3,$4,1,$5) ON CONFLICT (conversation_id,user_id,thread_root_id) DO UPDATE SET content=EXCLUDED.content,revision=message_drafts.revision+1,operation_id=EXCLUDED.operation_id,updated_at=now() RETURNING revision")
-            .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(root.map(|id| id.as_uuid())).bind(&content).bind(operation).fetch_one(&mut *tx).await.map_err(db_error)?;
+        let row = sqlx::query("INSERT INTO message_drafts(conversation_id,user_id,thread_root_id,content,revision,operation_id,reply_to_message_id) VALUES($1,$2,$3,$4,1,$5,$6) ON CONFLICT (conversation_id,user_id,thread_root_id) DO UPDATE SET content=EXCLUDED.content,revision=message_drafts.revision+1,operation_id=EXCLUDED.operation_id,reply_to_message_id=EXCLUDED.reply_to_message_id,updated_at=now() RETURNING revision")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(root.map(|id| id.as_uuid())).bind(&content).bind(operation).bind(reply_to_message_id.map(|id| id.as_uuid())).fetch_one(&mut *tx).await.map_err(db_error)?;
         let revision = row.try_get("revision").map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
-        Ok(rustchat_application::ports::MessageDraft { content, revision })
+        Ok(rustchat_application::ports::MessageDraft {
+            content,
+            revision,
+            reply_to_message_id,
+            reply_to_preview: None,
+            operation_id: operation,
+        })
     }
     async fn pinned_messages(
         &self,
@@ -4896,8 +4964,8 @@ impl MessageRepository for PgMessageRepository {
             .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(sequence).bind(caller.as_uuid()).bind(client_message_id.as_uuid()).bind(reply_to_message_id.map(|reply| reply.as_uuid())).bind(content.as_str()).bind(fingerprint.as_slice()).bind(now).bind(thread_root_id.map(|root| root.as_uuid())).bind(also_in_channel).bind(if spam_hash.is_empty() { None } else { Some(&spam_hash) })
             .execute(&mut *tx).await.map_err(db_error)?;
         if let Some(draft) = draft_clear {
-            sqlx::query("UPDATE message_drafts SET content='', revision=revision+1, operation_id=$5, updated_at=now() WHERE conversation_id=$1 AND user_id=$2 AND thread_root_id IS NOT DISTINCT FROM $3 AND revision=$4 AND content=$6")
-                .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(thread_root_id.map(|root| root.as_uuid())).bind(draft.revision).bind(id.as_uuid()).bind(draft.content).execute(&mut *tx).await.map_err(db_error)?;
+            sqlx::query("UPDATE message_drafts SET content='', reply_to_message_id=NULL, revision=revision+1, operation_id=$5, updated_at=now() WHERE conversation_id=$1 AND user_id=$2 AND thread_root_id IS NOT DISTINCT FROM $3 AND revision=$4 AND content=$6")
+                .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(thread_root_id.map(|root| root.as_uuid())).bind(draft.revision).bind(client_message_id.as_uuid()).bind(draft.content).execute(&mut *tx).await.map_err(db_error)?;
         }
         if remember_private {
             remember_private_hash(&mut tx, caller, id, &spam_hash).await?;

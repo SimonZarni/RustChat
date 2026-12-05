@@ -8,6 +8,8 @@ Fifty-four migrations currently exist: `0001_identity.sql` (users and sessions),
 
 Migration `0064_synced_drafts.sql` adds private draft storage and must be applied before starting the updated backend. Drafts and tombstones are removed when conversation membership is removed.
 
+Migration `0065_draft_reply_target.sql` adds a same-conversation quote target to drafts. Hard deletion of the referenced message clears the target while preserving draft text.
+
 Migration `0063_pinned_messages.sql` adds the pin table and ordering index without rewriting existing messages. Apply it before starting an updated backend; rolling back the application leaves the table in place until an operator explicitly removes it.
 
 - SQLx migrations, stored in `backend/migrations/` as forward-only SQL files named `NNNN_description.sql`. Rollback is by restoring a backup or shipping a corrective forward migration; the exact policy is recorded per risky migration.

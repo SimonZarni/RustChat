@@ -145,13 +145,14 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
     setLoadingOlder(true)
     try { return await load(cursor) } finally { setLoadingOlder(false) }
   }
-  async function send(content: string, attachments: string[], draftClear?: { userId: string; revision?: number; content?: string }, clientMessageId?: string) {
-    const key = JSON.stringify([content, attachments, quote?.id ?? null, alsoInChannel])
+  async function send(content: string, attachments: string[], draftClear?: { userId: string; revision?: number; content?: string; replyToId?: string | null }, clientMessageId?: string) {
+    const replyId = draftClear && 'replyToId' in draftClear ? draftClear.replyToId ?? null : quote?.id ?? null
+    const key = JSON.stringify([content, attachments, replyId, alsoInChannel])
     if (retry.current?.key !== key || (clientMessageId && retry.current.id !== clientMessageId)) retry.current = { key, id: clientMessageId ?? uuid7() }
     try {
-      const result = await api<{ message: Message }>(`/api/v1/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ client_message_id: retry.current.id, thread_root_id: rootId, also_in_channel: alsoInChannel, reply_to_message_id: quote?.id ?? null, content, attachment_ids: attachments, ...(draftClear ? { expected_user_id: draftClear.userId, draft_revision: draftClear.revision, draft_content: draftClear.content } : {}) }) })
+      const result = await api<{ message: Message }>(`/api/v1/conversations/${conversationId}/messages`, { method: 'POST', body: JSON.stringify({ client_message_id: retry.current.id, thread_root_id: rootId, also_in_channel: alsoInChannel, reply_to_message_id: replyId, content, attachment_ids: attachments, ...(draftClear ? { expected_user_id: draftClear.userId, draft_revision: draftClear.revision, draft_content: draftClear.content } : {}) }) })
       retry.current = null
-      setQuote(null)
+      setQuote((current) => current?.id === replyId ? null : current)
       setAlsoInChannel(false)
       if (historicalUpper.current === null) setReplies((current) => mergeBySequence(current, [result.message]))
       await load(undefined, historicalUpper.current === null ? undefined : 'latest')

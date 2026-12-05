@@ -49,3 +49,16 @@ it('does not clear text deliberately retyped while the send is in flight', async
   await act(async () => finish())
   expect(input.value).toBe('again')
 })
+
+it('shows a restored quote preview and sends its synchronized target', async () => {
+  let content = 'answer', revision = 1, reply: string | null = 'quoted-id'
+  vi.stubGlobal('fetch', vi.fn(async (_path: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'PUT') { const body = JSON.parse(String(init.body)); content = body.content; reply = body.reply_to_message_id; revision++ }
+    return new Response(JSON.stringify({ content, revision, reply_to_message_id: reply, reply_to_preview: reply ? 'quoted text' : null }))
+  }))
+  const onSend = vi.fn(async () => {})
+  render(<MessageComposer userId="me" conversationId="c" placeholder="Message" readOnly={false} replyTo={null} replyAuthor="" onCancelReply={vi.fn()} onTyping={vi.fn()} onSend={onSend} />)
+  expect(await screen.findByText('Replying to: quoted text')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+  await waitFor(() => expect(onSend).toHaveBeenCalledWith('answer', [], expect.objectContaining({ replyToId: 'quoted-id' }), expect.any(String)))
+})

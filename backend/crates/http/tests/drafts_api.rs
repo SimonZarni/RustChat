@@ -180,6 +180,93 @@ async fn thread_drafts_are_independent_and_require_a_valid_root(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn draft_quote_is_scoped_idempotent_and_cleared_by_send(pool: PgPool) {
+    let api = app(pool.clone(), Options::default());
+    let alice = sign_in(&api, "draftquotealice").await;
+    let bob = sign_in(&api, "draftquotebob").await;
+    let created = call(
+        &api,
+        Method::POST,
+        "/api/v1/conversations",
+        Some(json!({"type":"direct","username":"draftquotebob"})),
+        Some(&alice),
+    )
+    .await;
+    let conversation = created.json["conversation"]["id"].as_str().unwrap();
+    let messages = format!("/api/v1/conversations/{conversation}/messages");
+    let root = call(
+        &api,
+        Method::POST,
+        &messages,
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"quoted"})),
+        Some(&bob),
+    )
+    .await;
+    let root_id = root.json["message"]["id"].as_str().unwrap();
+    let path = format!("/api/v1/conversations/{conversation}/draft");
+    let operation = Uuid::now_v7();
+    let body = json!({"content":"answer","reply_to_message_id":root_id,"revision":0,"operation_id":operation});
+    let saved = call(&api, Method::PUT, &path, Some(body.clone()), Some(&alice)).await;
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(saved.json["reply_to_message_id"], root_id);
+    let restored = call(&api, Method::GET, &path, None, Some(&alice)).await;
+    assert_eq!(restored.json["reply_to_preview"], "quoted");
+    sqlx::query("INSERT INTO user_blocks(blocker_id,blocked_id) SELECT a.id,b.id FROM users a,users b WHERE a.username='draftquotealice' AND b.username='draftquotebob'").execute(&pool).await.unwrap();
+    let blocked = call(&api, Method::GET, &path, None, Some(&alice)).await;
+    assert!(blocked.json["reply_to_preview"].is_null());
+    sqlx::query("DELETE FROM user_blocks WHERE blocker_id=(SELECT id FROM users WHERE username='draftquotealice') AND blocked_id=(SELECT id FROM users WHERE username='draftquotebob')").execute(&pool).await.unwrap();
+    assert_eq!(
+        call(&api, Method::PUT, &path, Some(body), Some(&alice))
+            .await
+            .json["revision"],
+        1
+    );
+    assert_eq!(
+        call(
+            &api,
+            Method::PUT,
+            &path,
+            Some(json!({"content":"answer","revision":0,"operation_id":operation})),
+            Some(&alice)
+        )
+        .await
+        .status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(call(&api, Method::PUT, &path, Some(json!({"content":"answer","reply_to_message_id":Uuid::now_v7(),"revision":1,"operation_id":Uuid::now_v7()})), Some(&alice)).await.status, StatusCode::NOT_FOUND);
+    let group = call(
+        &api,
+        Method::POST,
+        "/api/v1/conversations",
+        Some(json!({"type":"group","name":"Other","usernames":["draftquotebob"]})),
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(group.status, StatusCode::CREATED);
+    let other_messages = format!(
+        "/api/v1/conversations/{}/messages",
+        group.json["conversation"]["id"].as_str().unwrap()
+    );
+    let other = call(
+        &api,
+        Method::POST,
+        &other_messages,
+        Some(json!({"client_message_id":Uuid::now_v7(),"content":"other"})),
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::CREATED);
+    assert_eq!(call(&api, Method::PUT, &path, Some(json!({"content":"answer","reply_to_message_id":other.json["message"]["id"],"revision":1,"operation_id":Uuid::now_v7()})), Some(&alice)).await.status, StatusCode::NOT_FOUND);
+    let client_id = Uuid::now_v7();
+    let sent = call(&api, Method::POST, &messages, Some(json!({"client_message_id":client_id,"content":"answer","reply_to_message_id":root_id,"draft_revision":1,"draft_content":"answer"})), Some(&alice)).await;
+    assert_eq!(sent.status, StatusCode::CREATED);
+    let draft = call(&api, Method::GET, &path, None, Some(&alice)).await;
+    assert!(draft.json["reply_to_message_id"].is_null());
+    assert_eq!(draft.json["operation_id"], client_id.to_string());
+    assert_eq!(draft.json["revision"], 2);
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn concurrent_draft_edits_do_not_overwrite_each_other(pool: PgPool) {
     let first = app(pool.clone(), Options::default());
     let second = app(pool, Options::default());

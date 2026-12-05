@@ -50,6 +50,9 @@ pub struct AttachmentService {
 }
 
 impl AttachmentService {
+    pub fn quota_bytes(&self) -> i64 {
+        self.config.quota_bytes
+    }
     pub fn new(
         repository: Arc<dyn AttachmentRepository>,
         storage: Arc<dyn AttachmentStorage>,

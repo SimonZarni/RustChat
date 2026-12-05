@@ -33,6 +33,18 @@ pub struct MessageService {
 }
 
 impl MessageService {
+    pub async fn shared_files(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        category: &str,
+        before: Option<(i64, uuid::Uuid)>,
+        limit: usize,
+    ) -> Result<crate::ports::SharedFilesPage, AppError> {
+        self.messages
+            .shared_files(caller, conversation, category, before, limit.clamp(1, 100))
+            .await
+    }
     pub async fn get_draft(
         &self,
         caller: UserId,
@@ -42,12 +54,14 @@ impl MessageService {
         self.messages.get_draft(caller, conversation, root).await
     }
 
+    #[allow(clippy::too_many_arguments)] // One revision-checked write, including its quote target.
     pub async fn save_draft(
         &self,
         caller: UserId,
         conversation: ConversationId,
         root: Option<MessageId>,
         content: String,
+        reply_to_message_id: Option<MessageId>,
         revision: i64,
         operation: uuid::Uuid,
     ) -> Result<crate::ports::MessageDraft, AppError> {
@@ -59,7 +73,15 @@ impl MessageService {
             return Err(AppError::InvalidDraft);
         }
         self.messages
-            .save_draft(caller, conversation, root, content, revision, operation)
+            .save_draft(
+                caller,
+                conversation,
+                root,
+                content,
+                reply_to_message_id,
+                revision,
+                operation,
+            )
             .await
     }
     pub async fn pinned_messages(

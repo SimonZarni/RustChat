@@ -18,10 +18,10 @@ function panel(conversation = fakeConversation(), onClose = vi.fn(), readOnly = 
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 function draftServer() {
-  let content = '', revision = 0
+  let content = '', revision = 0, replyId: string | null = null
   return (init?: RequestInit) => {
-    if (init?.method === 'PUT') { content = JSON.parse(String(init.body)).content; revision++ }
-    return json({ content, revision })
+    if (init?.method === 'PUT') { const body = JSON.parse(String(init.body)); content = body.content; replyId = body.reply_to_message_id ?? null; revision++ }
+    return json({ content, revision, reply_to_message_id: replyId })
   }
 }
 

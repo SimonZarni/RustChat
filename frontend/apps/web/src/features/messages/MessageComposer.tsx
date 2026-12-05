@@ -24,7 +24,7 @@ type Props = {
   members?: User[]
   onCancelReply: () => void
   /** Rejects when the message could not be sent, so the draft is restored. */
-  onSend: (content: string, attachmentIds: string[], draftClear?: { userId: string; revision?: number; content?: string }, clientMessageId?: string) => Promise<void>
+  onSend: (content: string, attachmentIds: string[], draftClear?: { userId: string; revision?: number; content?: string; replyToId?: string | null }, clientMessageId?: string) => Promise<void>
   onTyping: (active: boolean) => void
 }
 
@@ -32,6 +32,15 @@ type Props = {
 export function MessageComposer({ userId, conversationId, threadRootId, sendContext, placeholder, readOnly, replyTo, replyAuthor, members = [], onCancelReply, onSend, onTyping }: Props) {
   const synced = useSyncedDraft(userId, conversationId, threadRootId)
   const { draft, update: setDraft } = synced
+  const { current: draftRecord, updateReply } = synced
+  const previousReply = useRef<string | null>(null)
+  useEffect(() => {
+    const current = replyTo?.id ?? null
+    const previous = previousReply.current
+    previousReply.current = current
+    if (current && current !== previous) updateReply(current)
+    else if (!current && previous && draftRecord.current.reply_to_message_id === previous) updateReply(null)
+  }, [replyTo?.id, updateReply, draftRecord])
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
   const [uploads, setUploads] = useState<{ localId: string; attachmentId?: string; name: string; size: number; progress: number; status: 'uploading' | 'ready' | 'failed'; error?: string }[]>([])
@@ -211,26 +220,26 @@ export function MessageComposer({ userId, conversationId, threadRootId, sendCont
     try {
       const draftClear = await synced.prepareSend(sentDraft)
       const readyIds = ready.map((item) => item.attachmentId!)
-      const clientMessageId = synced.sendId(JSON.stringify([content, readyIds, replyTo?.id ?? null, sendContext ?? null]))
+      const clientMessageId = synced.sendId(JSON.stringify([content, readyIds, draftClear?.replyToId ?? null, sendContext ?? null]))
       await onSend(content, readyIds, draftClear, clientMessageId)
       synced.sent(clientMessageId)
       for (const item of ready) { attachmentIds.current.delete(item.localId); activeUploads.current.delete(item.localId) }
       const sentUploads = new Set(ready.map((item) => item.localId))
       setUploads((current) => current.filter((item) => !sentUploads.has(item.localId)))
-      if (synced.editVersion.current === sentVersion && synced.current.current.content === sentDraft) setDraft('')
-    } catch { /* Preserve the original text and any edits made while sending. */ }
+      if (synced.editVersion.current === sentVersion && synced.current.current.content === sentDraft) { setDraft(''); synced.updateReply(null); onCancelReply() }
+    } catch { synced.sendFailed() /* Preserve the original text and any edits made while sending. */ }
     finally { sendingRef.current = false; setSending(false) }
   }
 
   return (
     <form className="message-composer" onSubmit={submit}>
       {synced.status && <p role="status">{synced.status}</p>}
-      {synced.conflict && <div className="draft-conflict" role="group" aria-label="Draft conflict"><p>Server draft:</p><pre>{synced.conflict.content || '(empty)'}</pre><button type="button" onClick={() => synced.resolve(true)}>Keep my draft</button><button type="button" onClick={() => synced.resolve(false)}>Use server draft</button></div>}
-      {synced.recoveries.length > 0 && <details><summary>Recover local drafts ({synced.recoveries.length})</summary>{synced.recoveries.map((item) => <div key={item.key}><pre>{item.content || '(empty draft)'}</pre><button type="button" onClick={() => synced.recover(item)}>Restore this draft</button><button type="button" onClick={() => synced.discardRecovery(item)}>Discard saved copy</button></div>)}</details>}
-      {replyTo && (
+      {synced.conflict && <div className="draft-conflict" role="group" aria-label="Draft conflict"><p>Server draft{synced.conflict.reply_to_message_id ? ' (replying to a message)' : ''}:</p><pre>{synced.conflict.content || '(empty)'}</pre><button type="button" onClick={() => synced.resolve(true)}>Keep my draft</button><button type="button" onClick={() => synced.resolve(false)}>Use server draft</button></div>}
+      {synced.recoveries.length > 0 && <details><summary>Recover local drafts ({synced.recoveries.length})</summary>{synced.recoveries.map((item) => <div key={item.key}>{item.reply_to_message_id && <p>Replies to a message</p>}<pre>{item.content || '(empty draft)'}</pre><button type="button" onClick={() => synced.recover(item)}>Restore this draft</button><button type="button" onClick={() => synced.discardRecovery(item)}>Discard saved copy</button></div>)}</details>}
+      {synced.replyId && (
         <div className="replying-to">
-          <span>Replying to {replyAuthor}: {replyTo.content}</span>
-          <button type="button" onClick={onCancelReply} aria-label="Cancel reply">×</button>
+          <span>{replyTo?.id === synced.replyId ? `Replying to ${replyAuthor}: ${replyTo.content}` : synced.replyPreview ? `Replying to: ${synced.replyPreview}` : 'Replying to a message'}</span>
+          <button type="button" onClick={() => { synced.updateReply(null); onCancelReply() }} aria-label="Cancel reply">×</button>
         </div>
       )}
       {uploads.length > 0 && <ul className="attachment-staging" aria-label="Attachments being prepared">

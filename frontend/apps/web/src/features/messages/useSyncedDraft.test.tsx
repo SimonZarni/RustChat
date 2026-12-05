@@ -8,22 +8,75 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 function server(initial = '') {
   let content = initial, revision = initial ? 1 : 0
+  let reply: string | null = null
   let lastOperation = '', lastContent = ''
   let offline = false, loseReply = false
   const fetchMock = vi.fn(async (_path: RequestInfo | URL, init?: RequestInit) => {
     if (offline) throw new Error('offline')
     if (init?.method === 'PUT') {
-      const body = JSON.parse(String(init.body)) as { content: string; revision: number; operation_id: string }
-      if (body.operation_id === lastOperation && body.content === lastContent) return new Response(JSON.stringify({ content, revision }))
+      const body = JSON.parse(String(init.body)) as { content: string; revision: number; operation_id: string; reply_to_message_id?: string | null }
+      if (body.operation_id === lastOperation && body.content === lastContent) return new Response(JSON.stringify({ content, revision, reply_to_message_id: reply, operation_id: lastOperation }))
       if (body.revision !== revision) return new Response(JSON.stringify({ error: { code: 'DRAFT_CONFLICT', message: 'conflict' } }), { status: 409 })
-      content = body.content; revision++; lastOperation = body.operation_id; lastContent = body.content
+      content = body.content; reply = body.reply_to_message_id ?? null; revision++; lastOperation = body.operation_id; lastContent = body.content
       if (loseReply) { loseReply = false; throw new Error('lost response') }
     }
-    return new Response(JSON.stringify({ content, revision }))
+    return new Response(JSON.stringify({ content, revision, reply_to_message_id: reply, operation_id: lastOperation }))
   })
   vi.stubGlobal('fetch', fetchMock)
-  return { fetchMock, value: () => ({ content, revision }), remote: (value: string) => { content = value; revision++ }, offline: (value: boolean) => { offline = value }, loseReply: () => { loseReply = true } }
+  return { fetchMock, value: () => ({ content, revision, reply }), remote: (value: string) => { content = value; revision++ }, clearBySend: (id: string) => { content = ''; reply = null; revision++; lastOperation = id }, offline: (value: boolean) => { offline = value }, loseReply: () => { loseReply = true } }
 }
+
+it('synchronizes a quote target across sessions even without draft text', async () => {
+  const remote = server()
+  const first = renderHook(() => useSyncedDraft('user', 'conversation'))
+  await waitFor(() => expect(first.result.current.current.current.revision).toBe(0))
+  act(() => first.result.current.updateReply('message-1'))
+  await waitFor(() => expect(remote.value().reply).toBe('message-1'), { timeout: 5000 })
+  sessionStorage.clear()
+  const second = renderHook(() => useSyncedDraft('user', 'conversation'))
+  await waitFor(() => expect(second.result.current.replyId).toBe('message-1'))
+})
+
+it('treats different quote targets as a conflict even when text matches', async () => {
+  const remote = server('same text')
+  const first = renderHook(() => useSyncedDraft('user', 'conversation'))
+  await waitFor(() => expect(first.result.current.draft).toBe('same text'))
+  sessionStorage.clear()
+  const second = renderHook(() => useSyncedDraft('user', 'conversation'))
+  await waitFor(() => expect(second.result.current.draft).toBe('same text'))
+  act(() => first.result.current.updateReply('first-quote'))
+  await waitFor(() => expect(remote.value().reply).toBe('first-quote'), { timeout: 5000 })
+  act(() => second.result.current.updateReply('second-quote'))
+  await waitFor(() => expect(second.result.current.conflict?.reply_to_message_id).toBe('first-quote'), { timeout: 5000 })
+  expect(second.result.current.replyId).toBe('second-quote')
+})
+
+it('rebases new edits after its own successful send', async () => {
+  const remote = server('old')
+  const { result } = renderHook(() => useSyncedDraft('user', 'conversation'))
+  await waitFor(() => expect(result.current.draft).toBe('old'))
+  await act(async () => { await result.current.prepareSend('old') })
+  let id = ''
+  act(() => { id = result.current.sendId('old message'); result.current.update('new draft') })
+  remote.clearBySend(id)
+  act(() => result.current.sent(id))
+  await waitFor(() => expect(remote.value().content).toBe('new draft'), { timeout: 5000 })
+  expect(result.current.conflict).toBeNull()
+})
+
+it('keeps a conflict when another session edits after the send cleared the draft', async () => {
+  const remote = server('old')
+  const { result } = renderHook(() => useSyncedDraft('user', 'conversation'))
+  await waitFor(() => expect(result.current.draft).toBe('old'))
+  await act(async () => { await result.current.prepareSend('old') })
+  let id = ''
+  act(() => { id = result.current.sendId('old message'); result.current.update('local next') })
+  remote.clearBySend(id)
+  remote.remote('other next')
+  act(() => result.current.sent(id))
+  await waitFor(() => expect(result.current.conflict?.content).toBe('other next'), { timeout: 5000 })
+  expect(result.current.draft).toBe('local next')
+})
 
 it('restores a server draft and saves edits', async () => {
   const remote = server('server text')

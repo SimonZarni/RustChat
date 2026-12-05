@@ -30,8 +30,8 @@ also deferred.
 
 ### Draft improvements
 
-- [ ] Synchronize the selected quote-reply target.
-- [ ] Improve handling when someone types a new draft while an earlier message
+- [x] Synchronize the selected quote-reply target.
+- [x] Improve handling when someone types a new draft while an earlier message
   is being sent. Text preservation already has focused test coverage; check
   for unnecessary conflicts and other gaps before changing behavior.
 - [ ] Decide access, expiry, retention and cleanup for staged attachments, then
@@ -39,9 +39,9 @@ also deferred.
 
 ### Attachment management
 
-- [ ] Provide a shared-files view for a conversation or channel.
-- [ ] Filter files by type and open the original message.
-- [ ] Show clearer storage usage and quota information.
+- [x] Provide a shared-files view for a conversation or channel.
+- [x] Filter files by type and open the original message.
+- [x] Show clearer storage usage and quota information.
 
 ### Notification improvements
 

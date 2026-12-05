@@ -274,12 +274,12 @@ afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); localStor
     const conversation = { id: 'conversation-1', kind: 'direct', created_by: 'user-1', created_at: '2026-11-15T00:00:00Z', members: ['user-1', 'user-2'] }
     const message = { id: 'message-1', conversation_id: 'conversation-1', sender_id: 'user-1', sequence: 1, client_message_id: 'client-1', mentioned_user_ids: ['user-2'], content: 'Nice **work** @bobby\n- [Rust](https://www.rust-lang.org)\n`inline()`\n```rust\nfn main() {}\n```', created_at: '2026-11-15T00:00:00Z' }
     const profile = { id: 'user-1', username: 'alice', display_name: 'Alice', bio: '', updated_at: '2026-11-15T00:00:00Z' }
-    let draft = '', draftRevision = 0
+    let draft = '', draftRevision = 0, draftReply: string | null = null
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input)
       if (path.includes('/draft')) {
-        if (init?.method === 'PUT') { draft = JSON.parse(String(init.body)).content; draftRevision++ }
-        return new Response(JSON.stringify({ content: draft, revision: draftRevision }), { status: 200 })
+        if (init?.method === 'PUT') { const body = JSON.parse(String(init.body)); draft = body.content; draftReply = body.reply_to_message_id ?? null; draftRevision++ }
+        return new Response(JSON.stringify({ content: draft, revision: draftRevision, reply_to_message_id: draftReply }), { status: 200 })
       }
       if (path === '/api/v1/auth/me') return new Response(JSON.stringify({ user: { id: 'user-1', username: 'alice', created_at: profile.updated_at } }), { status: 200 })
       if (path === '/api/v1/auth/profile') return new Response(JSON.stringify({ profile }), { status: 200 })
