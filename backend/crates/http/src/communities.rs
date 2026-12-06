@@ -762,6 +762,88 @@ pub async fn members(
     Ok(Json(MembersEnvelope { members }))
 }
 
+#[derive(Deserialize)]
+pub struct MemberSearchParams {
+    q: Option<String>,
+    role_id: Option<Uuid>,
+    status: Option<String>,
+    after_username: Option<String>,
+    after_id: Option<Uuid>,
+    limit: Option<usize>,
+}
+#[derive(Serialize)]
+pub struct MemberSearchItem {
+    #[serde(flatten)]
+    user: UserDto,
+    timed_out: Option<bool>,
+}
+#[derive(Serialize)]
+pub struct MemberSearchCursor {
+    username: String,
+    id: Uuid,
+}
+#[derive(Serialize)]
+pub struct MemberSearchEnvelope {
+    members: Vec<MemberSearchItem>,
+    next_cursor: Option<MemberSearchCursor>,
+    can_manage_members: bool,
+}
+pub async fn search_members(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    Query(params): Query<MemberSearchParams>,
+) -> Result<Json<MemberSearchEnvelope>, ApiError> {
+    let timed_out = match params.status.as_deref() {
+        None | Some("all") => false,
+        Some("timed_out") => true,
+        _ => return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST)),
+    };
+    let after = match (params.after_username, params.after_id) {
+        (None, None) => None,
+        (Some(name), Some(id))
+            if !name.is_empty()
+                && name.chars().count() <= 32
+                && !name.chars().any(char::is_control) =>
+        {
+            Some((name, id))
+        }
+        _ => return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST)),
+    };
+    let limit = params.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST));
+    }
+    let page = state
+        .communities
+        .search_members(
+            auth.user.id,
+            community_id(&raw)?,
+            rustchat_application::ports::CommunityMemberQuery {
+                search: params.q.unwrap_or_default(),
+                role_id: params.role_id.map(RoleId::from_uuid),
+                timed_out,
+                after,
+                limit,
+            },
+        )
+        .await?;
+    Ok(Json(MemberSearchEnvelope {
+        members: page
+            .members
+            .into_iter()
+            .map(|item| MemberSearchItem {
+                user: item.user.into(),
+                timed_out: item.timed_out,
+            })
+            .collect(),
+        next_cursor: page
+            .next_cursor
+            .map(|(username, id)| MemberSearchCursor { username, id }),
+        can_manage_members: page.can_manage_members,
+    }))
+}
+
 pub async fn leave(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,

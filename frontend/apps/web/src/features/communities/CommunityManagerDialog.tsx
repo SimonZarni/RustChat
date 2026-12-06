@@ -110,7 +110,7 @@ export function CommunityManagerDialog({
       </form>
       <CategoriesSection communityId={communityId} categories={categories} setCategories={setCategories} setChannels={setChannels} onError={onError} />
       <ChannelsSection communityId={communityId} channels={channels} categories={categories} setChannels={setChannels} onChannelDeleted={onChannelDeleted} onError={onError} />
-      <MembersSection communityId={communityId} ownerId={community.owner_id} currentUserId={user.id} members={members} setMembers={setMembers} selectedMemberId={selectedMemberId} onMemberRemoved={() => setSelectedMemberId('')} onError={onError} />
+      <MembersSection communityId={communityId} ownerId={community.owner_id} currentUserId={user.id} members={members} setMembers={setMembers} selectedMemberId={selectedMemberId} onMemberRemoved={() => setSelectedMemberId('')} onError={onError} searchable roles={roles} membersVersion={membersVersion} />
       <ModerationHistory communityId={communityId} members={members} onError={onError} />
       <BansPanel communityId={communityId} onError={onError} />
       <TimeoutsPanel communityId={communityId} onError={onError} />

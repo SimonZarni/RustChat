@@ -3064,6 +3064,54 @@ impl CommunityRepository for PgCommunityRepository {
             .collect()
     }
 
+    async fn search_members(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        query: rustchat_application::ports::CommunityMemberQuery,
+    ) -> Result<rustchat_application::ports::CommunityMemberPage, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let can_manage: Option<bool> = sqlx::query_scalar("SELECT community_has_permission($1,$2,16) FROM community_members WHERE community_id=$2 AND user_id=$1")
+            .bind(caller.as_uuid()).bind(community.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        let can_manage = can_manage.ok_or(AppError::NotFound)?;
+        if query.timed_out && !can_manage {
+            return Err(AppError::NotFound);
+        }
+        let pattern = format!(
+            "%{}%",
+            rustchat_application::search::escape_like(&query.search)
+        );
+        let rows = sqlx::query("SELECT u.id,u.username,u.created_at,CASE WHEN $3 AND community_has_permission($2,$1,16) THEN EXISTS(SELECT 1 FROM community_timeouts t WHERE t.community_id=$1 AND t.user_id=u.id AND t.expires_at>now()) ELSE NULL END AS timed_out FROM community_members m JOIN users u ON u.id=m.user_id WHERE m.community_id=$1 AND EXISTS(SELECT 1 FROM community_members access WHERE access.community_id=$1 AND access.user_id=$2) AND u.username ILIKE $4 AND ($5::uuid IS NULL OR EXISTS(SELECT 1 FROM community_member_roles mr JOIN community_roles r ON r.id=mr.role_id AND r.community_id=mr.community_id WHERE mr.community_id=$1 AND mr.user_id=u.id AND r.id=$5)) AND (NOT $6 OR (community_has_permission($2,$1,16) AND EXISTS(SELECT 1 FROM community_timeouts t WHERE t.community_id=$1 AND t.user_id=u.id AND t.expires_at>now()))) AND ($7::text IS NULL OR (u.username,u.id)>($7,$8)) ORDER BY u.username,u.id LIMIT $9")
+            .bind(community.as_uuid()).bind(caller.as_uuid()).bind(can_manage).bind(pattern).bind(query.role_id.map(|id| id.as_uuid())).bind(query.timed_out).bind(query.after.as_ref().map(|v|v.0.as_str())).bind(query.after.as_ref().map(|v|v.1)).bind((query.limit + 1) as i64).fetch_all(&mut *tx).await.map_err(db_error)?;
+        let has_more = rows.len() > query.limit;
+        let members = rows
+            .iter()
+            .take(query.limit)
+            .map(|row| {
+                Ok(rustchat_application::ports::CommunityMemberItem {
+                    user: user_from(row, "id", "username", "created_at")?,
+                    timed_out: row.try_get("timed_out").map_err(db_error)?,
+                })
+            })
+            .collect::<Result<Vec<_>, AppError>>()?;
+        let next_cursor = if has_more {
+            members.last().map(|item| {
+                (
+                    item.user.username.as_str().to_owned(),
+                    item.user.id.as_uuid(),
+                )
+            })
+        } else {
+            None
+        };
+        tx.commit().await.map_err(db_error)?;
+        Ok(rustchat_application::ports::CommunityMemberPage {
+            members,
+            next_cursor,
+            can_manage_members: can_manage,
+        })
+    }
+
     async fn leave(&self, caller: UserId, community: CommunityId) -> Result<(), AppError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let owner: bool = sqlx::query_scalar(

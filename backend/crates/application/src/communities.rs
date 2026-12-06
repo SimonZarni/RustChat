@@ -483,6 +483,20 @@ impl CommunityService {
         self.repo.members(caller, community).await
     }
 
+    pub async fn search_members(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        mut query: crate::ports::CommunityMemberQuery,
+    ) -> Result<crate::ports::CommunityMemberPage, AppError> {
+        query.search = query.search.trim().to_owned();
+        if query.search.chars().count() > 32 || query.search.chars().any(char::is_control) {
+            return Err(AppError::InvalidSearch);
+        }
+        query.limit = query.limit.clamp(1, 100);
+        self.repo.search_members(caller, community, query).await
+    }
+
     pub async fn leave(&self, caller: UserId, community: CommunityId) -> Result<(), AppError> {
         self.repo.leave(caller, community).await
     }

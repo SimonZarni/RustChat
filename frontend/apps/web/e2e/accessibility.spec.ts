@@ -91,6 +91,7 @@ test('voice dialog keeps its controls inside the panel at desktop and mobile wid
     if (path === '/api/v1/conversations/dm-one/voice-calls') return route.fulfill({ json: route.request().method() === 'POST' ? { id: 'call-one' } : { calls: [] } })
     if (path === '/api/v1/conversations/dm-one/voice-token') return route.fulfill({ status: 503, json: {} })
     if (path.endsWith('/messages')) return route.fulfill({ json: { messages: [], next_before: null } })
+    if (path.endsWith('/members/search')) return route.fulfill({ json: { members: [], next_cursor: null, can_manage_members: true } })
     if (path.endsWith('/members')) return route.fulfill({ json: { members: [] } })
     if (path.endsWith('/read-cursors') || path.endsWith('/delivery-cursors')) return route.fulfill({ json: { cursors: [] } })
     return route.fallback()

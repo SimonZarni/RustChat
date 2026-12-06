@@ -652,6 +652,10 @@ pub fn router(state: AppState) -> Router {
             get(communities::members).delete(communities::leave),
         )
         .route(
+            "/communities/{community_id}/members/search",
+            get(communities::search_members),
+        )
+        .route(
             "/communities/{community_id}/members/{user_id}",
             delete(communities::remove_member),
         )

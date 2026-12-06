@@ -1223,6 +1223,25 @@ pub struct JoinControls {
     pub paused_until: Option<OffsetDateTime>,
 }
 
+pub struct CommunityMemberQuery {
+    pub search: String,
+    pub role_id: Option<RoleId>,
+    pub timed_out: bool,
+    pub after: Option<(String, uuid::Uuid)>,
+    pub limit: usize,
+}
+
+pub struct CommunityMemberItem {
+    pub user: User,
+    pub timed_out: Option<bool>,
+}
+
+pub struct CommunityMemberPage {
+    pub members: Vec<CommunityMemberItem>,
+    pub next_cursor: Option<(String, uuid::Uuid)>,
+    pub can_manage_members: bool,
+}
+
 #[async_trait]
 pub trait CommunityRepository: Send + Sync {
     async fn get_join_controls(
@@ -1374,6 +1393,12 @@ pub trait CommunityRepository: Send + Sync {
         community: CommunityId,
     ) -> Result<(), AppError>;
     async fn members(&self, caller: UserId, community: CommunityId) -> Result<Vec<User>, AppError>;
+    async fn search_members(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        query: CommunityMemberQuery,
+    ) -> Result<CommunityMemberPage, AppError>;
     async fn leave(&self, caller: UserId, community: CommunityId) -> Result<(), AppError>;
     async fn remove_member(
         &self,

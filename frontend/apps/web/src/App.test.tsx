@@ -124,6 +124,7 @@ afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); localStor
       if (path === '/api/v1/communities/community-1/categories') return new Response(JSON.stringify({ categories: [] }), { status: 200 })
       if (path === '/api/v1/communities/community-1/roles' && init?.method === 'POST') return new Response(JSON.stringify({ role: createdRole }), { status: 201 })
       if (path === '/api/v1/communities/community-1/roles') return new Response(JSON.stringify({ roles: [{ id: 'role-default', community_id: 'community-1', name: 'everyone', position: 0, permissions: 193, is_default: true }] }), { status: 200 })
+      if (path.startsWith('/api/v1/communities/community-1/members/search?')) return new Response(JSON.stringify({ members: [{ id: 'user-1', username: 'alice', created_at: '2026-11-15T00:00:00Z', timed_out: false }], next_cursor: null, can_manage_members: true }), { status: 200 })
       if (path === '/api/v1/communities/community-1/members') return new Response(JSON.stringify({ members: [{ id: 'user-1', username: 'alice', created_at: '2026-11-15T00:00:00Z' }] }), { status: 200 })
       return new Response(JSON.stringify({}), { status: 200 })
     })

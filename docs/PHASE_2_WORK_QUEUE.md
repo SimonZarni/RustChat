@@ -52,7 +52,7 @@ also deferred.
 
 ### Community administration
 
-- [ ] Improve member search and filtering.
+- [x] Improve member search and filtering (username, role and active timeout).
 - [ ] Explain role and channel permissions more clearly.
 - [ ] Make role assignment and permission management easier.
 

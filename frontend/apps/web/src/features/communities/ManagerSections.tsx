@@ -1,7 +1,7 @@
-import { useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { useDialogs } from '../../components/dialogs-context'
 import { api, errorMessage } from '../../lib/api'
-import type { Category, Channel, CommunityInvite, User } from '../../types'
+import type { Category, Channel, CommunityInvite, CommunityRole, User } from '../../types'
 import { WebhooksPanel } from './WebhooksPanel'
 
 type ErrorProps = { onError: (message: string) => void }
@@ -163,7 +163,12 @@ export function ChannelsSection({ communityId, channels, categories, setChannels
   )
 }
 
-export function MembersSection({ communityId, ownerId, currentUserId, members, setMembers, selectedMemberId, onMemberRemoved, onError }: ErrorProps & {
+type MemberResult = User & { timed_out?: boolean | null }
+type MemberCursor = { username: string; id: string }
+type MemberFilters = { q: string; role: string; status: string }
+const EMPTY_ROLES: CommunityRole[] = []
+
+export function MembersSection({ communityId, ownerId, currentUserId, members, setMembers, selectedMemberId, onMemberRemoved, onError, searchable = false, roles = EMPTY_ROLES, membersVersion = 0 }: ErrorProps & {
   communityId: string
   ownerId: string | undefined
   currentUserId: string
@@ -171,15 +176,58 @@ export function MembersSection({ communityId, ownerId, currentUserId, members, s
   setMembers: Dispatch<SetStateAction<User[]>>
   selectedMemberId: string
   onMemberRemoved: (memberId: string) => void
+  searchable?: boolean
+  roles?: CommunityRole[]
+  membersVersion?: number
 }) {
   const dialogs = useDialogs()
   const [status, setStatus] = useState('')
+  const [search, setSearch] = useState('')
+  const [role, setRole] = useState('')
+  const [memberStatus, setMemberStatus] = useState('all')
+  const [filters, setFilters] = useState<MemberFilters>({ q: '', role: '', status: 'all' })
+  const [results, setResults] = useState<MemberResult[]>([])
+  const [cursor, setCursor] = useState<MemberCursor | null>(null)
+  const [canManage, setCanManage] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [listError, setListError] = useState('')
+  const request = useRef(0)
+  const load = useCallback(async (before?: MemberCursor) => {
+    const generation = ++request.current
+    setLoading(true); setListError('')
+    try {
+      const query = new URLSearchParams({ limit: '50', status: filters.status })
+      if (filters.q) query.set('q', filters.q)
+      if (filters.role) query.set('role_id', filters.role)
+      if (before) { query.set('after_username', before.username); query.set('after_id', before.id) }
+      const page = await api<{ members: MemberResult[]; next_cursor: MemberCursor | null; can_manage_members: boolean }>(`/api/v1/communities/${communityId}/members/search?${query}`)
+      if (generation !== request.current) return
+      if (!Array.isArray(page.members) || typeof page.can_manage_members !== 'boolean') throw new Error('Invalid member list response')
+      setResults((current) => before ? [...current, ...page.members.filter((member) => !current.some((old) => old.id === member.id))] : page.members)
+      setCursor(page.next_cursor); setCanManage(page.can_manage_members)
+    } catch (cause) { if (generation === request.current) setListError(errorMessage(cause, 'Could not load members')) }
+    finally { if (generation === request.current) setLoading(false) }
+  }, [communityId, filters])
+  useEffect(() => {
+    if (!searchable) return
+    let alive = true
+    const requests = request
+    void Promise.resolve().then(() => { if (alive) void load() })
+    return () => { alive = false; requests.current++ }
+  }, [searchable, load, membersVersion])
+  function applyFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setResults([]); setCursor(null)
+    setFilters({ q: search.trim(), role, status: memberStatus })
+  }
   async function remove(member: User) {
     if (!await dialogs.confirm({ title: `Remove ${member.username} from this community?`, confirmLabel: 'Remove', danger: true })) return
     try {
       await api(`/api/v1/communities/${communityId}/members/${member.id}`, { method: 'DELETE' })
       setMembers((current) => current.filter((item) => item.id !== member.id))
+      setResults((current) => current.filter((item) => item.id !== member.id))
       if (selectedMemberId === member.id) onMemberRemoved(member.id)
+      if (searchable) void load()
     } catch (cause) { onError(errorMessage(cause, 'Could not remove member')) }
   }
 
@@ -191,7 +239,9 @@ export function MembersSection({ communityId, ownerId, currentUserId, members, s
     try {
       await api(`/api/v1/communities/${communityId}/bans/${member.id}`, { method: 'POST', body: JSON.stringify({ duration_seconds: hours === 0 ? null : hours * 3600 }) })
       setMembers((current) => current.filter((item) => item.id !== member.id))
+      setResults((current) => current.filter((item) => item.id !== member.id))
       if (selectedMemberId === member.id) onMemberRemoved(member.id)
+      if (searchable) void load()
     } catch (cause) { onError(errorMessage(cause, 'Could not ban member')) }
   }
 
@@ -200,20 +250,25 @@ export function MembersSection({ communityId, ownerId, currentUserId, members, s
     if (input === null) return
     const hours = Number(input.trim())
     if (!input.trim() || !Number.isInteger(hours) || hours < 1 || hours > 672) { onError('Enter a whole number of hours between 1 and 672.'); return }
-    try { await api(`/api/v1/communities/${communityId}/timeouts/${member.id}`, { method: 'PUT', body: JSON.stringify({ duration_seconds: hours * 3600 }) }); setStatus(`Timeout applied to ${member.username}.`) }
+    try { await api(`/api/v1/communities/${communityId}/timeouts/${member.id}`, { method: 'PUT', body: JSON.stringify({ duration_seconds: hours * 3600 }) }); setResults((current) => current.map((item) => item.id === member.id ? { ...item, timed_out: true } : item)); setStatus(`Timeout applied to ${member.username}.`); if (searchable) void load() }
     catch (cause) { onError(errorMessage(cause, 'Could not apply timeout')) }
   }
 
   return (
     <section className="manager-section">
       <h3>Members</h3>
+      {searchable && <form onSubmit={applyFilters} className="member-search"><label>Find member<input value={search} onChange={(event) => setSearch(event.target.value)} maxLength={32} placeholder="Username" /></label><label>Role<select value={role} onChange={(event) => setRole(event.target.value)}><option value="">All roles</option>{roles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{canManage && <label>Member status<select value={memberStatus} onChange={(event) => setMemberStatus(event.target.value)}><option value="all">All members</option><option value="timed_out">Timed out</option></select></label>}<button type="submit" disabled={loading}>Apply member filters</button></form>}
+      {searchable && listError && <p role="alert">{listError} <button type="button" onClick={() => void load(cursor ?? undefined)}>Retry</button></p>}
+      {searchable && loading && <p role="status">Loading members…</p>}
+      {searchable && !loading && !listError && results.length === 0 && <p>No members match these filters.</p>}
       {status && <p role="status">{status}</p>}
-      {members.map((member) => (
+      {(searchable ? results : members).map((member) => (
         <div className="manager-row" key={member.id}>
-          <span>{member.username}{member.id === ownerId ? ' · owner' : ''}</span>
+          <span>{member.username}{member.id === ownerId ? ' · owner' : ''}{'timed_out' in member && member.timed_out ? ' · timed out' : ''}</span>
           {member.id !== currentUserId && member.id !== ownerId && <><button type="button" onClick={() => void remove(member)}>Remove</button><button type="button" onClick={() => void ban(member)} aria-label={`Ban ${member.username}`}>Ban</button><button type="button" onClick={() => void timeout(member)} aria-label={`Timeout ${member.username}`}>Timeout</button></>}
         </div>
       ))}
+      {searchable && cursor && <button type="button" disabled={loading} onClick={() => void load(cursor)}>Load more members</button>}
     </section>
   )
 }
