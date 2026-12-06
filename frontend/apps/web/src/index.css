@@ -768,6 +768,11 @@ html[data-theme='dark'] .history-start { color: var(--muted); }
 
 /* --- Responsive polish (phones to wide monitors) --- */
 .notification-entry, .people-entry { font-size: 13px; }
+.notification-entry-row { display: flex; align-items: center; gap: .5rem; }
+.notification-entry-row .notification-row { flex: 1; min-width: 0; }
+.notification-filters { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .75rem; }
+.notification-filters label { display: grid; gap: .3rem; flex: 1 1 120px; }
+.notification-filters select { min-height: 38px; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
 .voice-start-button { flex: none; white-space: nowrap; }
 .chat-title p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {

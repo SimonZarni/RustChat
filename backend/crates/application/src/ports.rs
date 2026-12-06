@@ -373,6 +373,14 @@ pub struct NotificationRecord {
     pub read_at: Option<OffsetDateTime>,
 }
 
+#[derive(Debug, Clone)]
+pub struct NotificationPageQuery {
+    pub limit: usize,
+    pub before: Option<(OffsetDateTime, uuid::Uuid)>,
+    pub read: Option<bool>,
+    pub kind: Option<String>,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct VoiceCallInvitation {
     pub id: uuid::Uuid,
@@ -589,10 +597,15 @@ pub trait NotificationRepository: Send + Sync {
     ) -> Result<(ConversationId, UserId), AppError>;
     async fn end_voice_call(&self, user: UserId, call: uuid::Uuid)
     -> Result<Vec<UserId>, AppError>;
-    async fn list(&self, user: UserId, limit: usize) -> Result<Vec<NotificationRecord>, AppError>;
+    async fn list(
+        &self,
+        user: UserId,
+        query: NotificationPageQuery,
+    ) -> Result<Vec<NotificationRecord>, AppError>;
     async fn unread_count(&self, user: UserId) -> Result<i64, AppError>;
     async fn mark_read(&self, user: UserId, notification: uuid::Uuid) -> Result<(), AppError>;
     async fn mark_all_read(&self, user: UserId) -> Result<(), AppError>;
+    async fn mark_selected_read(&self, user: UserId, ids: &[uuid::Uuid]) -> Result<(), AppError>;
     async fn preferences(
         &self,
         user: UserId,

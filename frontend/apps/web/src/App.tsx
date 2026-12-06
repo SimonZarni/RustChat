@@ -412,6 +412,7 @@ function Shell() {
         items={notifications.items} unreadCount={notifications.unreadCount} onClose={() => setShowNotifications(false)}
         onRead={async (id) => { try { await notifications.markRead(id) } catch (cause) { setError(errorMessage(cause, 'Could not update notification')) } }}
         onReadAll={async () => { try { await notifications.markAllRead() } catch (cause) { setError(errorMessage(cause, 'Could not update notifications')) } }}
+        onRefresh={notifications.refresh}
         onOpenConversation={(id, _kind, communityId, threadRoot) => { setOpenThread(threadRoot ? { conversation: id, root: threadRoot } : null); void openNotifiedConversation(id, communityId) }} onOpenFriends={() => setShowPeople(true)}
         onOpenCommunity={(id) => { navigationRequestRef.current += 1; communities.setSelectedCommunityId(id); setActiveId(null); setMobileList(true) }}
       />}

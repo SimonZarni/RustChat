@@ -60,6 +60,8 @@ Drafts are private to the authenticated account and require current conversation
 
 Quote targets in drafts are validated against the conversation and blocked users. The shared-files list requires current membership and channel read permission, excludes deleted messages and blocked senders, and exposes storage usage only for the requesting account. Its results are bounded and do not contain signed download URLs; normal attachment download authorization still applies.
 
+Notification history and selected read operations are scoped to the authenticated recipient. Bulk updates accept at most 100 distinct IDs and fail atomically when any ID is unavailable to that user. Filters and cursors do not broaden that access.
+
 Pinned-message reads require current conversation and channel access and hide blocked senders. In community channels, pin changes additionally require `MANAGE_MESSAGES`; in private conversations any current member may manage pins. Message IDs are checked against the parent conversation, and realtime pin hints contain no message content. Community audit entries identify the actor, channel and message but do not copy its text.
 
 - Require authentication.

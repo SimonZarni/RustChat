@@ -8,16 +8,35 @@ use rustchat_domain::identity::CommunityId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{ApiError, AppState, auth::AuthUser};
+use crate::{
+    ApiError, AppState,
+    auth::{ApiJson, AuthUser},
+};
 
 #[derive(Deserialize)]
 pub struct InboxQuery {
     limit: Option<usize>,
+    before_created_at: Option<String>,
+    before_id: Option<Uuid>,
+    read: Option<String>,
+    kind: Option<String>,
+}
+#[derive(Serialize)]
+struct InboxCursor {
+    #[serde(with = "time::serde::rfc3339")]
+    created_at: time::OffsetDateTime,
+    id: Uuid,
 }
 #[derive(Serialize)]
 pub struct InboxEnvelope {
     notifications: Vec<rustchat_application::ports::NotificationRecord>,
     unread_count: i64,
+    next_cursor: Option<InboxCursor>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectedBody {
+    notification_ids: Vec<Uuid>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,12 +91,75 @@ pub async fn inbox(
     AuthUser(a): AuthUser,
     Query(q): Query<InboxQuery>,
 ) -> Result<Json<InboxEnvelope>, ApiError> {
-    let (notifications, unread_count) =
-        service(&s)?.inbox(a.user.id, q.limit.unwrap_or(50)).await?;
+    let before = match (q.before_created_at, q.before_id) {
+        (None, None) => None,
+        (Some(raw), Some(id)) => Some((
+            time::OffsetDateTime::parse(&raw, &time::format_description::well_known::Rfc3339)
+                .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?,
+            id,
+        )),
+        _ => return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST)),
+    };
+    let read = match q.read.as_deref() {
+        None | Some("all") => None,
+        Some("read") => Some(true),
+        Some("unread") => Some(false),
+        _ => return Err(ApiError::BadRequest(StatusCode::UNPROCESSABLE_ENTITY)),
+    };
+    if q.kind.as_deref().is_some_and(|kind| {
+        !matches!(
+            kind,
+            "direct_message"
+                | "mention"
+                | "friend_request"
+                | "community_event"
+                | "missed_call"
+                | "thread_reply"
+        )
+    }) {
+        return Err(ApiError::BadRequest(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+    let (notifications, unread_count, has_more) = service(&s)?
+        .inbox(
+            a.user.id,
+            rustchat_application::ports::NotificationPageQuery {
+                limit: q.limit.unwrap_or(50),
+                before,
+                read,
+                kind: q.kind,
+            },
+        )
+        .await?;
+    let next_cursor = if has_more {
+        notifications.last().map(|item| InboxCursor {
+            created_at: item.created_at,
+            id: item.id,
+        })
+    } else {
+        None
+    };
     Ok(Json(InboxEnvelope {
         notifications,
         unread_count,
+        next_cursor,
     }))
+}
+pub async fn mark_selected_read(
+    State(s): State<AppState>,
+    AuthUser(a): AuthUser,
+    ApiJson(body): ApiJson<SelectedBody>,
+) -> Result<StatusCode, ApiError> {
+    let unique: std::collections::HashSet<_> = body.notification_ids.iter().collect();
+    if body.notification_ids.is_empty()
+        || body.notification_ids.len() > 100
+        || unique.len() != body.notification_ids.len()
+    {
+        return Err(ApiError::BadRequest(StatusCode::UNPROCESSABLE_ENTITY));
+    }
+    service(&s)?
+        .mark_selected_read(a.user.id, &body.notification_ids)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 pub async fn mark_read(
     State(s): State<AppState>,

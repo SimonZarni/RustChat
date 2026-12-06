@@ -45,9 +45,9 @@ also deferred.
 
 ### Notification improvements
 
-- [ ] Add bulk actions, including marking notifications read, where missing.
-- [ ] Improve notification history and filtering.
-- [ ] Add community-level defaults or make individual conversation controls
+- [x] Add bulk actions, including marking notifications read, where missing.
+- [x] Improve notification history and filtering.
+- [x] Add community-level defaults or make individual conversation controls
   clearer, after checking existing settings and choosing the useful gaps.
 
 ### Community administration

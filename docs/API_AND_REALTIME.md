@@ -151,9 +151,10 @@ All routes require the session cookie; writes also require an allowed `Origin`. 
 
 | Method and path | Success | Notes |
 |---|---|---|
-| `GET /api/v1/notifications?limit=50` | `200 {"notifications":[...],"unread_count":2}` | Most recent 1–100 notifications; actor username may be null |
+| `GET /api/v1/notifications?limit=50` | `200 {"notifications":[...],"unread_count":2,"next_cursor":null}` | 1–100 notifications newest first. Optional `read` is `all`, `read` or `unread`; optional `kind` is one of the notification kinds below. For the next page pass both `before_created_at` and `before_id` from `next_cursor`. The composite cursor keeps equal timestamps stable; unread_count remains the overall unread total. Actor username may be null. |
 | `PUT /api/v1/notifications/{id}/read` | `204` | Recipient only; other users' notification IDs return `404` |
 | `PUT /api/v1/notifications/read-all` | `204` | Marks the caller's unread items as read |
+| `PUT /api/v1/notifications/read-selected` | `204` | Body `{"notification_ids":["<uuid>",...]}`; 1–100 distinct IDs, all owned by the caller. Updates are atomic and retrying is safe; any unavailable ID returns `404` without changing the others. |
 | `GET /api/v1/notifications/dnd-schedule` | `200` | Returns quiet-hours schedule (disabled by default) |
 | `PUT /api/v1/notifications/dnd-schedule` | `200` | Saves `HH:MM` local times, timezone, and ISO weekdays |
 | `GET /api/v1/notifications/push-config` | `200` | Reports whether VAPID background delivery is configured and its public key |

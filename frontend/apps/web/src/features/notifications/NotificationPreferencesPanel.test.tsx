@@ -8,6 +8,18 @@ const targets: { id: string; label: string }[] = []
 const communities: { id: string; name: string }[] = []
 const dnd = { enabled: false, start_time: '22:00', end_time: '08:00', timezone: 'UTC', weekdays: [1] }
 
+it('explains the different scope of community events and conversation alerts', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input)
+    const body = path.endsWith('/channels') ? { channels: [] } : path.includes('/communities/') ? { community_id: 'g', member_events_enabled: true, channel_events_enabled: true } : path.includes('/conversations/') ? { conversation_id: 'c', messages_enabled: true, mentions_enabled: true, muted: false, muted_until: null } : dnd
+    return new Response(JSON.stringify(body))
+  }))
+  render(<NotificationPreferencesPanel targets={[{ id: 'c', label: 'Chat' }]} communities={[{ id: 'g', name: 'Group' }]} userId="me" onError={onError} />)
+  expect(screen.getByText(/membership and channel changes in the selected community/)).toBeInTheDocument()
+  expect(screen.getByText(/do not inherit the community-event settings/)).toBeInTheDocument()
+  expect(await screen.findByRole('checkbox', { name: 'New messages' })).toBeChecked()
+})
+
 it('explains when server push is not configured', async () => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify(String(input).endsWith('push-config') ? { enabled: false, public_key: null } : dnd), { status: 200 })))
   render(<NotificationPreferencesPanel targets={targets} communities={communities} userId="me" onError={onError} />)

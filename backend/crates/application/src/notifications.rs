@@ -212,18 +212,29 @@ impl NotificationService {
     pub async fn inbox(
         &self,
         user: UserId,
-        limit: usize,
-    ) -> Result<(Vec<NotificationRecord>, i64), AppError> {
-        let limit = limit.clamp(1, 100);
-        let notifications = self.repository.list(user, limit).await?;
+        mut query: crate::ports::NotificationPageQuery,
+    ) -> Result<(Vec<NotificationRecord>, i64, bool), AppError> {
+        query.limit = query.limit.clamp(1, 100);
+        let limit = query.limit;
+        query.limit += 1;
+        let mut notifications = self.repository.list(user, query).await?;
+        let has_more = notifications.len() > limit;
+        notifications.truncate(limit);
         let unread = self.repository.unread_count(user).await?;
-        Ok((notifications, unread))
+        Ok((notifications, unread, has_more))
     }
     pub async fn mark_read(&self, user: UserId, id: Uuid) -> Result<(), AppError> {
         self.repository.mark_read(user, id).await
     }
     pub async fn mark_all_read(&self, user: UserId) -> Result<(), AppError> {
         self.repository.mark_all_read(user).await
+    }
+    pub async fn mark_selected_read(&self, user: UserId, ids: &[Uuid]) -> Result<(), AppError> {
+        let unique: std::collections::HashSet<_> = ids.iter().collect();
+        if ids.is_empty() || ids.len() > 100 || unique.len() != ids.len() {
+            return Err(AppError::InvalidNotificationPreferences);
+        }
+        self.repository.mark_selected_read(user, ids).await
     }
     pub async fn preferences(
         &self,

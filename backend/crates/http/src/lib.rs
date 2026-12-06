@@ -469,6 +469,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/notifications/read-all", put(notifications::mark_all_read))
         .route(
+            "/notifications/read-selected",
+            put(notifications::mark_selected_read),
+        )
+        .route(
             "/notifications/{notification_id}/read",
             put(notifications::mark_read),
         )

@@ -687,9 +687,13 @@ impl NotificationRepository for PgNotificationRepository {
         tx.commit().await.map_err(db_error)?;
         Ok(recipients.into_iter().map(UserId::from_uuid).collect())
     }
-    async fn list(&self, user: UserId, limit: usize) -> Result<Vec<NotificationRecord>, AppError> {
-        let rows=sqlx::query("SELECT n.id,n.kind,n.actor_id,u.username AS actor_username,CASE WHEN tm.sender_id IS NULL AND channel_has_permission($1,ch.id,129) THEN tm.webhook_name END AS actor_webhook_name,n.conversation_id,n.message_id,tm.thread_root_id,COALESCE(n.community_id,ch.community_id) AS community_id,n.event_type,n.created_at,n.read_at FROM notifications n LEFT JOIN users u ON u.id=n.actor_id LEFT JOIN messages tm ON tm.id=n.message_id LEFT JOIN community_channels ch ON ch.conversation_id=n.conversation_id AND EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id=ch.community_id AND cm.user_id=$1) WHERE n.recipient_id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=n.actor_id) OR (b.blocker_id=n.actor_id AND b.blocked_id=$1)) ORDER BY n.created_at DESC,n.id DESC LIMIT $2")
-            .bind(user.as_uuid()).bind(i64::try_from(limit.clamp(1,100)).unwrap_or(100)).fetch_all(&self.pool).await.map_err(db_error)?;
+    async fn list(
+        &self,
+        user: UserId,
+        query: rustchat_application::ports::NotificationPageQuery,
+    ) -> Result<Vec<NotificationRecord>, AppError> {
+        let rows=sqlx::query("SELECT n.id,n.kind,n.actor_id,u.username AS actor_username,CASE WHEN tm.sender_id IS NULL AND channel_has_permission($1,ch.id,129) THEN tm.webhook_name END AS actor_webhook_name,n.conversation_id,n.message_id,tm.thread_root_id,COALESCE(n.community_id,ch.community_id) AS community_id,n.event_type,n.created_at,n.read_at FROM notifications n LEFT JOIN users u ON u.id=n.actor_id LEFT JOIN messages tm ON tm.id=n.message_id LEFT JOIN community_channels ch ON ch.conversation_id=n.conversation_id AND EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id=ch.community_id AND cm.user_id=$1) WHERE n.recipient_id=$1 AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=$1 AND b.blocked_id=n.actor_id) OR (b.blocker_id=n.actor_id AND b.blocked_id=$1)) AND ($3::timestamptz IS NULL OR (n.created_at,n.id)<($3,$4)) AND ($5::boolean IS NULL OR (n.read_at IS NOT NULL)=$5) AND ($6::text IS NULL OR n.kind=$6) ORDER BY n.created_at DESC,n.id DESC LIMIT $2")
+            .bind(user.as_uuid()).bind(i64::try_from(query.limit).unwrap_or(101)).bind(query.before.map(|v|v.0)).bind(query.before.map(|v|v.1)).bind(query.read).bind(query.kind).fetch_all(&self.pool).await.map_err(db_error)?;
         rows.into_iter()
             .map(|r| {
                 Ok(NotificationRecord {
@@ -728,6 +732,16 @@ impl NotificationRepository for PgNotificationRepository {
         .execute(&self.pool)
         .await
         .map_err(db_error)?;
+        Ok(())
+    }
+    async fn mark_selected_read(&self, user: UserId, ids: &[Uuid]) -> Result<(), AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let result = sqlx::query("UPDATE notifications SET read_at=COALESCE(read_at,now()) WHERE recipient_id=$1 AND id=ANY($2) AND (SELECT count(*) FROM notifications WHERE recipient_id=$1 AND id=ANY($2))=$3")
+            .bind(user.as_uuid()).bind(ids).bind(ids.len() as i64).execute(&mut *tx).await.map_err(db_error)?;
+        if result.rows_affected() != ids.len() as u64 {
+            return Err(AppError::NotFound);
+        }
+        tx.commit().await.map_err(db_error)?;
         Ok(())
     }
     async fn preferences(

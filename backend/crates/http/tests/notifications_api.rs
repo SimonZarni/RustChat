@@ -10,6 +10,171 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 #[sqlx::test(migrator = "MIGRATOR")]
+async fn notification_history_filters_pages_and_bulk_read_are_private(pool: PgPool) {
+    let api = app(pool.clone(), Options::default());
+    let alice = sign_in(&api, "inboxpagealice").await;
+    let bob = sign_in(&api, "inboxpagebob").await;
+    let alice_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username='inboxpagealice'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let bob_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username='inboxpagebob'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for _ in 0..105 {
+        let id = Uuid::now_v7();
+        ids.push(id);
+        sqlx::query("INSERT INTO notifications(id,recipient_id,kind,source_id,created_at) VALUES($1,$2,'friend_request',$3,'2026-01-01T00:00:00Z')").bind(id).bind(alice_id).bind(Uuid::now_v7()).execute(&pool).await.unwrap();
+    }
+    let foreign = Uuid::now_v7();
+    sqlx::query("INSERT INTO notifications(id,recipient_id,kind,source_id,created_at) VALUES($1,$2,'friend_request',$3,now())").bind(foreign).bind(bob_id).bind(Uuid::now_v7()).execute(&pool).await.unwrap();
+    let first = call(
+        &api,
+        Method::GET,
+        "/api/v1/notifications?limit=50&kind=friend_request&read=unread",
+        None,
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(first.json["notifications"].as_array().unwrap().len(), 50);
+    assert_eq!(first.json["unread_count"], 105);
+    let cursor = &first.json["next_cursor"];
+    let next = format!(
+        "/api/v1/notifications?limit=50&kind=friend_request&read=unread&before_created_at={}&before_id={}",
+        cursor["created_at"].as_str().unwrap().replace('+', "%2B"),
+        cursor["id"].as_str().unwrap()
+    );
+    let second = call(&api, Method::GET, &next, None, Some(&alice)).await;
+    assert_eq!(second.json["notifications"].as_array().unwrap().len(), 50);
+    let first_ids: std::collections::HashSet<_> = first.json["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        second.json["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| !first_ids.contains(n["id"].as_str().unwrap()))
+    );
+    let invalid = call(
+        &api,
+        Method::PUT,
+        "/api/v1/notifications/read-selected",
+        Some(json!({"notification_ids":[ids[0],foreign]})),
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::NOT_FOUND);
+    let unchanged = call(
+        &api,
+        Method::GET,
+        "/api/v1/notifications?read=read",
+        None,
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(unchanged.json["notifications"].as_array().unwrap().len(), 0);
+    let body = json!({"notification_ids":[ids[0], ids[1]]});
+    assert_eq!(
+        call(
+            &api,
+            Method::PUT,
+            "/api/v1/notifications/read-selected",
+            Some(body.clone()),
+            Some(&alice)
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(
+            &api,
+            Method::PUT,
+            "/api/v1/notifications/read-selected",
+            Some(body),
+            Some(&alice)
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(
+            &api,
+            Method::PUT,
+            "/api/v1/notifications/read-selected",
+            Some(json!({"notification_ids":[ids[0],ids[0]]})),
+            Some(&alice)
+        )
+        .await
+        .status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let read = call(
+        &api,
+        Method::GET,
+        "/api/v1/notifications?read=read&kind=friend_request",
+        None,
+        Some(&alice),
+    )
+    .await;
+    assert_eq!(read.json["notifications"].as_array().unwrap().len(), 2);
+    assert_eq!(read.json["unread_count"], 103);
+    assert_eq!(
+        call(
+            &api,
+            Method::GET,
+            "/api/v1/notifications?read=bad",
+            None,
+            Some(&alice)
+        )
+        .await
+        .status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(
+            &api,
+            Method::GET,
+            "/api/v1/notifications?before_id=00000000-0000-0000-0000-000000000000",
+            None,
+            Some(&alice)
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(
+            &api,
+            Method::GET,
+            "/api/v1/notifications?kind=mention",
+            None,
+            Some(&alice)
+        )
+        .await
+        .json["notifications"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        call(&api, Method::GET, "/api/v1/notifications", None, Some(&bob))
+            .await
+            .json["unread_count"],
+        1
+    );
+}
+
+#[sqlx::test(migrator = "MIGRATOR")]
 async fn friend_message_and_mention_notifications_persist_and_clear_on_read(pool: PgPool) {
     let api = app(pool.clone(), Options::default());
     let alice = sign_in(&api, "notifyalice").await;
