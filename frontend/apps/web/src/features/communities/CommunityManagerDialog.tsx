@@ -13,6 +13,7 @@ import { SpamControlsPanel } from './SpamControlsPanel'
 import { JoinControlsPanel } from './JoinControlsPanel'
 import { OutgoingWebhooksPanel } from './OutgoingWebhooksPanel'
 import { ModerationHistory } from './ModerationHistory'
+import { MemberPicker } from './MemberPicker'
 
 type Props = {
   community: Community
@@ -41,7 +42,8 @@ export function CommunityManagerDialog({
   const [members, setMembers] = useState<User[]>([])
   const [invites, setInvites] = useState<CommunityInvite[]>([])
   const [selectedRoleId, setSelectedRoleId] = useState('')
-  const [selectedMemberId, setSelectedMemberId] = useState('')
+  const [selectedMember, setSelectedMember] = useState<User | null>(null)
+  const selectedMemberId = selectedMember?.id ?? ''
   const [overrideChannelId, setOverrideChannelId] = useState(channels[0]?.id ?? '')
   const [editName, setEditName] = useState(community.name)
   const [editDescription, setEditDescription] = useState(community.description)
@@ -56,23 +58,10 @@ export function CommunityManagerDialog({
       if (!alive) return
       setRoles(rolesResult.roles)
       setInvites(invitesResult.invites)
-      setSelectedRoleId((current) => current || rolesResult.roles[0]?.id || '')
+      setSelectedRoleId((current) => current || rolesResult.roles.find((role) => !role.is_default)?.id || '')
     }).catch((cause: unknown) => { if (alive) onError(errorMessage(cause, 'Could not load community management')) })
     return () => { alive = false }
   }, [communityId, onError])
-
-  // Reloads when the server reports a membership change while the dialog is open.
-  useEffect(() => {
-    let alive = true
-    api<{ members: User[] }>(`/api/v1/communities/${communityId}/members`)
-      .then(({ members: loaded }) => {
-        if (!alive) return
-        setMembers(loaded)
-        setSelectedMemberId((current) => current || loaded.find((member) => member.id !== user.id)?.id || '')
-      })
-      .catch((cause: unknown) => { if (alive) onError(errorMessage(cause, 'Could not load community management')) })
-    return () => { alive = false }
-  }, [communityId, membersVersion, user.id, onError])
 
   async function saveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -110,15 +99,15 @@ export function CommunityManagerDialog({
       </form>
       <CategoriesSection communityId={communityId} categories={categories} setCategories={setCategories} setChannels={setChannels} onError={onError} />
       <ChannelsSection communityId={communityId} channels={channels} categories={categories} setChannels={setChannels} onChannelDeleted={onChannelDeleted} onError={onError} />
-      <MembersSection communityId={communityId} ownerId={community.owner_id} currentUserId={user.id} members={members} setMembers={setMembers} selectedMemberId={selectedMemberId} onMemberRemoved={() => setSelectedMemberId('')} onError={onError} searchable roles={roles} membersVersion={membersVersion} />
-      <ModerationHistory communityId={communityId} members={members} onError={onError} />
+      <MembersSection communityId={communityId} ownerId={community.owner_id} currentUserId={user.id} members={members} setMembers={setMembers} selectedMemberId={selectedMemberId} onMemberRemoved={() => setSelectedMember(null)} onError={onError} searchable roles={roles} membersVersion={membersVersion} />
+      <ModerationHistory communityId={communityId} members={members} searchable onError={onError} />
       <BansPanel communityId={communityId} onError={onError} />
       <TimeoutsPanel communityId={communityId} onError={onError} />
       <SpamControlsPanel communityId={communityId} onError={onError} />
       <JoinControlsPanel communityId={communityId} onError={onError} />
       <RolesSection
-        communityId={communityId} currentUserId={user.id} roles={roles} setRoles={setRoles} members={members} channels={channels}
-        selectedRoleId={selectedRoleId} setSelectedRoleId={setSelectedRoleId} selectedMemberId={selectedMemberId} setSelectedMemberId={setSelectedMemberId}
+        communityId={communityId} currentUserId={user.id} roles={roles} setRoles={setRoles} selectedMember={selectedMember} onSelectMember={setSelectedMember} channels={channels}
+        selectedRoleId={selectedRoleId} setSelectedRoleId={setSelectedRoleId} selectedMemberId={selectedMemberId} setSelectedMemberId={() => setSelectedMember(null)}
         overrideChannelId={overrideChannelId} setOverrideChannelId={setOverrideChannelId} onError={onError}
       />
       <AuditLogPanel path={`/api/v1/communities/${communityId}/audit`} title="Audit history" onError={onError} />
@@ -126,12 +115,7 @@ export function CommunityManagerDialog({
       {isOwner && (
         <section className="manager-section">
           <h3>Ownership</h3>
-          <label>Transfer to
-            <select value={selectedMemberId} onChange={(event) => setSelectedMemberId(event.target.value)}>
-              <option value="">Choose member</option>
-              {members.filter((member) => member.id !== user.id).map((member) => <option key={member.id} value={member.id}>{member.username}</option>)}
-            </select>
-          </label>
+          <MemberPicker communityId={communityId} label="Find member for ownership" selected={selectedMember} onSelect={setSelectedMember} excludeId={user.id} />
           <button className="outline-button" disabled={!selectedMemberId} onClick={() => void transferOwnership()}>Transfer ownership</button>
           <button className="danger-button" onClick={() => void deleteCommunity()}>Delete community</button>
         </section>

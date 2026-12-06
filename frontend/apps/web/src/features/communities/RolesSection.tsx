@@ -3,13 +3,15 @@ import { useDialogs } from '../../components/dialogs-context'
 import { api, errorMessage } from '../../lib/api'
 import { ROLE_PERMISSIONS } from '../../lib/permissions'
 import type { Channel, CommunityRole, User } from '../../types'
+import { MemberPicker } from './MemberPicker'
 
 type Props = {
   communityId: string
   currentUserId: string
   roles: CommunityRole[]
   setRoles: Dispatch<SetStateAction<CommunityRole[]>>
-  members: User[]
+  selectedMember: User | null
+  onSelectMember: (member: User) => void
   channels: Channel[]
   selectedRoleId: string
   setSelectedRoleId: (id: string) => void
@@ -31,8 +33,8 @@ function PermissionGrid({ value, onToggle }: { value: number; onToggle: (bit: nu
 }
 
 export function RolesSection({
-  communityId, currentUserId, roles, setRoles, members, channels,
-  selectedRoleId, setSelectedRoleId, selectedMemberId, setSelectedMemberId,
+  communityId, currentUserId, roles, setRoles, selectedMember, onSelectMember, channels,
+  selectedRoleId, setSelectedRoleId, selectedMemberId,
   overrideChannelId, setOverrideChannelId, onError,
 }: Props) {
   const dialogs = useDialogs()
@@ -40,6 +42,8 @@ export function RolesSection({
   const [newPermissions, setNewPermissions] = useState(193)
   const [overrideAllow, setOverrideAllow] = useState(0)
   const [overrideDeny, setOverrideDeny] = useState(0)
+  const [overrideRoleId, setOverrideRoleId] = useState('')
+  const [status, setStatus] = useState('')
 
   const editRole = (id: string, change: (role: CommunityRole) => CommunityRole) =>
     setRoles((current) => current.map((item) => item.id === id ? change(item) : item))
@@ -76,6 +80,7 @@ export function RolesSection({
     if (!selectedRoleId || !selectedMemberId) return
     try {
       await api(`/api/v1/communities/${communityId}/members/${selectedMemberId}/roles/${selectedRoleId}`, { method: 'POST' })
+      setStatus('Role assigned.')
     } catch (cause) { onError(errorMessage(cause, 'Could not assign role')) }
   }
 
@@ -83,22 +88,31 @@ export function RolesSection({
     if (!selectedMemberId || !selectedRoleId) return
     try {
       await api(`/api/v1/communities/${communityId}/members/${selectedMemberId}/roles/${selectedRoleId}`, { method: 'DELETE' })
+      setStatus('Role removed.')
     } catch (cause) { onError(errorMessage(cause, 'Could not remove role')) }
   }
 
   async function saveOverride(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!selectedRoleId || !overrideChannelId) return
+    if (!overrideRoleId || !overrideChannelId) return
+    if (!await dialogs.confirm({ title: 'Replace channel permissions?', detail: 'This replaces any existing override for the selected role and channel.', confirmLabel: 'Replace override' })) return
     try {
-      await api(`/api/v1/channels/${overrideChannelId}/permissions/${selectedRoleId}`, { method: 'PUT', body: JSON.stringify({ allow: overrideAllow, deny: overrideDeny }) })
+      await api(`/api/v1/channels/${overrideChannelId}/permissions/${overrideRoleId}`, { method: 'PUT', body: JSON.stringify({ allow: overrideAllow, deny: overrideDeny }) })
+      setStatus('Channel override saved.')
     } catch (cause) { onError(errorMessage(cause, 'Could not update channel permissions')) }
   }
 
   const roleOptions = roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)
+  function resetOverride() { setOverrideAllow(0); setOverrideDeny(0) }
 
   return (
     <section className="manager-section">
       <h3>Roles and permissions</h3>
+      <p>Each member receives the combined permissions of their roles. Lower position numbers rank higher. Delegated role managers can manage only roles below their own rank and cannot grant permissions they do not hold; owners can manage all roles.</p>
+      <details><summary>What each permission allows</summary><ul>
+        <li>View community: access the community and its channels.</li><li>Manage community: access community management functions such as audit history; some settings remain owner-only.</li><li>Manage channels: create and manage channels and their settings.</li><li>Manage roles: create and edit roles within your rank.</li><li>Manage members: review reports and manage members, bans and timeouts.</li><li>Create invites: create and manage community invitations.</li><li>Send messages: send messages in text channels.</li><li>Read messages: read channel history.</li><li>Manage messages: moderate messages and pins.</li><li>Connect to voice: join voice channels.</li>
+      </ul></details>
+      {status && <p role="status">{status}</p>}
       <form className="role-create-form" onSubmit={create}>
         <label>New role<input required minLength={2} maxLength={32} value={newName} onChange={(event) => setNewName(event.target.value)} /></label>
         <PermissionGrid value={newPermissions} onToggle={(bit, checked) => setNewPermissions((current) => checked ? current | bit : current & ~bit)} />
@@ -122,27 +136,24 @@ export function RolesSection({
       ))}
       <form className="role-assign-form" onSubmit={assign}>
         <h4>Assign a role</h4>
-        <label>Member
-          <select required value={selectedMemberId} onChange={(event) => setSelectedMemberId(event.target.value)}>
-            <option value="">Choose member</option>
-            {members.filter((member) => member.id !== currentUserId).map((member) => <option key={member.id} value={member.id}>{member.username}</option>)}
-          </select>
-        </label>
-        <label>Role<select required value={selectedRoleId} onChange={(event) => setSelectedRoleId(event.target.value)}>{roleOptions}</select></label>
-        <button className="outline-button">Assign role</button>
-        <button type="button" className="outline-button" onClick={() => void unassign()}>Remove role</button>
+        <MemberPicker communityId={communityId} label="Find member for role" selected={selectedMember} onSelect={onSelectMember} excludeId={currentUserId} />
+        <p>Choose a member and role. Assignment changes are checked by the server against role hierarchy.</p>
+        <label>Role<select required value={selectedRoleId} onChange={(event) => setSelectedRoleId(event.target.value)}><option value="">Choose role</option>{roles.filter((role) => !role.is_default).map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}</select></label>
+        <button className="outline-button" disabled={!selectedMemberId || !selectedRoleId || roles.find((role) => role.id === selectedRoleId)?.is_default}>Assign role</button>
+        <button type="button" className="outline-button" disabled={!selectedMemberId || !selectedRoleId || roles.find((role) => role.id === selectedRoleId)?.is_default} onClick={() => void unassign()}>Remove role</button>
       </form>
       <form className="role-assign-form" onSubmit={saveOverride}>
         <h4>Channel permission override</h4>
         <label>Channel
-          <select required value={overrideChannelId} onChange={(event) => setOverrideChannelId(event.target.value)}>
+          <select required value={overrideChannelId} onChange={(event) => { setOverrideChannelId(event.target.value); resetOverride() }}>
             {channels.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
           </select>
         </label>
-        <label>Role<select required value={selectedRoleId} onChange={(event) => setSelectedRoleId(event.target.value)}>{roleOptions}</select></label>
-        <label>Allow bits<input type="number" min={0} max={511} value={overrideAllow} onChange={(event) => setOverrideAllow(Number(event.target.value))} /></label>
-        <label>Deny bits<input type="number" min={0} max={511} value={overrideDeny} onChange={(event) => setOverrideDeny(Number(event.target.value))} /></label>
-        <button className="outline-button">Save override</button>
+        <label>Role<select required value={overrideRoleId} onChange={(event) => { setOverrideRoleId(event.target.value); resetOverride() }}><option value="">Choose role</option>{roleOptions}</select></label>
+        <p>Channel allows add permissions to the member?s role permissions; channel denies take precedence over allows across all their roles. Overrides affect channel permission checks; they do not grant community management permissions. Other channel and membership rules still apply.</p>
+        <p>Existing overrides are not loaded here. Saving replaces every override for the chosen role and channel with the selections below. Inherit clears that permission from this override.</p>
+        <fieldset className="override-permissions"><legend>Override permissions</legend>{ROLE_PERMISSIONS.map(([label, bit]) => <label key={bit}>{label}<select value={(overrideDeny & bit) ? 'deny' : (overrideAllow & bit) ? 'allow' : 'inherit'} onChange={(event) => { const choice = event.target.value; setOverrideAllow((current) => choice === 'allow' ? current | bit : current & ~bit); setOverrideDeny((current) => choice === 'deny' ? current | bit : current & ~bit) }}><option value="inherit">Inherit</option><option value="allow">Allow</option><option value="deny">Deny</option></select></label>)}</fieldset>
+        <button className="outline-button" disabled={!overrideRoleId || !overrideChannelId}>Save override</button>
       </form>
     </section>
   )

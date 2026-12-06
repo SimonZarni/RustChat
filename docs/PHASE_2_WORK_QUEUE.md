@@ -53,8 +53,8 @@ also deferred.
 ### Community administration
 
 - [x] Improve member search and filtering (username, role and active timeout).
-- [ ] Explain role and channel permissions more clearly.
-- [ ] Make role assignment and permission management easier.
+- [x] Explain role and channel permissions more clearly.
+- [x] Make role assignment and permission management easier (existing overrides and assigned roles are not yet displayed).
 
 ### Moderation improvements
 

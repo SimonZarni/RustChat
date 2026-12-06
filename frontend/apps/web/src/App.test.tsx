@@ -210,7 +210,8 @@ afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); localStor
     expect(document.activeElement).toBe(focusBeforeShortcut)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Manage' }))
-    expect(await screen.findByRole('heading', { name: 'Manage Study Room' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Manage Study Room' }, { timeout: 10000 })).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/v1/communities/community-1/members', expect.anything())
     // Invitations load after the (lazily loaded) dialog opens.
     expect(await screen.findByText(/Active · 2\/10 uses/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))

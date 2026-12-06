@@ -51,6 +51,10 @@ The PRD's core communication exit criterion is implemented. Backend API/WebSocke
 
 ## Phase 2 progress
 
+Community administration checks (2026-12-06): Vitest rerun passed 9 tests across the app and administration suites; another focused run passed 7 tests across administration, member search and moderation history. An earlier combined run had two app-test failures while waiting for the lazy dialog and message view; the app suite passed after giving the lazy dialog more time. The web production build (including TypeScript) and oxlint passed, with 20 existing lint warnings. Playwright and full regression were not run. The separate report-member dialog still loads the complete member list.
+
+- Community administration uses bounded member searches for role assignment, ownership transfer and moderation history instead of loading the entire member list. Roles have permission explanations and channel overrides use named inherit/allow/deny controls. Existing override values and a member?s assigned roles are not displayed; saving an override replaces its complete prior value after confirmation.
+
 Member search verification (2026-12-06): PostgreSQL API test 1 passed; focused web tests 16 passed across four files, plus 3 passed after the final member-list refresh change; TypeScript and web production build passed; `cargo fmt --all -- --check` and workspace Clippy with warnings denied passed; web lint passed with existing warnings. The complete regression and local integration suites were not rerun for this change.
 
 - Community members can search and page the member list by username and role. Managers can also filter active timeouts; timeout status is hidden from other members. The administration dialog still loads the legacy full member list for its other controls, so it is not yet optimized for very large communities.
