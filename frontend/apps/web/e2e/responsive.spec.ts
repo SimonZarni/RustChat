@@ -52,6 +52,10 @@ for (const theme of ['light', 'dark']) {
         await expect(page.locator('.composer-hint')).toBeHidden()
         await page.getByRole('button', { name: 'Back to conversations' }).click()
       } else {
+        // Measure only once the open conversation's header actions have rendered.
+        await expect(page.getByRole('button', { name: 'Conversation details' })).toBeVisible()
+        const headerOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+        expect(headerOverflow, `chat header overflows at ${width}px`).toBeLessThanOrEqual(0)
         const box = await sidebar.boundingBox()
         expect(box?.width ?? 0, `sidebar width at ${width}px`).toBeGreaterThanOrEqual(240)
         const chat = await page.locator('.chat-panel').boundingBox()

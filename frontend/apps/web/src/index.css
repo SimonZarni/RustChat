@@ -775,10 +775,12 @@ html[data-theme='dark'] .history-start { color: var(--muted); }
 .notification-filters select { min-height: 38px; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
 .voice-start-button { flex: none; white-space: nowrap; }
 .chat-title p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The chat column can be narrow on wide screens too, so the header wraps whenever it runs out of room. */
+.chat-header { flex-wrap: wrap; row-gap: 8px; padding-block: 8px; }
+.chat-title { flex: 1 1 90px; }
+.connection-status { margin-left: 0; }
 @media (max-width: 600px) {
-  .chat-header { flex-wrap: wrap; gap: 8px; padding-block: 8px; }
-  .chat-title { flex: 1 1 90px; }
-  .connection-status { margin-left: 0; }
+  .chat-header { gap: 8px; }
 }
 /* Keyboard hints are noise on narrow windows and touch screens, and wrap into a tall column. */
 @media (max-width: 760px), (hover: none) {

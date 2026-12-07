@@ -226,11 +226,19 @@ test('browser workflow creates a conversation, sends a message, and creates a co
   const messages: Array<{ id: string; conversation_id: string; sender_id: string; sequence: number; client_message_id: string; content: string; created_at: string }> = []
   const communities: Array<{ id: string; owner_id: string; name: string; description: string; created_at: string; member_count: number }> = []
   const channels: Array<{ id: string; community_id: string; conversation_id: string; category_id: string | null; name: string; description: string; position: number; read_only: boolean; created_at: string }> = []
+  // A message is only sent once its draft has synchronized, so the draft endpoint has to behave.
+  let draft = { content: '', revision: 0 }
 
   await page.route('**/api/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url())
     const method = route.request().method()
-    if (pathname === '/api/v1/conversations' && method === 'GET') {
+    if (pathname.endsWith('/draft')) {
+      if (method === 'PUT') {
+        const body = route.request().postDataJSON() as { content: string }
+        draft = { content: body.content, revision: draft.revision + 1 }
+      }
+      await route.fulfill({ json: draft })
+    } else if (pathname === '/api/v1/conversations' && method === 'GET') {
       await route.fulfill({ json: { conversations } })
     } else if (pathname === '/api/v1/conversations' && method === 'POST') {
       const conversation = { id: conversationId, kind: 'direct' as const, created_by: 'user-1', created_at: now, members: ['user-1', 'user-2'] }
@@ -242,6 +250,7 @@ test('browser workflow creates a conversation, sends a message, and creates a co
       const body = route.request().postDataJSON() as { client_message_id: string; content: string }
       const message = { id: '019a0000-0000-7000-8000-000000000005', conversation_id: conversationId, sender_id: 'user-1', sequence: 1, client_message_id: body.client_message_id, content: body.content, created_at: now }
       messages.push(message)
+      draft = { content: '', revision: draft.revision + 1 }
       await route.fulfill({ status: 201, json: { message } })
     } else if (pathname === '/api/v1/communities' && method === 'GET') {
       await route.fulfill({ json: { communities } })
@@ -283,7 +292,9 @@ test('browser workflow creates a conversation, sends a message, and creates a co
   const composer = page.getByRole('textbox', { name: 'Write a message' })
   await composer.fill('Hello from the browser journey')
   await composer.press('Enter')
-  await expect(page.getByText('Hello from the browser journey')).toBeVisible()
+  // Scoped to the log: the same text sitting unsent in the composer must not count.
+  await expect(page.getByRole('log').getByText('Hello from the browser journey')).toBeVisible()
+  await expect(composer).toHaveValue('')
 
   // Message actions follow the pointer: shown on hover, hidden again once it leaves, even after a click.
   const toolbar = page.getByRole('group', { name: 'Message actions' }).last()

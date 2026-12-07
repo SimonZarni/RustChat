@@ -63,7 +63,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
               <span className={connected ? 'status-dot online' : 'status-dot'} />{connected ? 'Live' : 'Reconnecting'}
             </div>
             {active.voiceCapable && <button className="voice-start-button" disabled={startingVoice} onClick={onStartVoice} aria-label="Start voice call" title="Start voice call">◖ Voice</button>}
-            <button type="button" className="voice-start-button" onClick={() => { setPinsOpenFor(active.id); void pins.reload() }} aria-label="Pinned messages">Pins{pins.messages.length ? ` (${pins.messages.length})` : ''}</button>
+            <button type="button" className="voice-start-button" onClick={() => { setPinsOpenFor(active.id); void pins.reload() }} title="Pinned messages">Pins{pins.messages.length ? ` (${pins.messages.length})` : ''}</button>
             <button type="button" className="voice-start-button" onClick={() => setFilesOpenFor(active.id)}>Files</button>
             <button className="more-button" aria-label="Conversation details">···</button>
           </>
