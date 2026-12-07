@@ -738,12 +738,16 @@ pub fn router(state: AppState) -> Router {
             patch(communities::update_role).delete(communities::delete_role),
         )
         .route(
+            "/communities/{community_id}/members/{user_id}/roles",
+            get(communities::member_role_ids),
+        )
+        .route(
             "/communities/{community_id}/members/{user_id}/roles/{role_id}",
             post(communities::assign_role).delete(communities::remove_role),
         )
         .route(
             "/channels/{channel_id}/permissions/{role_id}",
-            put(communities::set_channel_override),
+            get(communities::get_channel_override).put(communities::set_channel_override),
         )
         .route(
             "/conversations/{conversation_id}/members/{user_id}",

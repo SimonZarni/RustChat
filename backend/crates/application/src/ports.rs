@@ -1571,6 +1571,18 @@ pub trait CommunityRepository: Send + Sync {
         member: UserId,
         role: RoleId,
     ) -> Result<(), AppError>;
+    async fn member_role_ids(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+    ) -> Result<Vec<uuid::Uuid>, AppError>;
+    async fn channel_override(
+        &self,
+        caller: UserId,
+        channel: ChannelId,
+        role: RoleId,
+    ) -> Result<(u64, u64), AppError>;
     async fn remove_role(
         &self,
         caller: UserId,

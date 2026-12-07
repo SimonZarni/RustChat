@@ -49,6 +49,86 @@ async fn member_search_is_paged_filtered_and_permission_scoped(pool: PgPool) {
     sqlx::query("INSERT INTO community_roles(id,community_id,name,position,permissions,is_default) VALUES($1,$2,'Helpers',100,0,false)").bind(role).bind(community_id).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO community_member_roles(community_id,user_id,role_id) SELECT $1,id,$2 FROM users WHERE username IN ('person001','person002')").bind(community_id).bind(role).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO community_timeouts(community_id,user_id,created_at,expires_at,target_rank) SELECT $1,id,now(),now()+interval '1 hour',2147483647 FROM users WHERE username='person001'").bind(community_id).execute(&pool).await.unwrap();
+    let target: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE username='person001'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let roles_path = format!("/api/v1/communities/{community}/members/{target}/roles");
+    let assigned = call(&api, Method::GET, &roles_path, None, Some(&owner)).await;
+    assert_eq!(assigned.status, StatusCode::OK);
+    assert!(
+        assigned.json["role_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|id| id == &json!(role))
+    );
+    assert_eq!(
+        call(&api, Method::GET, &roles_path, None, Some(&member))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&api, Method::GET, &roles_path, None, Some(&outsider))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let channel = call(
+        &api,
+        Method::POST,
+        &format!("/api/v1/communities/{community}/channels"),
+        Some(json!({"name":"testing"})),
+        Some(&owner),
+    )
+    .await;
+    assert_eq!(channel.status, StatusCode::CREATED);
+    let channel_id = channel.json["channel"]["id"].as_str().unwrap();
+    let override_path = format!("/api/v1/channels/{channel_id}/permissions/{role}");
+    let initial = call(&api, Method::GET, &override_path, None, Some(&owner)).await;
+    assert_eq!(initial.status, StatusCode::OK);
+    assert_eq!(initial.json, json!({"allow":0,"deny":0}));
+    assert_eq!(
+        call(&api, Method::GET, &override_path, None, Some(&member))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&api, Method::GET, &override_path, None, Some(&outsider))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(
+            &api,
+            Method::PUT,
+            &override_path,
+            Some(json!({"allow":512,"deny":128})),
+            Some(&owner)
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&api, Method::GET, &override_path, None, Some(&owner))
+            .await
+            .json,
+        json!({"allow":512,"deny":128})
+    );
+    let invalid_role = format!(
+        "/api/v1/channels/{channel_id}/permissions/{}",
+        Uuid::now_v7()
+    );
+    assert_eq!(
+        call(&api, Method::GET, &invalid_role, None, Some(&owner))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
     let path = format!("/api/v1/communities/{community}/members/search");
     assert_eq!(
         call(&api, Method::GET, &path, None, Some(&outsider))

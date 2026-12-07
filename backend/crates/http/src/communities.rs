@@ -1505,6 +1505,50 @@ pub async fn remove_role(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Serialize)]
+pub struct MemberRoleIds {
+    role_ids: Vec<Uuid>,
+}
+
+pub async fn member_role_ids(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((community, user)): Path<(String, String)>,
+) -> Result<Json<MemberRoleIds>, ApiError> {
+    let user = Uuid::parse_str(&user)
+        .map(UserId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    let role_ids = state
+        .communities
+        .member_role_ids(auth.user.id, community_id(&community)?, user)
+        .await?;
+    Ok(Json(MemberRoleIds { role_ids }))
+}
+
+#[derive(Serialize)]
+pub struct ChannelOverrideResponse {
+    allow: u64,
+    deny: u64,
+}
+
+pub async fn get_channel_override(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((channel, role)): Path<(String, String)>,
+) -> Result<Json<ChannelOverrideResponse>, ApiError> {
+    let channel = Uuid::parse_str(&channel)
+        .map(ChannelId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    let role = Uuid::parse_str(&role)
+        .map(RoleId::from_uuid)
+        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
+    let (allow, deny) = state
+        .communities
+        .channel_override(auth.user.id, channel, role)
+        .await?;
+    Ok(Json(ChannelOverrideResponse { allow, deny }))
+}
+
 pub async fn set_channel_override(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,

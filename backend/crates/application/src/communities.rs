@@ -809,6 +809,24 @@ impl CommunityService {
         self.repo.remove_role(caller, community, member, role).await
     }
 
+    pub async fn member_role_ids(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+    ) -> Result<Vec<uuid::Uuid>, AppError> {
+        self.repo.member_role_ids(caller, community, member).await
+    }
+
+    pub async fn channel_override(
+        &self,
+        caller: UserId,
+        channel: ChannelId,
+        role: RoleId,
+    ) -> Result<(u64, u64), AppError> {
+        self.repo.channel_override(caller, channel, role).await
+    }
+
     pub async fn set_channel_override(
         &self,
         caller: UserId,

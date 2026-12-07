@@ -161,3 +161,5 @@ Outgoing webhooks are managed by community users with `MANAGE_COMMUNITY`, and di
 Private-conversation duplicate detection is optional and defaults off. When enabled, one-minute normalized text hashes are stored in PostgreSQL and cleaned in bounded batches; hashes can be guessed and are sensitive, including in backups. Only the sender gets enforcement feedback. Private message text and hashes are not added to moderator audit entries. Webhook duplicates use the community duplicate limit, scoped to the webhook.
 
 Community member search requires current membership. Active timeout status and timeout filtering require `MANAGE_MEMBERS`; cursor values and role filters never grant access.
+
+Member role assignments can be read only with `MANAGE_MEMBERS`; saved channel overrides can be read only with `MANAGE_CHANNELS`. Both reads verify that the target belongs to the requested community and return the uniform not-found response for unauthorized or missing targets.

@@ -4026,6 +4026,29 @@ impl CommunityRepository for PgCommunityRepository {
         Ok(())
     }
 
+    async fn member_role_ids(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+    ) -> Result<Vec<Uuid>, AppError> {
+        sqlx::query_scalar("SELECT ARRAY(SELECT mr.role_id FROM community_member_roles mr WHERE mr.community_id=$2 AND mr.user_id=$3 ORDER BY mr.role_id) FROM community_members m WHERE m.community_id=$2 AND m.user_id=$3 AND community_has_permission($1,$2,16)")
+            .bind(caller.as_uuid()).bind(community.as_uuid()).bind(member.as_uuid()).fetch_optional(&self.pool).await.map_err(db_error)?.ok_or(AppError::NotFound)
+    }
+
+    async fn channel_override(
+        &self,
+        caller: UserId,
+        channel: ChannelId,
+        role: RoleId,
+    ) -> Result<(u64, u64), AppError> {
+        let row = sqlx::query("SELECT COALESCE(o.allow_permissions,0)::bigint AS allow, COALESCE(o.deny_permissions,0)::bigint AS deny FROM community_channels c JOIN community_roles r ON r.id=$3 AND r.community_id=c.community_id LEFT JOIN channel_role_overrides o ON o.channel_id=c.id AND o.role_id=r.id WHERE c.id=$2 AND community_has_permission($1,c.community_id,4)")
+            .bind(caller.as_uuid()).bind(channel.as_uuid()).bind(role.as_uuid()).fetch_optional(&self.pool).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
+        let allow: i64 = row.try_get("allow").map_err(db_error)?;
+        let deny: i64 = row.try_get("deny").map_err(db_error)?;
+        Ok((allow as u64, deny as u64))
+    }
+
     async fn set_channel_override(
         &self,
         caller: UserId,

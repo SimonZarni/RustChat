@@ -54,7 +54,7 @@ also deferred.
 
 - [x] Improve member search and filtering (username, role and active timeout).
 - [x] Explain role and channel permissions more clearly.
-- [x] Make role assignment and permission management easier (existing overrides and assigned roles are not yet displayed).
+- [x] Make role assignment and permission management easier.
 
 ### Moderation improvements
 

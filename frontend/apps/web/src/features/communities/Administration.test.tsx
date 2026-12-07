@@ -1,4 +1,4 @@
-﻿import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DialogsContext } from '../../components/dialogs-context'
 import { MemberPicker } from './MemberPicker'
@@ -19,15 +19,19 @@ it('searches bounded member pages and selects a result', async () => {
  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('q=ali&limit=50'),expect.anything())
 })
 it('explains permissions and saves named channel overrides including voice', async () => {
- const fetchMock=vi.fn(async () => new Response(null,{status:204})); vi.stubGlobal('fetch',fetchMock)
+ const fetchMock=vi.fn(async (url: string, init?: RequestInit) => init?.method === 'PUT' ? new Response(null,{status:204}) : new Response(JSON.stringify(url.includes('/members/') ? {role_ids:['r1']} : {allow:64,deny:128}))); vi.stubGlobal('fetch',fetchMock)
  render(<DialogsContext.Provider value={{confirm:async()=>true,prompt:async()=>null}}><RolesSection communityId="c1" currentUserId="owner" roles={roles} setRoles={vi.fn()} selectedMember={user} onSelectMember={vi.fn()} channels={[{id:'ch1',community_id:'c1',conversation_id:'co',name:'general',position:0,created_at:user.created_at} as never]} selectedRoleId="r1" setSelectedRoleId={vi.fn()} selectedMemberId="u1" setSelectedMemberId={vi.fn()} overrideChannelId="ch1" setOverrideChannelId={vi.fn()} onError={vi.fn()} /></DialogsContext.Provider>)
  expect(screen.getByText(/channel denies take precedence/i)).toBeInTheDocument()
  const form=screen.getByText('Channel permission override').closest('form')!
  fireEvent.change(within(form).getByLabelText('Role'),{target:{value:'r1'}})
+ await waitFor(() => expect(within(form).getByLabelText('Connect to voice')).toBeEnabled())
+ expect(await screen.findByText('Assigned roles: Helpers')).toBeInTheDocument()
+ expect(within(form).getByLabelText('Send messages')).toHaveValue('allow')
+ expect(within(form).getByLabelText('Read messages')).toHaveValue('deny')
  fireEvent.change(within(form).getByLabelText('Connect to voice'),{target:{value:'allow'}})
  fireEvent.change(within(form).getByLabelText('Read messages'),{target:{value:'deny'}})
  fireEvent.click(within(form).getByRole('button',{name:'Save override'}))
- await waitFor(()=>expect(fetchMock).toHaveBeenCalledWith('/api/v1/channels/ch1/permissions/r1',expect.objectContaining({method:'PUT',body:JSON.stringify({allow:512,deny:128})})))
+ await waitFor(()=>expect(fetchMock).toHaveBeenCalledWith('/api/v1/channels/ch1/permissions/r1',expect.objectContaining({method:'PUT',body:JSON.stringify({allow:576,deny:128})})))
 })
 
 it('reports a failed member search and allows retry', async () => {
@@ -39,4 +43,13 @@ it('reports a failed member search and allows retry', async () => {
  failure = false
  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
  expect(await screen.findByRole('button', { name: 'Select alice' })).toBeInTheDocument()
+})
+
+it('keeps overrides disabled when loading fails', async () => {
+ vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/members/') ? new Response(JSON.stringify({role_ids:[]})) : new Response('{}',{status:500})))
+ render(<DialogsContext.Provider value={{confirm:async()=>true,prompt:async()=>null}}><RolesSection communityId="c1" currentUserId="owner" roles={roles} setRoles={vi.fn()} selectedMember={user} onSelectMember={vi.fn()} channels={[{id:'ch1',name:'general'} as never]} selectedRoleId="r1" setSelectedRoleId={vi.fn()} selectedMemberId="u1" setSelectedMemberId={vi.fn()} overrideChannelId="ch1" setOverrideChannelId={vi.fn()} onError={vi.fn()} /></DialogsContext.Provider>)
+ const form=screen.getByText('Channel permission override').closest('form')!
+ fireEvent.change(within(form).getByLabelText('Role'),{target:{value:'r1'}})
+ expect(await within(form).findByRole('alert')).toBeInTheDocument()
+ expect(within(form).getByRole('button',{name:'Save override'})).toBeDisabled()
 })

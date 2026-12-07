@@ -1,30 +1,25 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { useDialogs } from '../../components/dialogs-context'
 import { api, errorMessage } from '../../lib/api'
 import type { User } from '../../types'
+import { MemberPicker } from './MemberPicker'
 
 type Report = { id: string; reporter_id: string | null; target_user_id: string | null; target_message_id: string | null; target_kind: string; target_username: string | null; channel_name: string | null; message_content: string | null; evidence_content?: string | null; reason: string; created_at: string; resolved_at?: string | null; resolution?: string | null }
 
 export function ReportMemberDialog({ communityId, userId, onClose, onError, onSubmitted }: { communityId: string; userId: string; onClose: () => void; onError: (message: string) => void; onSubmitted?: () => void }) {
-  const [members, setMembers] = useState<User[]>([])
-  const [target, setTarget] = useState('')
+  const [target, setTarget] = useState<User | null>(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    let alive = true
-    api<{ members: User[] }>(`/api/v1/communities/${communityId}/members`).then(({ members: list }) => { if (alive) setMembers(list.filter((m) => m.id !== userId)) }).catch((cause: unknown) => { if (alive) onError(errorMessage(cause, 'Could not load members')) })
-    return () => { alive = false }
-  }, [communityId, userId, onError])
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!target || !reason.trim() || busy) return
     setBusy(true)
-    try { await api(`/api/v1/communities/${communityId}/reports`, { method: 'POST', body: JSON.stringify({ target_user_id: target, reason }) }); onSubmitted?.(); onClose() }
+    try { await api(`/api/v1/communities/${communityId}/reports`, { method: 'POST', body: JSON.stringify({ target_user_id: target.id, reason }) }); onSubmitted?.(); onClose() }
     catch (cause) { onError(errorMessage(cause, 'Could not submit report')) }
     finally { setBusy(false) }
   }
-  return <Dialog titleId="report-member-title" closeLabel="Close report" onClose={onClose}><h2 id="report-member-title">Report a member</h2><form className="stack-form" onSubmit={(event) => void submit(event)}><label>Member<select required value={target} onChange={(event) => setTarget(event.target.value)}><option value="">Choose a member</option>{members.map((member) => <option key={member.id} value={member.id}>{member.username}</option>)}</select></label><label>Reason<textarea required maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label><button className="primary-button" disabled={busy}>Submit report</button></form></Dialog>
+  return <Dialog titleId="report-member-title" closeLabel="Close report" onClose={onClose}><h2 id="report-member-title">Report a member</h2><form className="stack-form" onSubmit={(event) => void submit(event)}><MemberPicker communityId={communityId} label="Find member to report" selected={target} onSelect={setTarget} excludeId={userId} /><label>Reason<textarea required maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label><button className="primary-button" disabled={busy || !target}>Submit report</button></form></Dialog>
 }
 
 export function ReportsPanel({ communityId, onError }: { communityId: string; onError: (message: string) => void }) {
