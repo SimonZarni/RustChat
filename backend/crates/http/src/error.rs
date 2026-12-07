@@ -265,6 +265,11 @@ impl IntoResponse for ApiError {
                     "MEMBER_LIMIT",
                     "The conversation member limit was reached.",
                 ),
+                AppError::MemberNoteLimit => body(
+                    StatusCode::CONFLICT,
+                    "NOTE_LIMIT",
+                    "This member already has 100 notes. Delete one to add another.",
+                ),
                 AppError::PinnedMessageLimit => body(
                     StatusCode::CONFLICT,
                     "PIN_LIMIT",

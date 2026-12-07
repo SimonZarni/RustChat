@@ -162,47 +162,6 @@ pub async fn list_reports(
     ))
 }
 
-#[derive(Deserialize)]
-pub struct ModerationHistoryParams {
-    before: Option<String>,
-    limit: Option<usize>,
-}
-pub async fn moderation_history(
-    State(state): State<AppState>,
-    AuthUser(auth): AuthUser,
-    Path((community, member)): Path<(String, String)>,
-    Query(params): Query<ModerationHistoryParams>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let before = params
-        .before
-        .as_deref()
-        .map(|s| {
-            rustchat_application::ports::ReportCursor::decode(s)
-                .ok_or(ApiError::BadRequest(StatusCode::BAD_REQUEST))
-        })
-        .transpose()?;
-    let member = Uuid::parse_str(&member)
-        .map(UserId::from_uuid)
-        .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
-    let limit = params.limit.unwrap_or(50);
-    if !(1..=100).contains(&limit) {
-        return Err(ApiError::BadRequest(StatusCode::BAD_REQUEST));
-    }
-    let page = state
-        .communities
-        .moderation_history(
-            auth.user.id,
-            community_id(&community)?,
-            member,
-            before,
-            limit,
-        )
-        .await?;
-    Ok(Json(
-        serde_json::json!({"entries":page.entries,"next_cursor":page.next_cursor.map(|cursor|cursor.encode())}),
-    ))
-}
-
 pub async fn bulk_resolve_reports(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,

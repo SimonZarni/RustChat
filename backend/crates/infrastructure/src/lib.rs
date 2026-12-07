@@ -4,6 +4,7 @@ pub mod attachments;
 pub mod cluster;
 pub mod email;
 pub mod mfa;
+mod moderation;
 pub mod outgoing_webhooks;
 pub mod postgres;
 pub mod ratelimit;

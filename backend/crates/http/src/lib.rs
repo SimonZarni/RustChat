@@ -9,6 +9,7 @@ mod communities;
 mod conversations;
 mod error;
 mod messages;
+mod moderation;
 mod notifications;
 mod outgoing_webhooks;
 mod presence;
@@ -661,7 +662,19 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/communities/{community_id}/members/{user_id}/moderation-history",
-            get(communities::moderation_history),
+            get(moderation::history),
+        )
+        .route(
+            "/communities/{community_id}/moderation/members",
+            get(moderation::search_members),
+        )
+        .route(
+            "/communities/{community_id}/members/{user_id}/notes",
+            get(moderation::list_notes),
+        )
+        .route(
+            "/communities/{community_id}/members/{user_id}/notes/{note_id}",
+            put(moderation::add_note).delete(moderation::delete_note),
         )
         .route(
             "/communities/{community_id}/bans",

@@ -927,5 +927,12 @@ button.sidebar-search:hover { background: var(--subtle); }
 .member-picker { display: grid; gap: 6px; min-width: 0; }
 .member-picker label { display: grid; gap: 5px; }
 .member-picker p { margin: 0; }
+.moderation-record { display: grid; gap: 10px; min-width: 0; }
+.moderation-record h4 { margin: 0; font-size: 12px; }
+.moderation-record label { display: grid; gap: 5px; min-width: 0; }
+.moderation-record textarea, .moderation-record input, .moderation-record select { min-width: 0; max-width: 100%; }
+.moderation-record ol, .moderation-record ul { display: grid; gap: 8px; margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.moderation-record p { margin: 0; }
+.moderation-note-body { white-space: pre-wrap; }
 .override-permissions { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .override-permissions label { display: grid; gap: 4px; }

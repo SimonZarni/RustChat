@@ -149,7 +149,10 @@ it('explains upload reservation failures and offers a recovery action', async ()
 
 it('cleans up a reservation that arrives after the user removes the file', async () => {
   let completeReservation: ((response: Response) => void) | undefined
-  const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => init?.method === 'DELETE' ? new Response(null, { status: 204 }) : await new Promise<Response>((resolve) => { completeReservation = resolve }))
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input).endsWith('/attachments')) return await new Promise<Response>((resolve) => { completeReservation = resolve })
+    return new Response(null, { status: 204 })
+  })
   vi.stubGlobal('fetch', fetchMock)
   const box = setup()
   dataEvent('paste', box, { files: [file('photo.png', 'image/png')] })

@@ -73,6 +73,8 @@ pub enum AppError {
     ConversationMemberLimit,
     #[error("the conversation has reached its pinned message limit")]
     PinnedMessageLimit,
+    #[error("the member has reached the moderator note limit")]
+    MemberNoteLimit,
     #[error("draft has changed on another device")]
     DraftConflict,
     #[error("channel override changed on another device")]

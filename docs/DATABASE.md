@@ -279,3 +279,5 @@ Migration `0050_spam_edit_history.sql` adds short-lived hashes for accepted mess
 Migrations 0058?0062 add moderation-history and webhook duplicate indexes; migration 0057 adds `private_spam_hashes`, containing sender, message ID, normalized-text SHA-256 hash and observation time for a one-minute private-conversation duplicate window. Expired rows are removed by bounded background cleanup. Hashes can be susceptible to guessing and should be treated as sensitive data; backups have separate retention.
 
 Channel role overrides maintain a `revision` counter (migration 0066). Each successful write advances it; conditional writes compare it atomically to prevent concurrent edits from overwriting one another.
+
+Migration 0067 adds `community_member_notes`: free-text moderator notes keyed by community and subject. They are removed with the community, on request by their author or the owner, and when the subject deletes their account. An author's account deletion keeps the note. Notes are sensitive personal data and backups have separate retention.

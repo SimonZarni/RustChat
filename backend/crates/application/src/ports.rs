@@ -1334,9 +1334,44 @@ pub trait CommunityRepository: Send + Sync {
         caller: UserId,
         community: CommunityId,
         member: UserId,
+        query: ModerationHistoryQuery,
+    ) -> Result<ModerationHistoryPage, AppError>;
+    /// Current members plus anyone with a moderation record here, so former and
+    /// banned members stay findable. Requires manage-members.
+    async fn search_moderation_subjects(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+        query: ModerationSubjectQuery,
+    ) -> Result<ModerationSubjectPage, AppError>;
+    /// Notes about `subject`, newest first. Requires manage-members and is never
+    /// available to the subject.
+    async fn list_member_notes(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        subject: UserId,
         before: Option<ReportCursor>,
         limit: usize,
-    ) -> Result<ModerationHistoryPage, AppError>;
+    ) -> Result<MemberNotePage, AppError>;
+    /// Idempotent by `note`: repeating the same request succeeds without a duplicate.
+    async fn add_member_note(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        subject: UserId,
+        note: uuid::Uuid,
+        body: &str,
+    ) -> Result<(), AppError>;
+    /// Only the author or the community owner may delete a note.
+    async fn delete_member_note(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        subject: UserId,
+        note: uuid::Uuid,
+    ) -> Result<(), AppError>;
     async fn list_reports(
         &self,
         caller: UserId,
@@ -1645,6 +1680,53 @@ pub struct ReportPage {
     pub next_cursor: Option<ReportCursor>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModerationCategory {
+    Reports,
+    Bans,
+    Timeouts,
+    Removals,
+    Spam,
+}
+pub struct ModerationHistoryQuery {
+    pub category: Option<ModerationCategory>,
+    /// Inclusive lower bound.
+    pub since: Option<OffsetDateTime>,
+    /// Exclusive upper bound.
+    pub until: Option<OffsetDateTime>,
+    pub before: Option<ReportCursor>,
+    pub limit: usize,
+}
+pub struct ModerationSubjectQuery {
+    pub search: String,
+    pub after: Option<(String, uuid::Uuid)>,
+    pub limit: usize,
+}
+#[derive(serde::Serialize)]
+pub struct ModerationSubject {
+    pub id: uuid::Uuid,
+    pub username: String,
+    /// `member`, `banned` or `former`.
+    pub status: String,
+}
+pub struct ModerationSubjectPage {
+    pub members: Vec<ModerationSubject>,
+    pub next_cursor: Option<(String, uuid::Uuid)>,
+}
+#[derive(serde::Serialize)]
+pub struct MemberNote {
+    pub id: uuid::Uuid,
+    pub author_username: Option<String>,
+    pub body: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    pub can_delete: bool,
+}
+pub struct MemberNotePage {
+    pub notes: Vec<MemberNote>,
+    pub next_cursor: Option<ReportCursor>,
+}
+
 pub struct ModerationHistoryPage {
     pub entries: Vec<ModerationHistoryEntry>,
     pub next_cursor: Option<ReportCursor>,
@@ -1654,6 +1736,8 @@ pub struct ModerationHistoryEntry {
     pub id: uuid::Uuid,
     pub event_type: String,
     pub details: serde_json::Value,
+    /// Who took the action. Absent for reports and automated blocks.
+    pub actor_username: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }

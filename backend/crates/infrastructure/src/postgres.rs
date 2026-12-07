@@ -4,6 +4,7 @@
 
 use std::{collections::HashSet, time::Duration};
 
+use crate::moderation;
 use async_trait::async_trait;
 use rustchat_application::{
     error::AppError,
@@ -70,7 +71,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), AppError> {
     crate::MIGRATOR.run(pool).await.map_err(AppError::internal)
 }
 
-fn db_error(error: sqlx::Error) -> AppError {
+pub(crate) fn db_error(error: sqlx::Error) -> AppError {
     AppError::internal(error)
 }
 
@@ -1434,6 +1435,11 @@ impl UserRepository for PgUserRepository {
             .execute(&mut *tx)
             .await
             .map_err(db_error)?;
+        sqlx::query("DELETE FROM community_member_notes WHERE subject_id = $1")
+            .bind(user_id.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
         tx.commit().await.map_err(db_error)
     }
 
@@ -2738,52 +2744,51 @@ impl CommunityRepository for PgCommunityRepository {
         caller: UserId,
         community: CommunityId,
         member: UserId,
+        query: rustchat_application::ports::ModerationHistoryQuery,
+    ) -> Result<rustchat_application::ports::ModerationHistoryPage, AppError> {
+        moderation::history(&self.pool, caller, community, member, query).await
+    }
+
+    async fn search_moderation_subjects(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+        query: rustchat_application::ports::ModerationSubjectQuery,
+    ) -> Result<rustchat_application::ports::ModerationSubjectPage, AppError> {
+        moderation::search_subjects(&self.pool, caller, community, now, query).await
+    }
+
+    async fn list_member_notes(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        subject: UserId,
         before: Option<rustchat_application::ports::ReportCursor>,
         limit: usize,
-    ) -> Result<rustchat_application::ports::ModerationHistoryPage, AppError> {
-        use rustchat_application::ports::{
-            ModerationHistoryEntry, ModerationHistoryPage, ReportCursor,
-        };
-        let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,16)")
-            .bind(caller.as_uuid())
-            .bind(community.as_uuid())
-            .fetch_one(&self.pool)
-            .await
-            .map_err(db_error)?;
-        if !permitted {
-            return Err(AppError::NotFound);
-        }
-        let rows = sqlx::query("WITH history AS (\
-          SELECT a.id,a.created_at,a.event_type,CASE WHEN a.event_type='spam.message_blocked' THEN jsonb_build_object('reason',a.details->>'reason','count',a.details->'count') ELSE a.details END AS details FROM community_audit_log a WHERE a.community_id=$1 AND community_has_permission($2,a.community_id,16) AND ((a.event_type IN ('member.banned','member.unbanned','member.timed_out','member.timeout_cleared') AND a.details->>'user_id'=$3::uuid::text) OR (a.event_type='member.removed' AND a.details->>'removed_user_id'=$3::uuid::text) OR (a.event_type='spam.message_blocked' AND a.actor_id=$3)) \
-          UNION ALL SELECT r.id,r.created_at,'report.created'::text,jsonb_build_object('report_id',r.id,'target_kind',r.target_kind,'resolved',r.resolved_at IS NOT NULL) FROM community_reports r LEFT JOIN messages m ON m.id=r.target_message_id WHERE r.community_id=$1 AND community_has_permission($2,r.community_id,16) AND (r.target_user_id=$3 OR m.sender_id=$3) \
-          UNION ALL SELECT a.id,a.created_at,a.event_type,jsonb_build_object('report_id',r.id) FROM community_audit_log a JOIN community_reports r ON r.community_id=a.community_id AND a.details->>'report_id'=r.id::text LEFT JOIN messages m ON m.id=r.target_message_id WHERE a.community_id=$1 AND community_has_permission($2,a.community_id,16) AND a.event_type='report.resolved' AND (r.target_user_id=$3 OR m.sender_id=$3)) \
-          SELECT id,created_at,event_type,details FROM history WHERE ($4::timestamptz IS NULL OR (created_at,id)<($4,$5)) ORDER BY created_at DESC,id DESC LIMIT $6")
-            .bind(community.as_uuid()).bind(caller.as_uuid()).bind(member.as_uuid()).bind(before.map(|c|c.created_at)).bind(before.map(|c|c.id)).bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX)).fetch_all(&self.pool).await.map_err(db_error)?;
-        let has_more = rows.len() > limit;
-        let entries: Vec<ModerationHistoryEntry> = rows
-            .iter()
-            .take(limit)
-            .map(|r| {
-                Ok(ModerationHistoryEntry {
-                    id: r.try_get("id").map_err(db_error)?,
-                    event_type: r.try_get("event_type").map_err(db_error)?,
-                    details: r.try_get("details").map_err(db_error)?,
-                    created_at: r.try_get("created_at").map_err(db_error)?,
-                })
-            })
-            .collect::<Result<_, AppError>>()?;
-        let next_cursor = if has_more {
-            entries.last().map(|e| ReportCursor {
-                created_at: e.created_at,
-                id: e.id,
-            })
-        } else {
-            None
-        };
-        Ok(ModerationHistoryPage {
-            entries,
-            next_cursor,
-        })
+    ) -> Result<rustchat_application::ports::MemberNotePage, AppError> {
+        moderation::list_notes(&self.pool, caller, community, subject, before, limit).await
+    }
+
+    async fn add_member_note(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        subject: UserId,
+        note: Uuid,
+        body: &str,
+    ) -> Result<(), AppError> {
+        moderation::add_note(&self.pool, caller, community, subject, note, body).await
+    }
+
+    async fn delete_member_note(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        subject: UserId,
+        note: Uuid,
+    ) -> Result<(), AppError> {
+        moderation::delete_note(&self.pool, caller, community, subject, note).await
     }
 
     async fn list_reports(

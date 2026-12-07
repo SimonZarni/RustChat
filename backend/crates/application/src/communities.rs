@@ -350,16 +350,92 @@ impl CommunityService {
         caller: UserId,
         community: CommunityId,
         member: UserId,
-        before: Option<crate::ports::ReportCursor>,
-        limit: usize,
+        query: crate::ports::ModerationHistoryQuery,
     ) -> Result<crate::ports::ModerationHistoryPage, AppError> {
-        if !(1..=100).contains(&limit) {
+        if !(1..=100).contains(&query.limit)
+            || matches!((query.since, query.until), (Some(since), Some(until)) if since >= until)
+        {
             return Err(AppError::InvalidConversationRequest);
         }
         self.repo
-            .moderation_history(caller, community, member, before, limit)
+            .moderation_history(caller, community, member, query)
             .await
     }
+
+    pub async fn search_moderation_subjects(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        mut query: crate::ports::ModerationSubjectQuery,
+    ) -> Result<crate::ports::ModerationSubjectPage, AppError> {
+        query.search = query.search.trim().to_owned();
+        if query.search.chars().count() > 32 || query.search.chars().any(char::is_control) {
+            return Err(AppError::InvalidSearch);
+        }
+        query.limit = query.limit.clamp(1, 100);
+        self.repo
+            .search_moderation_subjects(caller, community, self.clock.now(), query)
+            .await
+    }
+
+    pub async fn list_member_notes(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        subject: UserId,
+        before: Option<crate::ports::ReportCursor>,
+        limit: usize,
+    ) -> Result<crate::ports::MemberNotePage, AppError> {
+        if !(1..=100).contains(&limit) {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        if caller == subject {
+            return Err(AppError::NotFound);
+        }
+        self.repo
+            .list_member_notes(caller, community, subject, before, limit)
+            .await
+    }
+
+    pub async fn add_member_note(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        subject: UserId,
+        note: uuid::Uuid,
+        body: &str,
+    ) -> Result<(), AppError> {
+        let body = body.trim();
+        if !(1..=2000).contains(&body.chars().count())
+            || body
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        if caller == subject {
+            return Err(AppError::NotFound);
+        }
+        self.repo
+            .add_member_note(caller, community, subject, note, body)
+            .await
+    }
+
+    pub async fn delete_member_note(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        subject: UserId,
+        note: uuid::Uuid,
+    ) -> Result<(), AppError> {
+        if caller == subject {
+            return Err(AppError::NotFound);
+        }
+        self.repo
+            .delete_member_note(caller, community, subject, note)
+            .await
+    }
+
     pub async fn bulk_resolve_reports(
         &self,
         caller: UserId,

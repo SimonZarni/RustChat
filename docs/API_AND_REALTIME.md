@@ -546,6 +546,18 @@ Incoming webhook URL rotation is `POST /api/v1/communities/{community_id}/channe
 
 `GET /api/v1/communities/{community_id}/members/{user_id}/moderation-history` requires manage-members permission and returns `{entries,next_cursor}`, newest first, with `before` and `limit` (1?100, default 50). It combines reports, resolution events, bans, timeouts, removals and spam-block summaries without message content. Reported-message attribution requires the message row to remain available.
 
+History also accepts `category` (`all`, `reports`, `bans`, `timeouts`, `removals`, `spam`), `since` (inclusive) and `until` (exclusive) as RFC 3339 instants; `since` must precede `until`. Entries include `actor_username` for moderator actions; it is null for filed reports and automated spam blocks. Resolution entries include the resolution text.
+
+`GET /api/v1/communities/{community_id}/moderation/members` requires manage-members and searches current members plus anyone with a moderation record there (ban, timeout, removal, report, spam block or note). It accepts `q` (up to 32 characters), `limit` (1-100, default 50) and the `after_username`/`after_id` cursor, and returns `{members: [{id, username, status}], next_cursor}` where `status` is `member`, `banned` or `former`.
+
+Moderator notes live under `/api/v1/communities/{community_id}/members/{user_id}/notes` and require manage-members. Nobody can read, write or delete notes about themselves.
+
+- `GET .../notes` returns `{notes: [{id, author_username, body, created_at, can_delete}], next_cursor}`, newest first, with `before` and `limit`.
+- `PUT .../notes/{note_id}` with `{"body": "..."}` (1-2000 characters after trimming) returns 204. The client chooses the UUID: repeating the same request succeeds without a duplicate, and reusing the ID with different content returns 409. The member must be current or have a moderation record. A member can hold 100 notes per community (409 `NOTE_LIMIT`).
+- `DELETE .../notes/{note_id}` is limited to the note's author or the community owner.
+
+Refusals return 404. Additions and deletions are recorded in the community audit log with identifiers only, never note text.
+
 `RUSTCHAT_PRIVATE_DUPLICATE_LIMIT` (0?100, default 0/off) optionally limits repeated identical messages per sender across direct and group conversations during one minute, including changed edits. Accepted idempotent retries bypass the limit. Short-lived normalized text hashes are kept for detection; no private message content is copied to moderator audit logs. Set the same value on all replicas.
 
 ## Community member search

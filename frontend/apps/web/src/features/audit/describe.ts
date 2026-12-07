@@ -11,6 +11,8 @@ const LABELS: Record<string, (event: AuditEvent) => string> = {
   'settings.updated': (event) => `${event.actor?.username ?? 'Someone'} updated the community settings`,
   'ownership.transferred': (event) => `${event.actor?.username ?? 'Someone'} transferred ownership`,
   'community.deleted': (event) => `${event.actor?.username ?? 'Someone'} deleted the community`,
+  'member.note_added': (event) => `${event.actor?.username ?? 'Someone'} added a moderator note`,
+  'member.note_deleted': (event) => `${event.actor?.username ?? 'Someone'} deleted a moderator note`,
   'member.removed': (event) => `${event.actor?.username ?? 'Someone'} removed a member`,
   'invite.created': (event) => `${event.actor?.username ?? 'Someone'} created an invitation`,
   'invite.revoked': (event) => `${event.actor?.username ?? 'Someone'} revoked an invitation`,
