@@ -1,6 +1,6 @@
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { useDialogs } from '../../components/dialogs-context'
-import { api, errorMessage } from '../../lib/api'
+import { api, ApiRequestError, errorMessage } from '../../lib/api'
 import { ROLE_PERMISSIONS } from '../../lib/permissions'
 import type { Channel, CommunityRole, User } from '../../types'
 import { MemberPicker } from './MemberPicker'
@@ -49,6 +49,8 @@ export function RolesSection({
   const [loadedOverrideKey, setLoadedOverrideKey] = useState('')
   const [assignedError, setAssignedError] = useState('')
   const [overrideReady, setOverrideReady] = useState(false)
+  const [savingOverride, setSavingOverride] = useState(false)
+  const [overrideRevision, setOverrideRevision] = useState(0)
   const [overrideError, setOverrideError] = useState('')
   const [reloadRoles, setReloadRoles] = useState(0)
   const [reloadOverride, setReloadOverride] = useState(0)
@@ -63,8 +65,8 @@ export function RolesSection({
   useEffect(() => {
     if (!overrideRoleId || !overrideChannelId) return
     let alive = true
-    api<{ allow: number; deny: number }>(`/api/v1/channels/${overrideChannelId}/permissions/${overrideRoleId}`)
-      .then((result) => { if (alive) { if (!Number.isInteger(result.allow) || !Number.isInteger(result.deny)) throw new Error('Invalid override response'); setOverrideAllow(result.allow); setOverrideDeny(result.deny); setOverrideReady(true); setLoadedOverrideKey(`${overrideChannelId}:${overrideRoleId}`); setOverrideError('') } })
+    api<{ allow: number; deny: number; revision: number }>(`/api/v1/channels/${overrideChannelId}/permissions/${overrideRoleId}`)
+      .then((result) => { if (alive) { if (!Number.isInteger(result.allow) || !Number.isInteger(result.deny) || !Number.isSafeInteger(result.revision) || result.revision < 0) throw new Error('Invalid override response'); setOverrideAllow(result.allow); setOverrideDeny(result.deny); setOverrideRevision(result.revision); setOverrideReady(true); setLoadedOverrideKey(`${overrideChannelId}:${overrideRoleId}`); setOverrideError('') } })
       .catch((cause: unknown) => { if (alive) { setOverrideReady(false); setOverrideError(errorMessage(cause, 'Could not load channel override')) } })
     return () => { alive = false }
   }, [overrideChannelId, overrideRoleId, reloadOverride])
@@ -118,12 +120,14 @@ export function RolesSection({
 
   async function saveOverride(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!overrideRoleId || !overrideChannelId || !overrideReady || loadedOverrideKey !== `${overrideChannelId}:${overrideRoleId}`) return
+    if (savingOverride || !overrideRoleId || !overrideChannelId || !overrideReady || loadedOverrideKey !== `${overrideChannelId}:${overrideRoleId}`) return
     if (!await dialogs.confirm({ title: 'Replace channel permissions?', detail: 'This replaces any existing override for the selected role and channel.', confirmLabel: 'Replace override' })) return
+    setSavingOverride(true)
     try {
-      await api(`/api/v1/channels/${overrideChannelId}/permissions/${overrideRoleId}`, { method: 'PUT', body: JSON.stringify({ allow: overrideAllow, deny: overrideDeny }) })
-      setStatus('Channel override saved.')
-    } catch (cause) { onError(errorMessage(cause, 'Could not update channel permissions')) }
+      await api(`/api/v1/channels/${overrideChannelId}/permissions/${overrideRoleId}`, { method: 'PUT', body: JSON.stringify({ allow: overrideAllow, deny: overrideDeny, expected_revision: overrideRevision }) })
+      setOverrideRevision((revision) => revision + 1); setStatus('Channel override saved.')
+    } catch (cause) { if (cause instanceof ApiRequestError && cause.code === 'CHANNEL_OVERRIDE_CONFLICT') { setOverrideReady(false); setOverrideError('Channel permissions changed elsewhere. Reload to see the latest settings before saving. Your unsaved selections will be replaced when you reload.') } else onError(errorMessage(cause, 'Could not update channel permissions')) }
+    finally { setSavingOverride(false) }
   }
 
   const roleOptions = roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)
@@ -170,16 +174,16 @@ export function RolesSection({
       <form className="role-assign-form" onSubmit={saveOverride}>
         <h4>Channel permission override</h4>
         <label>Channel
-          <select required value={overrideChannelId} onChange={(event) => { setOverrideChannelId(event.target.value); resetOverride() }}>
+          <select required disabled={savingOverride} value={overrideChannelId} onChange={(event) => { setOverrideChannelId(event.target.value); resetOverride() }}>
             {channels.map((channel) => <option key={channel.id} value={channel.id}>{channel.name}</option>)}
           </select>
         </label>
-        <label>Role<select required value={overrideRoleId} onChange={(event) => { setOverrideRoleId(event.target.value); resetOverride() }}><option value="">Choose role</option>{roleOptions}</select></label>
+        <label>Role<select required disabled={savingOverride} value={overrideRoleId} onChange={(event) => { setOverrideRoleId(event.target.value); resetOverride() }}><option value="">Choose role</option>{roleOptions}</select></label>
         <p>Channel allows add permissions to the member's role permissions; channel denies take precedence over allows across all their roles. Overrides affect channel permission checks; they do not grant community management permissions. Other channel and membership rules still apply.</p>
         <p>Saved overrides load when you choose a channel and role. Inherit clears that permission from this override.</p>
-        {overrideError && <p role="alert">{overrideError} <button type="button" onClick={() => { setOverrideReady(false); setReloadOverride((v) => v + 1) }}>Retry override</button></p>}
-        <fieldset className="override-permissions" disabled={!overrideReady || loadedOverrideKey !== `${overrideChannelId}:${overrideRoleId}`}><legend>Override permissions</legend>{ROLE_PERMISSIONS.map(([label, bit]) => <label key={bit}>{label}<select value={(overrideDeny & bit) ? 'deny' : (overrideAllow & bit) ? 'allow' : 'inherit'} onChange={(event) => { const choice = event.target.value; setOverrideAllow((current) => choice === 'allow' ? current | bit : current & ~bit); setOverrideDeny((current) => choice === 'deny' ? current | bit : current & ~bit) }}><option value="inherit">Inherit</option><option value="allow">Allow</option><option value="deny">Deny</option></select></label>)}</fieldset>
-        <button className="outline-button" disabled={!overrideRoleId || !overrideChannelId || !overrideReady || loadedOverrideKey !== `${overrideChannelId}:${overrideRoleId}`}>Save override</button>
+        {overrideError && <p role="alert">{overrideError} <button type="button" onClick={() => { setOverrideReady(false); setReloadOverride((v) => v + 1) }}>Reload override</button></p>}
+        <fieldset className="override-permissions" disabled={savingOverride || !overrideReady || loadedOverrideKey !== `${overrideChannelId}:${overrideRoleId}`}><legend>Override permissions</legend>{ROLE_PERMISSIONS.map(([label, bit]) => <label key={bit}>{label}<select value={(overrideDeny & bit) ? 'deny' : (overrideAllow & bit) ? 'allow' : 'inherit'} onChange={(event) => { const choice = event.target.value; setOverrideAllow((current) => choice === 'allow' ? current | bit : current & ~bit); setOverrideDeny((current) => choice === 'deny' ? current | bit : current & ~bit) }}><option value="inherit">Inherit</option><option value="allow">Allow</option><option value="deny">Deny</option></select></label>)}</fieldset>
+        <button className="outline-button" disabled={savingOverride || !overrideRoleId || !overrideChannelId || !overrideReady || loadedOverrideKey !== `${overrideChannelId}:${overrideRoleId}`}>Save override</button>
       </form>
     </section>
   )

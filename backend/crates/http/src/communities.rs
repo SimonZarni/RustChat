@@ -499,6 +499,7 @@ pub struct UpdateRole {
 pub struct PermissionOverride {
     allow: u64,
     deny: u64,
+    expected_revision: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -1529,6 +1530,7 @@ pub async fn member_role_ids(
 pub struct ChannelOverrideResponse {
     allow: u64,
     deny: u64,
+    revision: i64,
 }
 
 pub async fn get_channel_override(
@@ -1542,11 +1544,15 @@ pub async fn get_channel_override(
     let role = Uuid::parse_str(&role)
         .map(RoleId::from_uuid)
         .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
-    let (allow, deny) = state
+    let (allow, deny, revision) = state
         .communities
         .channel_override(auth.user.id, channel, role)
         .await?;
-    Ok(Json(ChannelOverrideResponse { allow, deny }))
+    Ok(Json(ChannelOverrideResponse {
+        allow,
+        deny,
+        revision,
+    }))
 }
 
 pub async fn set_channel_override(
@@ -1563,7 +1569,14 @@ pub async fn set_channel_override(
         .map_err(|_| ApiError::BadRequest(StatusCode::BAD_REQUEST))?;
     let community = state
         .communities
-        .set_channel_override(auth.user.id, channel, role, body.allow, body.deny)
+        .set_channel_override(
+            auth.user.id,
+            channel,
+            role,
+            body.allow,
+            body.deny,
+            body.expected_revision,
+        )
         .await?;
     publish_community_event(&state, community, "channels.updated");
     Ok(StatusCode::NO_CONTENT)

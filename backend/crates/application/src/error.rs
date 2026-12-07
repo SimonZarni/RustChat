@@ -75,6 +75,8 @@ pub enum AppError {
     PinnedMessageLimit,
     #[error("draft has changed on another device")]
     DraftConflict,
+    #[error("channel override changed on another device")]
+    ChannelOverrideConflict,
     #[error("invalid draft")]
     InvalidDraft,
     #[error("draft limit reached")]

@@ -823,7 +823,7 @@ impl CommunityService {
         caller: UserId,
         channel: ChannelId,
         role: RoleId,
-    ) -> Result<(u64, u64), AppError> {
+    ) -> Result<(u64, u64, i64), AppError> {
         self.repo.channel_override(caller, channel, role).await
     }
 
@@ -834,12 +834,16 @@ impl CommunityService {
         role: RoleId,
         allow: u64,
         deny: u64,
+        expected_revision: Option<i64>,
     ) -> Result<rustchat_domain::identity::CommunityId, AppError> {
+        if expected_revision.is_some_and(|revision| revision < 0) {
+            return Err(AppError::InvalidConversationRequest);
+        }
         if (allow | deny) & !ALL_PERMISSIONS != 0 || allow & deny != 0 {
             return Err(AppError::InvalidConversationRequest);
         }
         self.repo
-            .set_channel_override(caller, channel, role, allow, deny)
+            .set_channel_override(caller, channel, role, allow, deny, expected_revision)
             .await
     }
 }

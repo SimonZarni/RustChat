@@ -4041,12 +4041,16 @@ impl CommunityRepository for PgCommunityRepository {
         caller: UserId,
         channel: ChannelId,
         role: RoleId,
-    ) -> Result<(u64, u64), AppError> {
-        let row = sqlx::query("SELECT COALESCE(o.allow_permissions,0)::bigint AS allow, COALESCE(o.deny_permissions,0)::bigint AS deny FROM community_channels c JOIN community_roles r ON r.id=$3 AND r.community_id=c.community_id LEFT JOIN channel_role_overrides o ON o.channel_id=c.id AND o.role_id=r.id WHERE c.id=$2 AND community_has_permission($1,c.community_id,4)")
+    ) -> Result<(u64, u64, i64), AppError> {
+        let row = sqlx::query("SELECT COALESCE(o.allow_permissions,0)::bigint AS allow, COALESCE(o.deny_permissions,0)::bigint AS deny, COALESCE(o.revision,0)::bigint AS revision FROM community_channels c JOIN community_roles r ON r.id=$3 AND r.community_id=c.community_id LEFT JOIN channel_role_overrides o ON o.channel_id=c.id AND o.role_id=r.id WHERE c.id=$2 AND community_has_permission($1,c.community_id,4)")
             .bind(caller.as_uuid()).bind(channel.as_uuid()).bind(role.as_uuid()).fetch_optional(&self.pool).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
         let allow: i64 = row.try_get("allow").map_err(db_error)?;
         let deny: i64 = row.try_get("deny").map_err(db_error)?;
-        Ok((allow as u64, deny as u64))
+        Ok((
+            allow as u64,
+            deny as u64,
+            row.try_get("revision").map_err(db_error)?,
+        ))
     }
 
     async fn set_channel_override(
@@ -4056,11 +4060,15 @@ impl CommunityRepository for PgCommunityRepository {
         role: RoleId,
         allow: u64,
         deny: u64,
+        expected_revision: Option<i64>,
     ) -> Result<CommunityId, AppError> {
         let community_id: Uuid = sqlx::query_scalar("SELECT c.community_id FROM community_channels c JOIN community_roles r ON r.id = $3 AND r.community_id = c.community_id WHERE c.id = $2 AND community_has_permission($1, c.community_id, 4) AND ((($4::bigint | $5::bigint) & ~community_permissions($1, c.community_id)) = 0)")
             .bind(caller.as_uuid()).bind(channel.as_uuid()).bind(role.as_uuid()).bind(allow as i64).bind(deny as i64).fetch_optional(&self.pool).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
-        sqlx::query("INSERT INTO channel_role_overrides (channel_id, role_id, allow_permissions, deny_permissions) VALUES ($1, $2, $3, $4) ON CONFLICT (channel_id, role_id) DO UPDATE SET allow_permissions = EXCLUDED.allow_permissions, deny_permissions = EXCLUDED.deny_permissions")
-            .bind(channel.as_uuid()).bind(role.as_uuid()).bind(allow as i64).bind(deny as i64).execute(&self.pool).await.map_err(db_error)?;
+        let result = sqlx::query("INSERT INTO channel_role_overrides (channel_id, role_id, allow_permissions, deny_permissions, revision) SELECT $1, $2, $3, $4, 1 WHERE $5::bigint IS NULL OR $5=0 OR EXISTS (SELECT 1 FROM channel_role_overrides WHERE channel_id=$1 AND role_id=$2) ON CONFLICT (channel_id, role_id) DO UPDATE SET allow_permissions = EXCLUDED.allow_permissions, deny_permissions = EXCLUDED.deny_permissions, revision = channel_role_overrides.revision + 1 WHERE $5::bigint IS NULL OR channel_role_overrides.revision=$5")
+            .bind(channel.as_uuid()).bind(role.as_uuid()).bind(allow as i64).bind(deny as i64).bind(expected_revision).execute(&self.pool).await.map_err(db_error)?;
+        if result.rows_affected() == 0 {
+            return Err(AppError::ChannelOverrideConflict);
+        }
         Ok(CommunityId::from_uuid(community_id))
     }
 }

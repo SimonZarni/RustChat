@@ -1582,7 +1582,7 @@ pub trait CommunityRepository: Send + Sync {
         caller: UserId,
         channel: ChannelId,
         role: RoleId,
-    ) -> Result<(u64, u64), AppError>;
+    ) -> Result<(u64, u64, i64), AppError>;
     async fn remove_role(
         &self,
         caller: UserId,
@@ -1597,6 +1597,7 @@ pub trait CommunityRepository: Send + Sync {
         role: RoleId,
         allow: u64,
         deny: u64,
+        expected_revision: Option<i64>,
     ) -> Result<CommunityId, AppError>;
 }
 

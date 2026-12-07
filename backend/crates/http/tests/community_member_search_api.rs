@@ -88,7 +88,7 @@ async fn member_search_is_paged_filtered_and_permission_scoped(pool: PgPool) {
     let override_path = format!("/api/v1/channels/{channel_id}/permissions/{role}");
     let initial = call(&api, Method::GET, &override_path, None, Some(&owner)).await;
     assert_eq!(initial.status, StatusCode::OK);
-    assert_eq!(initial.json, json!({"allow":0,"deny":0}));
+    assert_eq!(initial.json, json!({"allow":0,"deny":0,"revision":0}));
     assert_eq!(
         call(&api, Method::GET, &override_path, None, Some(&member))
             .await
@@ -117,7 +117,79 @@ async fn member_search_is_paged_filtered_and_permission_scoped(pool: PgPool) {
         call(&api, Method::GET, &override_path, None, Some(&owner))
             .await
             .json,
-        json!({"allow":512,"deny":128})
+        json!({"allow":512,"deny":128,"revision":1})
+    );
+    let (a, b) = tokio::join!(
+        call(
+            &api,
+            Method::PUT,
+            &override_path,
+            Some(json!({"allow":64,"deny":0,"expected_revision":1})),
+            Some(&owner)
+        ),
+        call(
+            &api,
+            Method::PUT,
+            &override_path,
+            Some(json!({"allow":0,"deny":64,"expected_revision":1})),
+            Some(&owner)
+        )
+    );
+    assert!(
+        (a.status == StatusCode::NO_CONTENT && b.status == StatusCode::CONFLICT)
+            || (b.status == StatusCode::NO_CONTENT && a.status == StatusCode::CONFLICT)
+    );
+    let current = call(&api, Method::GET, &override_path, None, Some(&owner)).await;
+    assert_eq!(current.json["revision"], 2);
+    let stale = call(
+        &api,
+        Method::PUT,
+        &override_path,
+        Some(json!({"allow":512,"deny":0,"expected_revision":1})),
+        Some(&owner),
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::CONFLICT);
+    assert_eq!(
+        call(&api, Method::GET, &override_path, None, Some(&owner))
+            .await
+            .json,
+        current.json
+    );
+    assert_eq!(
+        call(
+            &api,
+            Method::PUT,
+            &override_path,
+            Some(json!({"allow":512,"deny":0,"expected_revision":-1})),
+            Some(&owner)
+        )
+        .await
+        .status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let another_role = Uuid::now_v7();
+    sqlx::query("INSERT INTO community_roles(id,community_id,name,position,permissions,is_default) VALUES($1,$2,'Another',101,0,false)").bind(another_role).bind(community_id).execute(&pool).await.unwrap();
+    let fresh_path = format!("/api/v1/channels/{channel_id}/permissions/{another_role}");
+    let (first, second) = tokio::join!(
+        call(
+            &api,
+            Method::PUT,
+            &fresh_path,
+            Some(json!({"allow":64,"deny":0,"expected_revision":0})),
+            Some(&owner)
+        ),
+        call(
+            &api,
+            Method::PUT,
+            &fresh_path,
+            Some(json!({"allow":0,"deny":64,"expected_revision":0})),
+            Some(&owner)
+        )
+    );
+    assert!(
+        (first.status == StatusCode::NO_CONTENT && second.status == StatusCode::CONFLICT)
+            || (second.status == StatusCode::NO_CONTENT && first.status == StatusCode::CONFLICT)
     );
     let invalid_role = format!(
         "/api/v1/channels/{channel_id}/permissions/{}",

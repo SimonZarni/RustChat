@@ -270,6 +270,11 @@ impl IntoResponse for ApiError {
                     "PIN_LIMIT",
                     "This conversation already has 50 pinned messages.",
                 ),
+                AppError::ChannelOverrideConflict => body(
+                    StatusCode::CONFLICT,
+                    "CHANNEL_OVERRIDE_CONFLICT",
+                    "Channel permissions changed. Reload before saving.",
+                ),
                 AppError::DraftConflict => body(
                     StatusCode::CONFLICT,
                     "DRAFT_CONFLICT",
