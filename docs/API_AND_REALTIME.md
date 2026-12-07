@@ -211,7 +211,7 @@ Channel override updates replace the full allow/deny masks. Clients can send `ex
 
 Both routes require the session cookie. Sending also requires an allowed `Origin`.
 
-A message send may include `expected_user_id`, `draft_revision` and `draft_content`. The expected user must match the session. When the revision and exact draft text still match, the send clears that draft atomically; a newer draft is retained. Older clients may omit these fields.
+A message send may include `expected_user_id`, `draft_revision` and `draft_content`. The expected user must match the session. When the revision and exact draft text still match, the send clears that draft atomically; a newer draft is retained. Older clients may omit these fields. A person may hold 1,000 non-empty drafts per conversation; creating another returns `409 DRAFT_LIMIT`. Because the server then holds no draft for that slot, the web client keeps the text on the device and sends without the draft fields.
 
 Drafts contain text and an optional quote-reply target; staged attachments remain local to the composer. Each user may have at most 1,000 active drafts per conversation, including reply-only drafts. Empty revision tombstones remain until membership is removed. The web client refreshes open drafts on focus and every 15 seconds, and asks the user to resolve conflicting edits. If browser storage is unavailable, recovery of an unsent or uncertain send after closing the tab is not guaranteed. Deploy the updated backend before the updated web client.
 

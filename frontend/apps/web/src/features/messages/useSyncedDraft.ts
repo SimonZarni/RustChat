@@ -80,6 +80,8 @@ export function useSyncedDraft(userId: string, conversationId: string, rootId?: 
   const controller = useRef<AbortController | null>(null)
   const conflictRef = useRef<Conflict | null>(null)
   const unsupported = useRef(false)
+  // The server refused to create this draft, so it holds nothing for a send to preserve or clear.
+  const limited = useRef(false)
   const localAvailable = useRef(true)
   const saveLocal = useCallback(() => {
     localAvailable.current = put(localKey, JSON.stringify(record.current))
@@ -90,6 +92,7 @@ export function useSyncedDraft(userId: string, conversationId: string, rootId?: 
   const sync = useCallback(async function synchronize() {
     if (!alive.current || busy.current || sending.current || conflictRef.current) return
     busy.current = true
+    limited.current = false
     const run = generation.current
     const abort = new AbortController()
     controller.current = abort
@@ -152,7 +155,13 @@ export function useSyncedDraft(userId: string, conversationId: string, rootId?: 
           setConflict(remote)
           setStatus('This draft also changed on another device. Choose which version to keep.')
         } catch { setStatus(localAvailable.current ? 'Draft saved locally. Sync will retry.' : 'Draft could not be saved. Keep this tab open and check storage and connectivity.') }
-      } else if (cause instanceof ApiRequestError && cause.code === 'DRAFT_LIMIT') setStatus('Draft limit reached. This draft is kept on this device.')
+      } else if (cause instanceof ApiRequestError && cause.code === 'DRAFT_LIMIT') {
+        limited.current = true
+        // Drop the rejected write: replaying it after a send would bring the sent text back as a draft.
+        record.current = { ...record.current, pending: null }
+        saveLocal()
+        setStatus('Draft limit reached. This draft is kept on this device.')
+      }
       else if (cause instanceof ApiRequestError && cause.status === 404 && record.current.reply_to_message_id) setStatus('The reply target or conversation is unavailable. Cancel the reply or check your access; your draft is kept on this device.')
       else setStatus(localAvailable.current ? 'Draft saved locally. Sync will retry.' : 'Draft could not be saved. Keep this tab open and check storage and connectivity.')
     } finally {
@@ -259,6 +268,10 @@ export function useSyncedDraft(userId: string, conversationId: string, rootId?: 
     if (unsupported.current && !conflictRef.current) {
       setStatus('Draft sync is unavailable. Update the server or check your access before sending.')
       throw new Error('Draft sync unavailable')
+    }
+    if (limited.current && !busy.current && !conflictRef.current) {
+      sending.current = true
+      return { userId, replyToId: snapshotReply }
     }
     if (busy.current || conflictRef.current || record.current.dirty || record.current.revision === null || record.current.revision <= 0) {
       setStatus('Draft is not synced. Resolve any conflict or reconnect before sending.')
