@@ -23,6 +23,6 @@ compose() {
 
 echo "WARNING: this replaces the RustChat database contents. Verify that this is the intended backup." >&2
 compose stop server
-compose exec -T db pg_restore -U rustchat -d rustchat --clean --if-exists --no-owner < "$file"
+compose exec -T db pg_restore -U rustchat -d rustchat --clean --if-exists < "$file"
 compose start server
 echo "Restored $file. Check /readyz, sign in, and open a conversation."

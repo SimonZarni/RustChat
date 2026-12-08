@@ -79,7 +79,8 @@ async fn signed_event(
     let mut payload = json!({
         "event": event,
         "room": {"name": format!("rustchat-conv-{conversation}")},
-        "createdAt": at,
+        // LiveKit's protobuf JSON encodes 64-bit integers as strings.
+        "createdAt": at.to_string(),
     });
     if let Some(user) = user {
         payload["participant"] = json!({"identity": user.to_string()});
@@ -412,6 +413,15 @@ async fn room_finished_closes_a_session_whose_leave_events_never_arrived(pool: P
         history(&api, &caller, &conversation, "").await.json["calls"][0]["duration_secs"],
         120
     );
+    // A numeric timestamp is accepted too; an unreadable one is refused.
+    for (created_at, expected) in [
+        (json!(base), StatusCode::NO_CONTENT),
+        (json!("soon"), StatusCode::BAD_REQUEST),
+    ] {
+        let body = json!({"event":"room_finished","room":{"name":format!("rustchat-conv-{conversation}")},"createdAt":created_at}).to_string();
+        let token = livekit_token(SECRET, KEY, &body, 300);
+        assert_eq!(webhook(&api, Some(&token), &body).await, expected);
+    }
     // Events for community voice rooms or unknown shapes are ignored, not errors.
     let body = json!({"event":"room_finished","room":{"name":format!("rustchat-{}", Uuid::nil())}})
         .to_string();

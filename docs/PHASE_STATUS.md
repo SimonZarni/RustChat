@@ -51,6 +51,14 @@ The PRD's core communication exit criterion is implemented. Backend API/WebSocke
 
 ## Phase 2 progress
 
+- Local integration checks on 2026-12-08, all on one Windows machine with Docker:
+  - Garage 2.5.0: the ignored attachment test passed; a browser uploaded, previewed and downloaded files with byte-identical results under origin-restricted CORS.
+  - Full backup and restore between two isolated Compose stacks preserved row counts, object checksums, CORS and lifecycle rules. This found and fixed two faults: `restore-full.ps1` could never start, because its empty-bucket check failed on an empty bucket; and all restore scripts reassigned ownership to the superuser, so the next migration failed. No automated test covers the restore scripts yet.
+  - ClamAV 1.5.5: the EICAR test file was refused with no object kept, a stopped scanner failed closed and the upload could be retried, and a 25 MiB file scanned within about a second.
+  - Monitoring: rule and configuration checks, probe, replica-discovery, backup-marker and delivery tests passed. Stopping storage raised `RustChatStorageUnavailable` at a local receiver after 144 seconds and cleared it after restart. Other alerts were not triggered end to end.
+  - LiveKit 1.13.11: two browser clients exchanged audio. Every webhook had been rejected with 400 because LiveKit sends `createdAt` as a string; fixed, with a regression test, after which a call recorded and displayed its duration.
+  - After the webhook fix, Clippy and formatting passed. The backend workspace run passed 346 tests with 4 failures in `cluster_api` (database connection timeouts, then a failed login) and 1 S3-dependent test ignored; that suite then passed 10 of 10 in three consecutive runs.
+
 - Timeout suggestions: a community can opt in to have moderators offered a timeout after repeated spam blocks. Off by default; nothing is applied without a moderator confirming, and only members the moderator may time out are listed. There is no automatic enforcement and no notification that a suggestion is waiting.
 - Timeout suggestion checks on 2026-12-08: the backend workspace run passed 350 tests with 1 S3-dependent test ignored; formatting and Clippy with warnings denied passed. All 286 frontend and 32 mocked Playwright tests passed, as did type checking and the production build; oxlint kept 20 existing warnings. A local browser check ran the flow from real spam blocks to an applied timeout, with no axe violations in the new sections at 1280px light and 320px dark.
 

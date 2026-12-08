@@ -367,8 +367,24 @@ struct WebhookEvent {
     event: String,
     room: Option<WebhookRoom>,
     participant: Option<WebhookParticipant>,
-    #[serde(rename = "createdAt")]
+    #[serde(rename = "createdAt", default, deserialize_with = "protobuf_int64")]
     created_at: Option<i64>,
+}
+
+/// LiveKit sends protobuf JSON, where a 64-bit integer is a string. A plain
+/// number is also valid in that format.
+fn protobuf_int64<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<i64>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Int64 {
+        Number(i64),
+        Text(String),
+    }
+    match Option::<Int64>::deserialize(input)? {
+        None => Ok(None),
+        Some(Int64::Number(value)) => Ok(Some(value)),
+        Some(Int64::Text(value)) => value.parse().map(Some).map_err(serde::de::Error::custom),
+    }
 }
 
 /// Verifies LiveKit's webhook authorization: an HS256 JWT signed with the API

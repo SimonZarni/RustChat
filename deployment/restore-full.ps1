@@ -43,9 +43,11 @@ $serverStopped = $false
 $restoreSucceeded = $false
 
 try {
-    $target = & aws s3api list-objects-v2 --bucket $settings.RUSTCHAT_S3_BUCKET --endpoint-url $settings.RUSTCHAT_S3_ENDPOINT --region $settings.RUSTCHAT_S3_REGION --max-keys 1 --query 'length(Contents[])' --output text
+    # An empty listing has no Contents field, so ask for the first key (null when there is none).
+    $target = & aws s3api list-objects-v2 --bucket $settings.RUSTCHAT_S3_BUCKET --endpoint-url $settings.RUSTCHAT_S3_ENDPOINT --region $settings.RUSTCHAT_S3_REGION --max-keys 1 --no-paginate --query 'Contents[0].Key' --output json
     if ($LASTEXITCODE -ne 0) { throw "Could not inspect the target bucket" }
-    if ($target -and $target.Trim() -ne 'None' -and $target.Trim() -ne '0') {
+    $firstKey = ($target -join '').Trim()
+    if ($firstKey -and $firstKey -ne 'null') {
         throw "Restore requires an empty target bucket; $($settings.RUSTCHAT_S3_BUCKET) contains objects"
     }
 
@@ -71,7 +73,7 @@ try {
     $name = $dumps[0].Name
     docker cp $dumps[0].FullName "${container}:/tmp/$name"
     if ($LASTEXITCODE -ne 0) { throw "Could not copy the snapshot dump to PostgreSQL" }
-    docker @compose exec -T db pg_restore -U rustchat -d rustchat --clean --if-exists --no-owner "/tmp/$name"
+    docker @compose exec -T db pg_restore -U rustchat -d rustchat --clean --if-exists "/tmp/$name"
     if ($LASTEXITCODE -ne 0) { throw "PostgreSQL restore failed; the server remains stopped" }
     docker @compose exec -T db rm "/tmp/$name"
     if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove the temporary dump inside the database container" }

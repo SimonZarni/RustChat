@@ -14,7 +14,7 @@ if ($LASTEXITCODE -ne 0) { throw "Could not stop server" }
 $container = (docker @compose ps -q db).Trim()
 docker cp $file "${container}:/tmp/$name"
 if ($LASTEXITCODE -ne 0) { throw "Could not copy backup into the database container" }
-docker @compose exec -T db pg_restore -U rustchat -d rustchat --clean --if-exists --no-owner "/tmp/$name"
+docker @compose exec -T db pg_restore -U rustchat -d rustchat --clean --if-exists "/tmp/$name"
 if ($LASTEXITCODE -ne 0) { throw "pg_restore failed" }
 docker @compose exec -T db rm "/tmp/$name"
 if ($LASTEXITCODE -ne 0) { throw "Could not remove the temporary backup from the database container" }

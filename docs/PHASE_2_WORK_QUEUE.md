@@ -68,7 +68,7 @@ also deferred.
 
 - [ ] Run the complete frontend and Playwright suites when sufficient memory is
   available; investigate and fix failures.
-- [ ] Run the ignored attachment integration test against a local
+- [x] Run the ignored attachment integration test against a local
   S3-compatible service.
 
 The PostgreSQL-backed backend workspace run passed 342 tests with one
@@ -77,11 +77,11 @@ See [phase status](PHASE_STATUS.md) for the current evidence and limitations.
 
 ### Local integration and recovery
 
-- [ ] Exercise attachment uploads, downloads and restores with local object
+- [x] Exercise attachment uploads, downloads and restores with local object
   storage.
-- [ ] Exercise optional malware scanning with a local scanner.
-- [ ] Test monitoring rules and alert delivery to a local receiver.
-- [ ] Test LiveKit calls across local clients and verify webhook handling.
+- [x] Exercise optional malware scanning with a local scanner.
+- [x] Test monitoring rules and alert delivery to a local receiver.
+- [x] Test LiveKit calls across local clients and verify webhook handling.
 
 Local tests do not replace production-network and production-service validation.
 
