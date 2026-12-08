@@ -11,7 +11,7 @@ use rustchat_domain::{
 
 use crate::{
     error::AppError,
-    ports::{AttachmentRepository, AttachmentScanner, AttachmentStorage, ScanVerdict},
+    ports::{AttachmentRepository, AttachmentScanner, AttachmentStorage, DraftSlot, ScanVerdict},
 };
 
 enum Verified {
@@ -22,6 +22,8 @@ enum Verified {
 
 const URL_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 const UPLOAD_TTL: time::Duration = time::Duration::minutes(30);
+/// How long a finished upload is kept while its message is still unsent.
+const UNSENT_TTL: time::Duration = time::Duration::hours(24);
 
 #[derive(Debug, Clone, Copy)]
 pub struct AttachmentConfig {
@@ -81,6 +83,7 @@ impl AttachmentService {
         file_name: &str,
         declared_type: &str,
         byte_size: i64,
+        draft: Option<DraftSlot>,
     ) -> Result<UploadReservation, AppError> {
         if !(1..=self.config.max_file_bytes).contains(&byte_size) {
             return Err(AppError::AttachmentLimitExceeded);
@@ -104,6 +107,7 @@ impl AttachmentService {
                 now,
                 expires_at,
                 self.config.quota_bytes,
+                draft,
             )
             .await?;
         let upload_url = self
@@ -166,6 +170,7 @@ impl AttachmentService {
                 return Err(error);
             }
         };
+        let now = time::OffsetDateTime::now_utc();
         let completed = match self
             .repository
             .complete(
@@ -173,7 +178,8 @@ impl AttachmentService {
                 attachment,
                 actual_type,
                 actual_size,
-                time::OffsetDateTime::now_utc(),
+                now,
+                now + UNSENT_TTL,
             )
             .await
         {
@@ -281,6 +287,17 @@ impl AttachmentService {
             .await
     }
 
+    pub async fn draft_attachments(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        slot: DraftSlot,
+    ) -> Result<Vec<Attachment>, AppError> {
+        self.repository
+            .draft_attachments(caller, conversation, slot, time::OffsetDateTime::now_utc())
+            .await
+    }
+
     pub async fn delete_unattached(
         &self,
         caller: UserId,
@@ -313,7 +330,8 @@ impl AttachmentService {
         })
     }
 
-    /// Remove expired pending objects before deleting their database reservations.
+    /// Remove unsent files that expired, or whose owner lost access to the
+    /// conversation: objects first, then their database rows.
     /// Failed object deletes leave the row available for the next scheduled pass.
     pub async fn cleanup_expired_uploads(&self) -> Result<u64, AppError> {
         const BATCH_SIZE: usize = 100;
@@ -402,7 +420,17 @@ mod tests {
             _: OffsetDateTime,
             _: OffsetDateTime,
             _: i64,
+            _: Option<DraftSlot>,
         ) -> Result<(String, String), AppError> {
+            unreachable!()
+        }
+        async fn draft_attachments(
+            &self,
+            _: UserId,
+            _: ConversationId,
+            _: DraftSlot,
+            _: OffsetDateTime,
+        ) -> Result<Vec<Attachment>, AppError> {
             unreachable!()
         }
         async fn complete(
@@ -411,6 +439,7 @@ mod tests {
             _: AttachmentId,
             media_type: &str,
             _: i64,
+            _: OffsetDateTime,
             _: OffsetDateTime,
         ) -> Result<Attachment, AppError> {
             self.completed.store(true, Ordering::SeqCst);

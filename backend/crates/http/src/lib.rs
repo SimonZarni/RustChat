@@ -533,6 +533,10 @@ pub fn router(state: AppState) -> Router {
             put(messages::pin).delete(messages::unpin),
         )
         .route(
+            "/conversations/{conversation_id}/draft/attachments",
+            get(attachments::draft_attachments),
+        )
+        .route(
             "/conversations/{conversation_id}/attachments",
             post(attachments::reserve),
         )

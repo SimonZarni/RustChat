@@ -1091,6 +1091,12 @@ pub trait MessageRepository: Send + Sync {
     ) -> Result<Vec<DeliveryCursor>, AppError>;
 }
 
+/// Where an unsent message is being written: a conversation, or one of its threads.
+#[derive(Debug, Clone, Copy)]
+pub struct DraftSlot {
+    pub thread_root: Option<MessageId>,
+}
+
 #[async_trait]
 pub trait AttachmentRepository: Send + Sync {
     #[allow(clippy::too_many_arguments)] // One atomic reservation: authorization, quota and insert.
@@ -1106,7 +1112,16 @@ pub trait AttachmentRepository: Send + Sync {
         now: OffsetDateTime,
         expires_at: OffsetDateTime,
         quota_bytes: i64,
+        draft: Option<DraftSlot>,
     ) -> Result<(String, String), AppError>;
+    /// The caller's own finished, unsent files for one composer, oldest first.
+    async fn draft_attachments(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        slot: DraftSlot,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Attachment>, AppError>;
     async fn complete(
         &self,
         caller: UserId,
@@ -1114,6 +1129,7 @@ pub trait AttachmentRepository: Send + Sync {
         media_type: &str,
         actual_size: i64,
         now: OffsetDateTime,
+        keep_until: OffsetDateTime,
     ) -> Result<Attachment, AppError>;
     async fn pending_upload(
         &self,

@@ -6,6 +6,7 @@ import type { Message, User } from '../../types'
 import { EmojiPicker } from './EmojiPicker'
 import { findMentionQuery, insertMention, rankMembers } from './mentions'
 import { useSyncedDraft } from './useSyncedDraft'
+import { useDraftAttachments, type Upload } from './useDraftAttachments'
 
 /** File types the server accepts as attachments; anything else is declined up front with an explanation. */
 const ATTACHABLE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain'])
@@ -43,8 +44,11 @@ export function MessageComposer({ userId, conversationId, threadRootId, sendCont
   }, [replyTo?.id, updateReply, draftRecord])
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
-  const [uploads, setUploads] = useState<{ localId: string; attachmentId?: string; name: string; size: number; progress: number; status: 'uploading' | 'ready' | 'failed'; error?: string }[]>([])
+  const [uploads, setUploads] = useState<Upload[]>([])
   const xhrs = useRef(new Map<string, XMLHttpRequest>())
+  const dismissed = useRef(new Set<string>())
+  const refreshStored = useDraftAttachments(conversationId, threadRootId, uploads, setUploads, sendingRef, dismissed)
+  // Reservations that have not finished; finished files stay on the server with the draft.
   const attachmentIds = useRef(new Map<string, string>())
   const activeUploads = useRef(new Set<string>())
   const typingCallback = useRef(onTyping)
@@ -112,7 +116,7 @@ export function MessageComposer({ userId, conversationId, threadRootId, sendCont
     let stage = 'starting the upload'
     try {
       const reservation = await api<{ attachment_id: string; upload_url: string; required_content_type: string }>(`/api/v1/conversations/${conversationId}/attachments`, {
-        method: 'POST', body: JSON.stringify({ file_name: file.name, content_type: file.type || 'application/octet-stream', byte_size: file.size }),
+        method: 'POST', body: JSON.stringify({ file_name: file.name, content_type: file.type || 'application/octet-stream', byte_size: file.size, draft: true, thread_root_id: threadRootId }),
       })
       if (!activeUploads.current.has(localId)) {
         void api(`/api/v1/attachments/${reservation.attachment_id}`, { method: 'DELETE' }).catch(() => {})
@@ -139,6 +143,7 @@ export function MessageComposer({ userId, conversationId, threadRootId, sendCont
       stage = 'verifying the uploaded file'
       await api(`/api/v1/attachments/${reservation.attachment_id}/complete`, { method: 'POST' })
       if (!activeUploads.current.has(localId)) return
+      attachmentIds.current.delete(localId)
       setUploads((current) => current.map((item) => item.localId === localId ? { ...item, status: 'ready', progress: 100 } : item))
     } catch (cause) {
       xhrs.current.delete(localId)
@@ -151,8 +156,11 @@ export function MessageComposer({ userId, conversationId, threadRootId, sendCont
     activeUploads.current.delete(localId)
     xhrs.current.get(localId)?.abort()
     xhrs.current.delete(localId)
-    const id = attachmentIds.current.get(localId)
-    if (id) void api(`/api/v1/attachments/${id}`, { method: 'DELETE' }).catch(() => {})
+    const id = attachmentIds.current.get(localId) ?? uploads.find((item) => item.localId === localId)?.attachmentId
+    if (id) {
+      dismissed.current.add(id)
+      void api(`/api/v1/attachments/${id}`, { method: 'DELETE' }).catch(() => {})
+    }
     attachmentIds.current.delete(localId)
     setUploads((current) => current.filter((item) => item.localId !== localId))
   }
@@ -223,11 +231,15 @@ export function MessageComposer({ userId, conversationId, threadRootId, sendCont
       const clientMessageId = synced.sendId(JSON.stringify([content, readyIds, draftClear?.replyToId ?? null, sendContext ?? null]))
       await onSend(content, readyIds, draftClear, clientMessageId)
       synced.sent(clientMessageId)
-      for (const item of ready) { attachmentIds.current.delete(item.localId); activeUploads.current.delete(item.localId) }
+      for (const item of ready) { dismissed.current.add(item.attachmentId!); activeUploads.current.delete(item.localId) }
       const sentUploads = new Set(ready.map((item) => item.localId))
       setUploads((current) => current.filter((item) => !sentUploads.has(item.localId)))
       if (synced.editVersion.current === sentVersion && synced.current.current.content === sentDraft) { setDraft(''); synced.updateReply(null); onCancelReply() }
-    } catch { synced.sendFailed() /* Preserve the original text and any edits made while sending. */ }
+    } catch {
+      synced.sendFailed() // Preserve the original text and any edits made while sending.
+      sendingRef.current = false
+      refreshStored.current() // A file may have been sent or removed on another device.
+    }
     finally { sendingRef.current = false; setSending(false) }
   }
 
@@ -251,6 +263,7 @@ export function MessageComposer({ userId, conversationId, threadRootId, sendCont
           <button type="button" className="attachment-cancel" onClick={() => cancelUpload(item.localId)} aria-label={`Remove ${item.name}`}>×</button>
         </li>)}
       </ul>}
+      {uploads.length > 0 && <p className="attach-notice">Unsent files are kept for 24 hours and appear on your other devices.</p>}
       {suggesting && (
         <ul id={listId} className="mention-suggestions" role="listbox" aria-label="Mention a member">
           {matches.map((member, index) => (

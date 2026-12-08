@@ -34,8 +34,10 @@ also deferred.
 - [x] Improve handling when someone types a new draft while an earlier message
   is being sent. Text preservation already has focused test coverage; check
   for unnecessary conflicts and other gaps before changing behavior.
-- [ ] Decide access, expiry, retention and cleanup for staged attachments, then
-  implement synchronization if the decision supports it.
+- [x] Decide access, expiry, retention and cleanup for staged attachments, then
+  implement synchronization if the decision supports it. Decided: private to the
+  owner, kept 24 hours, counted against their storage limit, deleted when they
+  lose access to the conversation.
 
 ### Attachment management
 
@@ -66,7 +68,7 @@ also deferred.
 
 ### Automated regression
 
-- [ ] Run the complete frontend and Playwright suites when sufficient memory is
+- [x] Run the complete frontend and Playwright suites when sufficient memory is
   available; investigate and fix failures.
 - [x] Run the ignored attachment integration test against a local
   S3-compatible service.

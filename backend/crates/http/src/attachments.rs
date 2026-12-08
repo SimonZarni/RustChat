@@ -2,9 +2,10 @@
 
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
 };
+use rustchat_application::ports::DraftSlot;
 use rustchat_domain::identity::{AttachmentId, MessageId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -30,6 +31,11 @@ pub struct ReserveBody {
     file_name: String,
     content_type: String,
     byte_size: i64,
+    /// Keep the finished file with the unsent message so other devices see it.
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    thread_root_id: Option<Uuid>,
 }
 
 #[derive(Serialize)]
@@ -54,6 +60,9 @@ pub async fn reserve(
             &body.file_name,
             &body.content_type,
             body.byte_size,
+            body.draft.then(|| DraftSlot {
+                thread_root: body.thread_root_id.map(MessageId::from_uuid),
+            }),
         )
         .await?;
     Ok((
@@ -107,6 +116,33 @@ pub async fn complete(
     let attachment = service(&state)?.complete(auth.user.id, id).await?;
     Ok(Json(CompleteEnvelope {
         attachment: attachment.into(),
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct DraftParams {
+    thread_root_id: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+pub struct DraftAttachmentsEnvelope {
+    attachments: Vec<AttachmentDto>,
+}
+
+pub async fn draft_attachments(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(raw): Path<String>,
+    Query(params): Query<DraftParams>,
+) -> Result<Json<DraftAttachmentsEnvelope>, ApiError> {
+    let slot = DraftSlot {
+        thread_root: params.thread_root_id.map(MessageId::from_uuid),
+    };
+    let attachments = service(&state)?
+        .draft_attachments(auth.user.id, parse_id(&raw)?, slot)
+        .await?;
+    Ok(Json(DraftAttachmentsEnvelope {
+        attachments: attachments.into_iter().map(Into::into).collect(),
     }))
 }
 

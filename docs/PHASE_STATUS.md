@@ -51,9 +51,14 @@ The PRD's core communication exit criterion is implemented. Backend API/WebSocke
 
 ## Phase 2 progress
 
+- Attachment drafts: files attached to an unsent message now follow their owner to other devices. They are private to the owner, kept 24 hours, counted against the storage limit and deleted after the owner loses access. This also ends the indefinite retention of unsent uploads.
+- Attachment draft checks on 2026-12-08: formatting and Clippy with warnings denied passed; the backend workspace run passed 353 tests with 1 S3-dependent test ignored, and that test then passed against local Garage. All 291 frontend and 32 mocked Playwright tests passed, as did type checking and the production build; oxlint kept 20 existing warnings. A two-device browser check against local Garage covered restore, send and removal across devices, with no axe violations in the composer at 320px in either theme.
+
+- Restore rehearsal and remaining browser tests on 2026-12-08: `deployment/test-restore.py` passed locally and failed as expected against the previous `restore.sh` and `restore-full.ps1`. Writing it found that `backup-full.ps1` failed under Windows PowerShell when a bucket had no CORS or lifecycle rules; fixed. `csp.spec.ts` and `drafts-real.spec.ts` passed against a disposable production-served Compose stack, so with the 32 mocked tests every browser test file has run.
+
 - Local integration checks on 2026-12-08, all on one Windows machine with Docker:
   - Garage 2.5.0: the ignored attachment test passed; a browser uploaded, previewed and downloaded files with byte-identical results under origin-restricted CORS.
-  - Full backup and restore between two isolated Compose stacks preserved row counts, object checksums, CORS and lifecycle rules. This found and fixed two faults: `restore-full.ps1` could never start, because its empty-bucket check failed on an empty bucket; and all restore scripts reassigned ownership to the superuser, so the next migration failed. No automated test covers the restore scripts yet.
+  - Full backup and restore between two isolated Compose stacks preserved row counts, object checksums, CORS and lifecycle rules. This found and fixed two faults: `restore-full.ps1` could never start, because its empty-bucket check failed on an empty bucket; and all restore scripts reassigned ownership to the superuser, so the next migration failed. `deployment/test-restore.py` and a CI job now cover the backup and restore scripts.
   - ClamAV 1.5.5: the EICAR test file was refused with no object kept, a stopped scanner failed closed and the upload could be retried, and a 25 MiB file scanned within about a second.
   - Monitoring: rule and configuration checks, probe, replica-discovery, backup-marker and delivery tests passed. Stopping storage raised `RustChatStorageUnavailable` at a local receiver after 144 seconds and cleared it after restart. Other alerts were not triggered end to end.
   - LiveKit 1.13.11: two browser clients exchanged audio. Every webhook had been rejected with 400 because LiveKit sends `createdAt` as a string; fixed, with a regression test, after which a call recorded and displayed its duration.

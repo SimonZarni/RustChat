@@ -45,3 +45,5 @@ Migration `0066_channel_override_revision.sql` adds a non-negative revision to e
 Migration `0067_member_notes.sql` adds the `community_member_notes` table. Apply it before starting the updated backend. The updated web client needs the updated backend for notes and the moderation member search.
 
 Migration `0068_escalation_suggestions.sql` adds the `community_escalation_settings` table. Apply it before starting the updated backend. No community has suggestions enabled after migrating.
+
+Migration `0069_draft_attachments.sql` adds two columns to `message_attachments`. It also gives already-stored unsent files 24 hours before they are removed: until now they were kept indefinitely and counted against their owner's quota. They are not shown as drafts.

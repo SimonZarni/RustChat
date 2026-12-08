@@ -571,3 +571,9 @@ Refusals return 404. Additions and deletions are recorded in the community audit
 ## Community member search
 
 `GET /api/v1/communities/{community_id}/members/search` lists community members for current members. Optional parameters are `q` (case-insensitive literal username substring, up to 32 characters), `role_id`, `status` (`all` or `timed_out`), `limit` (1?100, default 50), and the paired `after_username` and `after_id` values returned in `next_cursor`. The response contains `members`, `next_cursor`, and `can_manage_members`. Each member has the standard user fields and `timed_out`; the latter is null for callers without `MANAGE_MEMBERS`. Filtering by timeout requires that permission. Membership and permissions are rechecked on each request. Results are ordered by username and ID; changing a username between requests can move a member across the cursor. The existing members endpoint remains available.
+
+## Unsent attachments
+
+`POST /api/v1/conversations/{conversation_id}/attachments` accepts optional `draft` (default false) and `thread_root_id`. A draft upload belongs to the caller's unsent message for that conversation or thread, with at most 10 per composer. `GET /api/v1/conversations/{conversation_id}/draft/attachments?thread_root_id=` returns `{attachments}`, the caller's own finished, unexpired draft files, oldest first; nobody else can list them. Sending a message with their ids, or `DELETE /api/v1/attachments/{id}`, removes them from the draft. There is no realtime event; clients refresh on open, focus, reconnect and periodically.
+
+Every finished but unsent upload, draft or not, now expires 24 hours after completion and can no longer be sent. The cleanup job also removes unsent files whose owner is no longer a member or can no longer view the channel, usually within a minute.

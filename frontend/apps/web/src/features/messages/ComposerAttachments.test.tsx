@@ -55,7 +55,7 @@ describe('pasting files', () => {
     const box = setup()
     const event = dataEvent('paste', box, { files: [file('image.png', 'image/png')] })
     expect(event.defaultPrevented).toBe(true)
-    await waitFor(() => expect(reservations).toEqual([{ file_name: 'image.png', content_type: 'image/png', byte_size: 7 }]))
+    await waitFor(() => expect(reservations).toEqual([{ file_name: 'image.png', content_type: 'image/png', byte_size: 7, draft: true }]))
     expect(await screen.findByText(/Ready/)).toBeInTheDocument()
     expect(box.value).toBe('')
   })

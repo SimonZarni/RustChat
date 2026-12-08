@@ -11,11 +11,11 @@ use rustchat_application::{
     ports::{
         ActiveSession, AdminUser, AttachmentRepository, AuditEvent, AuditPage, AuditUser,
         CommunityNotificationPreferences, CommunityRepository, ConversationNotificationPreferences,
-        ConversationRepository, CreateUserOutcome, DndSchedule, EmailStatus, EncryptedSecret,
-        FriendRequest, MessageRepository, MfaRepository, NewSession, NewUser, NotificationRecord,
-        NotificationRepository, SessionRepository, SocialRepository, SocialUser, TokenDigest,
-        TotpRecord, UserCredentials, UserRepository, VerifyEmailOutcome, WebPushSubscription,
-        Webhook,
+        ConversationRepository, CreateUserOutcome, DndSchedule, DraftSlot, EmailStatus,
+        EncryptedSecret, FriendRequest, MessageRepository, MfaRepository, NewSession, NewUser,
+        NotificationRecord, NotificationRepository, SessionRepository, SocialRepository,
+        SocialUser, TokenDigest, TotpRecord, UserCredentials, UserRepository, VerifyEmailOutcome,
+        WebPushSubscription, Webhook,
     },
 };
 use rustchat_domain::{
@@ -5120,7 +5120,7 @@ impl MessageRepository for PgMessageRepository {
             sqlx::query("UPDATE messages SET thread_reply_count=thread_reply_count+1, thread_last_reply_at=$2 WHERE id=$1").bind(root.as_uuid()).bind(now).execute(&mut *tx).await.map_err(db_error)?;
         }
         if !attachments.is_empty() {
-            let changed = sqlx::query("UPDATE message_attachments a SET message_id = $1, position = linked.ordinality::smallint FROM unnest($2::uuid[]) WITH ORDINALITY AS linked(id, ordinality) WHERE a.id = linked.id AND a.conversation_id = $3 AND a.owner_id = $4 AND a.state = 'ready' AND a.message_id IS NULL")
+            let changed = sqlx::query("UPDATE message_attachments a SET message_id = $1, position = linked.ordinality::smallint FROM unnest($2::uuid[]) WITH ORDINALITY AS linked(id, ordinality) WHERE a.id = linked.id AND a.conversation_id = $3 AND a.owner_id = $4 AND a.state = 'ready' AND a.message_id IS NULL AND a.expires_at > now()")
                 .bind(id.as_uuid()).bind(attachments.iter().map(AttachmentId::as_uuid).collect::<Vec<_>>()).bind(conversation.as_uuid()).bind(caller.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
             if changed.rows_affected() != attachments.len() as u64 {
                 return Err(AppError::NotFound);
@@ -5687,6 +5687,7 @@ impl AttachmentRepository for PgAttachmentRepository {
         now: OffsetDateTime,
         expires_at: OffsetDateTime,
         quota_bytes: i64,
+        draft: Option<DraftSlot>,
     ) -> Result<(String, String), AppError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let allowed: Option<Uuid> = sqlx::query_scalar("SELECT c.id FROM conversations c JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = $2 WHERE c.id = $1 AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = c.id AND (ch.read_only OR NOT channel_has_permission($2, ch.id, 65))) FOR UPDATE OF c")
@@ -5704,9 +5705,18 @@ impl AttachmentRepository for PgAttachmentRepository {
         if used.saturating_add(byte_size) > quota_bytes {
             return Err(AppError::AttachmentLimitExceeded);
         }
+        let thread_root = draft.and_then(|slot| slot.thread_root);
+        if draft.is_some() {
+            authorize_draft(&mut tx, caller, conversation, thread_root).await?;
+            let unsent: i64 = sqlx::query_scalar("SELECT count(*) FROM message_attachments WHERE owner_id = $1 AND conversation_id = $2 AND message_id IS NULL AND draft AND thread_root_id IS NOT DISTINCT FROM $3 AND state IN ('pending','ready') AND expires_at > $4")
+                .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(thread_root.map(|root| root.as_uuid())).bind(now).fetch_one(&mut *tx).await.map_err(db_error)?;
+            if unsent >= 10 {
+                return Err(AppError::AttachmentLimitExceeded);
+            }
+        }
         let upload_key = format!("staging/{}/{}", caller.as_uuid(), id.as_uuid());
-        sqlx::query("INSERT INTO message_attachments (id, conversation_id, owner_id, storage_key, upload_key, file_name, media_type, byte_size, state, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9, $10)")
-            .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(storage_key).bind(&upload_key).bind(file_name).bind(declared_type).bind(byte_size).bind(now).bind(expires_at)
+        sqlx::query("INSERT INTO message_attachments (id, conversation_id, owner_id, storage_key, upload_key, file_name, media_type, byte_size, state, created_at, expires_at, draft, thread_root_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9, $10, $11, $12)")
+            .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(storage_key).bind(&upload_key).bind(file_name).bind(declared_type).bind(byte_size).bind(now).bind(expires_at).bind(draft.is_some()).bind(thread_root.map(|root| root.as_uuid()))
             .execute(&mut *tx).await.map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
         Ok((upload_key, storage_key.to_owned()))
@@ -5733,9 +5743,10 @@ impl AttachmentRepository for PgAttachmentRepository {
         media_type: &str,
         actual_size: i64,
         now: OffsetDateTime,
+        keep_until: OffsetDateTime,
     ) -> Result<Attachment, AppError> {
         let query = format!(
-            "UPDATE message_attachments a SET state = 'ready', media_type = $3 WHERE a.id = $1 AND a.owner_id = $2 AND a.state = 'pending' AND a.expires_at > $4 AND a.byte_size = $5 AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = a.conversation_id AND cm.user_id = $2) AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = a.conversation_id AND (ch.read_only OR NOT channel_has_permission($2, ch.id, 65))) RETURNING {ATTACHMENT_COLUMNS}"
+            "UPDATE message_attachments a SET state = 'ready', media_type = $3, expires_at = $6 WHERE a.id = $1 AND a.owner_id = $2 AND a.state = 'pending' AND a.expires_at > $4 AND a.byte_size = $5 AND EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = a.conversation_id AND cm.user_id = $2) AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = a.conversation_id AND (ch.read_only OR NOT channel_has_permission($2, ch.id, 65))) RETURNING {ATTACHMENT_COLUMNS}"
         );
         let row = sqlx::query(&query)
             .bind(attachment.as_uuid())
@@ -5743,6 +5754,7 @@ impl AttachmentRepository for PgAttachmentRepository {
             .bind(media_type)
             .bind(now)
             .bind(actual_size)
+            .bind(keep_until)
             .fetch_optional(&self.pool)
             .await
             .map_err(db_error)?
@@ -5797,7 +5809,7 @@ impl AttachmentRepository for PgAttachmentRepository {
                 return Err(AppError::InvalidAttachmentRequest);
             }
         }
-        let updated = sqlx::query("UPDATE message_attachments a SET message_id = $1, position = linked.ordinality::smallint FROM unnest($2::uuid[]) WITH ORDINALITY AS linked(id, ordinality) WHERE a.id = linked.id AND a.conversation_id = $3 AND a.owner_id = $4 AND a.state = 'ready' AND a.message_id IS NULL")
+        let updated = sqlx::query("UPDATE message_attachments a SET message_id = $1, position = linked.ordinality::smallint FROM unnest($2::uuid[]) WITH ORDINALITY AS linked(id, ordinality) WHERE a.id = linked.id AND a.conversation_id = $3 AND a.owner_id = $4 AND a.state = 'ready' AND a.message_id IS NULL AND a.expires_at > now()")
             .bind(message.as_uuid()).bind(attachments.iter().map(AttachmentId::as_uuid).collect::<Vec<_>>()).bind(conversation.as_uuid()).bind(caller.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
         if updated.rows_affected() != attachments.len() as u64 {
             return Err(AppError::NotFound);
@@ -5816,6 +5828,30 @@ impl AttachmentRepository for PgAttachmentRepository {
         }
         let rows = sqlx::query("SELECT a.id, a.conversation_id, a.owner_id, a.message_id, a.file_name, a.media_type, a.byte_size, a.created_at FROM message_attachments a JOIN conversation_members cm ON cm.conversation_id = a.conversation_id AND cm.user_id = $2 JOIN messages m ON m.id = a.message_id AND m.deleted_at IS NULL WHERE a.conversation_id = $1 AND a.message_id = ANY($3) AND a.state = 'ready' AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = a.conversation_id AND NOT channel_has_permission($2, ch.id, 129)) ORDER BY a.message_id, a.position")
             .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(messages.iter().map(MessageId::as_uuid).collect::<Vec<_>>()).fetch_all(&self.pool).await.map_err(db_error)?;
+        rows.iter().map(attachment_from_row).collect()
+    }
+
+    async fn draft_attachments(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        slot: DraftSlot,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Attachment>, AppError> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        authorize_draft(&mut tx, caller, conversation, slot.thread_root).await?;
+        let query = format!(
+            "SELECT {ATTACHMENT_COLUMNS} FROM message_attachments WHERE owner_id = $1 AND conversation_id = $2 AND message_id IS NULL AND draft AND thread_root_id IS NOT DISTINCT FROM $3 AND state = 'ready' AND expires_at > $4 ORDER BY created_at, id LIMIT 10"
+        );
+        let rows = sqlx::query(&query)
+            .bind(caller.as_uuid())
+            .bind(conversation.as_uuid())
+            .bind(slot.thread_root.map(|root| root.as_uuid()))
+            .bind(now)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
         rows.iter().map(attachment_from_row).collect()
     }
 
@@ -5838,7 +5874,9 @@ impl AttachmentRepository for PgAttachmentRepository {
         limit: usize,
     ) -> Result<Vec<rustchat_application::ports::ExpiredAttachmentUpload>, AppError> {
         let limit = i64::try_from(limit.clamp(1, 500)).unwrap_or(500);
-        let rows = sqlx::query("WITH candidates AS (SELECT id FROM message_attachments WHERE state='pending' AND expires_at <= $1 ORDER BY expires_at,id FOR UPDATE SKIP LOCKED LIMIT $2) UPDATE message_attachments a SET state='deleting' FROM candidates c WHERE a.id=c.id RETURNING a.id,a.upload_key,a.storage_key")
+        // Claiming also expires the row, so a failed object delete is retried and
+        // the file can never be sent in the meantime.
+        let rows = sqlx::query("WITH candidates AS (SELECT u.id FROM message_attachments u WHERE u.message_id IS NULL AND ((u.state='pending' AND u.expires_at <= $1) OR (u.state='ready' AND (u.expires_at <= $1 OR NOT EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=u.conversation_id AND cm.user_id=u.owner_id) OR EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id=u.conversation_id AND NOT channel_has_permission(u.owner_id,ch.id,1))))) ORDER BY u.expires_at,u.id FOR UPDATE OF u SKIP LOCKED LIMIT $2) UPDATE message_attachments a SET state='deleting', expires_at=LEAST(a.expires_at,$1) FROM candidates c WHERE a.id=c.id RETURNING a.id,a.upload_key,a.storage_key")
             .bind(now)
             .bind(limit)
             .fetch_all(&self.pool)

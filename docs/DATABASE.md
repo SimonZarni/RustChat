@@ -283,3 +283,5 @@ Channel role overrides maintain a `revision` counter (migration 0066). Each succ
 Migration 0067 adds `community_member_notes`: free-text moderator notes keyed by community and subject. They are removed with the community, on request by their author or the owner, and when the subject deletes their account. An author's account deletion keeps the note. Notes are sensitive personal data and backups have separate retention.
 
 Migration 0068 adds `community_escalation_settings`, one optional row per community for opt-in timeout suggestions. Suggestions themselves are not stored; they are derived from the audit log, and a dismissal is an audit event.
+
+Migration 0069 adds `message_attachments.draft` and `thread_root_id` for unsent files that follow their owner between devices. For unsent rows `expires_at` is the upload deadline while pending and the retention deadline once ready; it has no meaning after a file is attached to a message.
