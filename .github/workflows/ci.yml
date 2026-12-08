@@ -131,6 +131,22 @@ jobs:
         working-directory: frontend
         run: pnpm audit --audit-level moderate
 
+  # Runs the operators' backup and restore scripts for real. restore-check below only
+  # proves a dump can be read back; it never runs them.
+  restore-rehearsal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - name: Build the server
+        working-directory: backend
+        run: cargo build -p rustchat-server
+      - name: Back up and restore with the deployment scripts
+        run: python3 deployment/test-restore.py
+
   # Proves the backup tooling works on a real database: migrate, create data
   # through the API, back it up, and restore the dump into a scratch database
   # with the same checks operators run (deployment/verify-backup.sh).

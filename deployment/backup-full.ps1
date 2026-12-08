@@ -50,20 +50,18 @@ try {
         @{ Operation = 'get-bucket-cors'; File = 'cors.json' },
         @{ Operation = 'get-bucket-lifecycle-configuration'; File = 'lifecycle.json' }
     )) {
-        $result = $null
-        $configError = ''
-        try {
-            $result = & aws s3api $config.Operation --bucket $settings.RUSTCHAT_S3_BUCKET --endpoint-url $settings.RUSTCHAT_S3_ENDPOINT --region $settings.RUSTCHAT_S3_REGION --output json 2>&1
-            $configExitCode = $LASTEXITCODE
-        } catch {
-            $configExitCode = 1
-            $configError = $_.Exception.Message
-        }
+        # A bucket without this setting is normal. Collect the whole error before judging it:
+        # its first line is blank, and under 'Stop' Windows PowerShell ends the call there.
+        $ErrorActionPreference = 'Continue'
+        $result = & aws s3api $config.Operation --bucket $settings.RUSTCHAT_S3_BUCKET --endpoint-url $settings.RUSTCHAT_S3_ENDPOINT --region $settings.RUSTCHAT_S3_REGION --output json 2>&1
+        $configExitCode = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
         if ($configExitCode -eq 0) {
-            [IO.File]::WriteAllText((Join-Path $snapshot $config.File), ($result -join "`n"), [System.Text.UTF8Encoding]::new($false))
+            $json = $result | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }
+            [IO.File]::WriteAllText((Join-Path $snapshot $config.File), ($json -join "`n"), [System.Text.UTF8Encoding]::new($false))
             $configFiles += $config.File
         } else {
-            if (-not $configError) { $configError = $result -join "`n" }
+            $configError = ($result | ForEach-Object { "$_" }) -join "`n"
             if ($configError -notmatch 'NoSuchCORSConfiguration|NoSuchLifecycleConfiguration|NoSuchLifecycleConfigurationException') {
                 throw "Could not read bucket configuration '$($config.Operation)'"
             }
