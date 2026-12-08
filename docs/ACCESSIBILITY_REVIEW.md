@@ -30,6 +30,10 @@ For each step, note whether the spoken output identifies **what** the control is
 15. **Unread divider and Mark unread.** A conversation with unread messages opens on a "New messages" separator announced by name. The More actions menu on any message offers "Mark unread from here"; afterwards the conversation closes and its unread badge appears in the list.
 16. **Reconnect.** Turn the network off and on: the "Reconnecting" / "Live" status is announced and does not steal focus.
 17. **Zoom and reduced motion.** At 200 % zoom and with "reduce motion" enabled, nothing is clipped or animates.
+18. **Threads, pins and files.** Reply in thread opens a named panel with focus inside, and closing it returns focus; the Threads inbox, Pins and Files lists announce each item and their filters.
+19. **Attachments.** Attaching announces the file name and progress or readiness, each Remove button names its file, and the notice about unsent files being kept is readable.
+20. **Voice.** The call controls announce their names and states (muted, push-to-talk), and an incoming call is announced without moving focus. Needs a configured LiveKit server.
+21. **Moderation.** Report, ban, timeout, moderator notes and timeout suggestions: every form field is labelled and results or errors are announced.
 
 ## Recording the result
 

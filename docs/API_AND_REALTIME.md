@@ -544,7 +544,7 @@ DNS is checked on every attempt, public addresses are pinned, proxy use and redi
 
 Incoming webhook URL rotation is `POST /api/v1/communities/{community_id}/channels/{channel_id}/webhooks/{webhook_id}/rotate`; manage-channels permission is required. It returns a replacement URL once, immediately invalidates the previous secret, retains message history and records an audit entry. Community mention and duplicate limits also apply to webhook posts, with blocked attempts audited without message content.
 
-`GET /api/v1/communities/{community_id}/members/{user_id}/moderation-history` requires manage-members permission and returns `{entries,next_cursor}`, newest first, with `before` and `limit` (1?100, default 50). It combines reports, resolution events, bans, timeouts, removals and spam-block summaries without message content. Reported-message attribution requires the message row to remain available.
+`GET /api/v1/communities/{community_id}/members/{user_id}/moderation-history` requires manage-members permission and returns `{entries,next_cursor}`, newest first, with `before` and `limit` (1–100, default 50). It combines reports, resolution events, bans, timeouts, removals and spam-block summaries without message content. Reported-message attribution requires the message row to remain available.
 
 History also accepts `category` (`all`, `reports`, `bans`, `timeouts`, `removals`, `spam`), `since` (inclusive) and `until` (exclusive) as RFC 3339 instants; `since` must precede `until`. Entries include `actor_username` for moderator actions; it is null for filed reports and automated spam blocks. Resolution entries include the resolution text.
 
@@ -566,11 +566,11 @@ Moderator notes live under `/api/v1/communities/{community_id}/members/{user_id}
 
 Refusals return 404. Additions and deletions are recorded in the community audit log with identifiers only, never note text.
 
-`RUSTCHAT_PRIVATE_DUPLICATE_LIMIT` (0?100, default 0/off) optionally limits repeated identical messages per sender across direct and group conversations during one minute, including changed edits. Accepted idempotent retries bypass the limit. Short-lived normalized text hashes are kept for detection; no private message content is copied to moderator audit logs. Set the same value on all replicas.
+`RUSTCHAT_PRIVATE_DUPLICATE_LIMIT` (0–100, default 0/off) optionally limits repeated identical messages per sender across direct and group conversations during one minute, including changed edits. Accepted idempotent retries bypass the limit. Short-lived normalized text hashes are kept for detection; no private message content is copied to moderator audit logs. Set the same value on all replicas.
 
 ## Community member search
 
-`GET /api/v1/communities/{community_id}/members/search` lists community members for current members. Optional parameters are `q` (case-insensitive literal username substring, up to 32 characters), `role_id`, `status` (`all` or `timed_out`), `limit` (1?100, default 50), and the paired `after_username` and `after_id` values returned in `next_cursor`. The response contains `members`, `next_cursor`, and `can_manage_members`. Each member has the standard user fields and `timed_out`; the latter is null for callers without `MANAGE_MEMBERS`. Filtering by timeout requires that permission. Membership and permissions are rechecked on each request. Results are ordered by username and ID; changing a username between requests can move a member across the cursor. The existing members endpoint remains available.
+`GET /api/v1/communities/{community_id}/members/search` lists community members for current members. Optional parameters are `q` (case-insensitive literal username substring, up to 32 characters), `role_id`, `status` (`all` or `timed_out`), `limit` (1–100, default 50), and the paired `after_username` and `after_id` values returned in `next_cursor`. The response contains `members`, `next_cursor`, and `can_manage_members`. Each member has the standard user fields and `timed_out`; the latter is null for callers without `MANAGE_MEMBERS`. Filtering by timeout requires that permission. Membership and permissions are rechecked on each request. Results are ordered by username and ID; changing a username between requests can move a member across the cursor. The existing members endpoint remains available.
 
 ## Unsent attachments
 

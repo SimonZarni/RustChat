@@ -276,7 +276,7 @@ Migration `0050_spam_edit_history.sql` adds short-lived hashes for accepted mess
 
 **Outgoing webhooks (0056):** `outgoing_webhooks` stores an encrypted endpoint, nonsecret host, selected events and a drop counter. `outgoing_webhook_deliveries` stores event identifiers, lease tokens, attempts and outcome; triggers enqueue events in the source transaction. Workers claim with `SKIP LOCKED`; pending records expire after seven days and completed records after 30 days. The 10,000-pending limit per integration is enforced while holding the integration row lock.
 
-Migrations 0058?0062 add moderation-history and webhook duplicate indexes; migration 0057 adds `private_spam_hashes`, containing sender, message ID, normalized-text SHA-256 hash and observation time for a one-minute private-conversation duplicate window. Expired rows are removed by bounded background cleanup. Hashes can be susceptible to guessing and should be treated as sensitive data; backups have separate retention.
+Migrations 0058–0062 add moderation-history and webhook duplicate indexes; migration 0057 adds `private_spam_hashes`, containing sender, message ID, normalized-text SHA-256 hash and observation time for a one-minute private-conversation duplicate window. Expired rows are removed by bounded background cleanup. Hashes can be susceptible to guessing and should be treated as sensitive data; backups have separate retention.
 
 Channel role overrides maintain a `revision` counter (migration 0066). Each successful write advances it; conditional writes compare it atomically to prevent concurrent edits from overwriting one another.
 
@@ -285,3 +285,5 @@ Migration 0067 adds `community_member_notes`: free-text moderator notes keyed by
 Migration 0068 adds `community_escalation_settings`, one optional row per community for opt-in timeout suggestions. Suggestions themselves are not stored; they are derived from the audit log, and a dismissal is an audit event.
 
 Migration 0069 adds `message_attachments.draft` and `thread_root_id` for unsent files that follow their owner between devices. For unsent rows `expires_at` is the upload deadline while pending and the retention deadline once ready; it has no meaning after a file is attached to a message.
+
+`community_join_attempts` (migration 0052) records recent successful joins for join protection (community and time only); rows older than the one-minute window are removed on later joins. `community_spam_edit_history` (migration 0050) holds SHA-256 fingerprints of recently edited channel messages for duplicate detection, removed by bounded cleanup after one minute.

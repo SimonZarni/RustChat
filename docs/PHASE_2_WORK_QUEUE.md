@@ -7,6 +7,9 @@ completed. Public deployment and manual checks are deferred; local services or
 mocked dependencies can be used. Desktop packaging and native integrations are
 also deferred.
 
+**Status (2026-12-08): every Phase 2 item below is done.** Bot accounts remain
+for Phase 3.
+
 ## Recommended order
 
 1. **Draft reliability and reply targets** — finish the recent draft work and
@@ -73,8 +76,8 @@ also deferred.
 - [x] Run the ignored attachment integration test against a local
   S3-compatible service.
 
-The PostgreSQL-backed backend workspace run passed 342 tests with one
-S3-dependent test ignored, and workspace Clippy passed with warnings denied.
+On 2026-12-08 the PostgreSQL-backed backend workspace run passed 353 tests with
+one S3-dependent test ignored (it passed separately), and CI passed on `main`.
 See [phase status](PHASE_STATUS.md) for the current evidence and limitations.
 
 ### Local integration and recovery

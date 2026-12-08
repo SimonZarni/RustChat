@@ -4,7 +4,7 @@ Production security headers and CSP ownership are described in [ADR 0017](adr/00
 
 ## 1. Purpose and status
 
-This document describes the intended high-level architecture and current implementation of RustChat. Phase 0 is complete. Phase 1 implementation includes identity, editable profiles and privacy-scoped presence, authenticated password change, account lifecycle, PostgreSQL-shared authentication rate limits, conversations, communities, channels and permissions, durable messaging, emoji reactions, read and delivery cursors, WebSocket delivery (shared across server instances) for messages, presence, typing, reactions, delivery cursors, and community-scoped member/channel invalidations, plus the initial web client and instance administration. Phase 2 is well under way: attachments backed by an optional S3-compatible adapter with content checks and optional ClamAV scanning, coordinated database/object-store snapshot scripts, friends and blocking, a persistent notification inbox with optional Web Push, LiveKit voice with call invitations and history, moderation tools, message search and a settings page. The S3 object round trip was validated against local Garage; production-provider recovery, a live LiveKit rehearsal and screen-reader review remain outstanding. Later sections distinguish implemented components from planned architecture; verify details against the code and API documentation.
+This document describes the intended high-level architecture and current implementation of RustChat. Phase 0 is complete. Phase 1 implementation includes identity, editable profiles and privacy-scoped presence, authenticated password change, account lifecycle, PostgreSQL-shared authentication rate limits, conversations, communities, channels and permissions, durable messaging, emoji reactions, read and delivery cursors, WebSocket delivery (shared across server instances) for messages, presence, typing, reactions, delivery cursors, and community-scoped member/channel invalidations, plus the initial web client and instance administration. Phase 2 is well under way: attachments backed by an optional S3-compatible adapter with content checks and optional ClamAV scanning, coordinated database/object-store snapshot scripts, friends and blocking, a persistent notification inbox with optional Web Push, LiveKit voice with call invitations and history, moderation tools, message search and a settings page. Object storage (Garage), ClamAV and LiveKit calls have been exercised locally; production-provider recovery, voice on real networks and a screen-reader review remain outstanding. Later sections distinguish implemented components from planned architecture; verify details against the code and API documentation.
 
 RustChat is a self-hostable real-time communication platform with a Rust backend and a shared React frontend for web and desktop.
 
@@ -23,7 +23,7 @@ RustChat is a self-hostable real-time communication platform with a Rust backend
 ```mermaid
 flowchart TB
     WEB[React Web Client]
-    DESKTOP[Tauri Desktop Client]
+    DESKTOP[Tauri Desktop Client · planned]
     PROXY[Caddy / HTTPS]
     API[RustChat Application]
     HTTP[HTTP API]
@@ -33,7 +33,7 @@ flowchart TB
     DB[(PostgreSQL)]
     CACHE[(Valkey · future)]
     STORE[(S3-compatible object storage)]
-    MEDIA[LiveKit · Phase 2]
+    MEDIA[LiveKit]
 
     WEB --> PROXY
     DESKTOP --> PROXY
@@ -45,9 +45,9 @@ flowchart TB
     APP -. future .-> CACHE
     APP --> STORE
     WORKER --> DB
-    WORKER --> CACHE
-    WEB -. Phase 2 .-> MEDIA
-    DESKTOP -. Phase 2 .-> MEDIA
+    WORKER -. future .-> CACHE
+    WEB -. voice .-> MEDIA
+    DESKTOP -. planned .-> MEDIA
 ```
 
 The RustChat application initially runs as a modular monolith. HTTP handling, WebSocket handling, application services and background workers may be separate runtime tasks or processes, but they share one codebase and domain model.
@@ -114,7 +114,7 @@ backend/
 └── tests/
 ```
 
-**Current state:** the workspace has `crates/domain`, `crates/application`, `crates/infrastructure` and `crates/http` (the HTTP part of `interfaces`), plus `apps/server` for bootstrap. WebSocket handling, the LiveKit webhook receiver and the Prometheus-format metrics endpoint live in the `http` crate. Identity, editable basic profiles and privacy-scoped presence, authenticated password change, conversations, communities, channels, roles and permissions, plain-text message persistence with same-conversation replies, member mentions and reactions, read and delivery cursors, and multi-instance WebSocket message, presence, typing, reaction and delivery-ack delivery are implemented, as are attachments, friends and blocking, notifications and Web Push, voice rooms and call invitations, moderation (reports, bans, timeouts, slow mode), the activity-ordered conversation list, message search and incoming webhooks ([ADR 0016](adr/0016-incoming-webhooks-and-webhook-authored-messages.md)). Fan-out across instances uses PostgreSQL (ADR 0014); a Valkey adapter is not implemented. Domain modules are flat files until there is enough code to justify the per-area directories shown above. `crates/websocket`, `protocol` and `shared` have not been created.
+**Current state:** the workspace has `crates/domain`, `crates/application`, `crates/infrastructure` and `crates/http` (the HTTP part of `interfaces`), plus `apps/server` for bootstrap. WebSocket handling, the LiveKit webhook receiver and the Prometheus-format metrics endpoint live in the `http` crate. Identity, editable basic profiles and privacy-scoped presence, authenticated password change, conversations, communities, channels, roles and permissions, message persistence with same-conversation replies, member mentions and reactions, read and delivery cursors, and multi-instance WebSocket message, presence, typing, reaction and delivery-ack delivery are implemented, as are attachments, friends and blocking, notifications and Web Push, voice rooms and call invitations, moderation (reports, bans, timeouts, slow mode), the activity-ordered conversation list, message search and incoming webhooks ([ADR 0016](adr/0016-incoming-webhooks-and-webhook-authored-messages.md)). Fan-out across instances uses PostgreSQL (ADR 0014); a Valkey adapter is not implemented. Domain modules are flat files until there is enough code to justify the per-area directories shown above. `crates/websocket`, `protocol` and `shared` have not been created.
 
 ### Dependency rules
 
