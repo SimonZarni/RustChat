@@ -6,8 +6,8 @@ use axum::{
     http::StatusCode,
 };
 use rustchat_application::ports::{
-    ModerationCategory, ModerationHistoryQuery, ModerationSubjectQuery, REPEAT_EVENT_MINIMUM,
-    ReportCursor,
+    EscalationSettings, EscalationSuggestions, ModerationCategory, ModerationHistoryQuery,
+    ModerationSubjectQuery, REPEAT_EVENT_MINIMUM, ReportCursor,
 };
 use rustchat_domain::identity::{CommunityId, UserId};
 use serde::Deserialize;
@@ -170,6 +170,62 @@ pub async fn repeat_offenders(
         "minimum_events": REPEAT_EVENT_MINIMUM,
         "next_cursor": page.next_cursor.map(ReportCursor::encode),
     })))
+}
+
+pub async fn get_escalation_settings(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(community): Path<String>,
+) -> Result<Json<EscalationSettings>, ApiError> {
+    Ok(Json(
+        state
+            .communities
+            .get_escalation_settings(auth.user.id, CommunityId::from_uuid(uuid(&community)?))
+            .await?,
+    ))
+}
+
+pub async fn set_escalation_settings(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(community): Path<String>,
+    ApiJson(settings): ApiJson<EscalationSettings>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .communities
+        .set_escalation_settings(
+            auth.user.id,
+            CommunityId::from_uuid(uuid(&community)?),
+            settings,
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn escalation_suggestions(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(community): Path<String>,
+) -> Result<Json<EscalationSuggestions>, ApiError> {
+    Ok(Json(
+        state
+            .communities
+            .escalation_suggestions(auth.user.id, CommunityId::from_uuid(uuid(&community)?))
+            .await?,
+    ))
+}
+
+pub async fn dismiss_escalation_suggestion(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path((community, member)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let (community, member) = community_and_member(&community, &member)?;
+    state
+        .communities
+        .dismiss_escalation_suggestion(auth.user.id, community, member)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

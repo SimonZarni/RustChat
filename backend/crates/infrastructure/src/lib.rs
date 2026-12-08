@@ -15,5 +15,5 @@ mod web_push_encryption;
 
 /// Embedded versioned migrations (`backend/migrations`). Keep this module
 /// source updated when adding migrations so the compile-time embed refreshes.
-/// Current schema includes 0065_draft_reply_target.sql.
+/// Current schema includes 0068_escalation_suggestions.sql.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");

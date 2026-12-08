@@ -402,6 +402,55 @@ impl CommunityService {
             .await
     }
 
+    pub async fn get_escalation_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<crate::ports::EscalationSettings, AppError> {
+        self.repo.get_escalation_settings(caller, community).await
+    }
+
+    pub async fn set_escalation_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        settings: crate::ports::EscalationSettings,
+    ) -> Result<(), AppError> {
+        if !(2..=100).contains(&settings.block_threshold)
+            || !(1..=720).contains(&settings.window_hours)
+            || !(1..=40_320).contains(&settings.timeout_minutes)
+        {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        self.repo
+            .set_escalation_settings(caller, community, settings)
+            .await
+    }
+
+    pub async fn escalation_suggestions(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<crate::ports::EscalationSuggestions, AppError> {
+        self.repo
+            .escalation_suggestions(caller, community, self.clock.now())
+            .await
+    }
+
+    pub async fn dismiss_escalation_suggestion(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+    ) -> Result<(), AppError> {
+        if caller == member {
+            return Err(AppError::NotFound);
+        }
+        self.repo
+            .dismiss_escalation_suggestion(caller, community, member, self.clock.now())
+            .await
+    }
+
     pub async fn list_member_notes(
         &self,
         caller: UserId,

@@ -281,3 +281,5 @@ Migrations 0058?0062 add moderation-history and webhook duplicate indexes; migra
 Channel role overrides maintain a `revision` counter (migration 0066). Each successful write advances it; conditional writes compare it atomically to prevent concurrent edits from overwriting one another.
 
 Migration 0067 adds `community_member_notes`: free-text moderator notes keyed by community and subject. They are removed with the community, on request by their author or the owner, and when the subject deletes their account. An author's account deletion keeps the note. Notes are sensitive personal data and backups have separate retention.
+
+Migration 0068 adds `community_escalation_settings`, one optional row per community for opt-in timeout suggestions. Suggestions themselves are not stored; they are derived from the audit log, and a dismissal is an audit event.

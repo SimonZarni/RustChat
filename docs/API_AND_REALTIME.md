@@ -552,6 +552,12 @@ History also accepts `category` (`all`, `reports`, `bans`, `timeouts`, `removals
 
 `GET /api/v1/communities/{community_id}/moderation/repeat-offenders` requires manage-members and lists members with at least three events in the last `days` (7, 30 or 90; default 30), most recent first, with `before` and `limit` (1-100, default 50). It returns `{members, minimum_events, next_cursor}`; each member has `id`, `username`, `status`, `open_reports`, `resolved_reports`, `reporters` (distinct people), `blocked_attempts`, `timeouts`, `bans`, `removals` and `last_event_at`. Events are reports, bans, timeouts, removals and spam-block records; blocked attempts of the same kind within a minute form one record and count once toward the threshold. Reversals are not counted. The caller and deleted accounts are never listed. Resolved reports are not necessarily upheld, so the counts are not a score.
 
+Timeout suggestions are opt-in and advisory; the server never applies one.
+
+- `GET`/`PUT /api/v1/communities/{community_id}/escalation-settings` require manage-community: `{enabled, block_threshold (2-100), window_hours (1-720), timeout_minutes (1-40320)}`. Defaults are off, 3, 24 and 60. Changes are audited.
+- `GET .../moderation/suggestions` requires manage-members and returns `{enabled, window_hours, timeout_minutes, members}`, at most 50, each with `id`, `username`, `block_records`, `blocked_attempts` and `last_blocked_at`. A member appears when their spam-block records in the window reach the threshold. Only members the caller may time out are listed, and not those already timed out. Blocks made before the last timeout or dismissal no longer count.
+- `POST .../moderation/suggestions/{user_id}/dismiss` returns 204; it records `escalation.dismissed` only when that suggestion is currently visible to the caller. Applying a suggestion uses the ordinary timeout endpoint.
+
 Moderator notes live under `/api/v1/communities/{community_id}/members/{user_id}/notes` and require manage-members. Nobody can read, write or delete notes about themselves.
 
 - `GET .../notes` returns `{notes: [{id, author_username, body, created_at, can_delete}], next_cursor}`, newest first, with `before` and `limit`.

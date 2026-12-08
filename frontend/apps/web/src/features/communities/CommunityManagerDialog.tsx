@@ -10,6 +10,7 @@ import { ReportsPanel } from './Reports'
 import { BansPanel } from './BansPanel'
 import { TimeoutsPanel } from './TimeoutsPanel'
 import { SpamControlsPanel } from './SpamControlsPanel'
+import { EscalationSettingsPanel } from './EscalationSettingsPanel'
 import { JoinControlsPanel } from './JoinControlsPanel'
 import { OutgoingWebhooksPanel } from './OutgoingWebhooksPanel'
 import { ModerationHistory } from './ModerationHistory'
@@ -104,6 +105,7 @@ export function CommunityManagerDialog({
       <BansPanel communityId={communityId} onError={onError} />
       <TimeoutsPanel communityId={communityId} onError={onError} />
       <SpamControlsPanel communityId={communityId} onError={onError} />
+      <EscalationSettingsPanel communityId={communityId} onError={onError} />
       <JoinControlsPanel communityId={communityId} onError={onError} />
       <RolesSection
         communityId={communityId} currentUserId={user.id} roles={roles} setRoles={setRoles} selectedMember={selectedMember} onSelectMember={setSelectedMember} channels={channels}

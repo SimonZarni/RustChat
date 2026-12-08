@@ -485,3 +485,193 @@ async fn repeat_offender_summary_counts_offences_in_the_period(pool: PgPool) {
         assert!(rejected.status.is_client_error(), "{query}");
     }
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn escalation_only_suggests_is_off_by_default_and_respects_hierarchy(pool: PgPool) {
+    let app = app(pool.clone(), Options::default());
+    id_of(&register(&app, "escowner").await.json);
+    let spammer = id_of(&register(&app, "escspammer").await.json);
+    let moderator = id_of(&register(&app, "escmod").await.json);
+    let senior = id_of(&register(&app, "escsenior").await.json);
+    let owner_cookie = sign_in_existing(&app, "escowner").await;
+    let mod_cookie = sign_in_existing(&app, "escmod").await;
+    let spammer_cookie = sign_in_existing(&app, "escspammer").await;
+    let created = call(
+        &app,
+        Method::POST,
+        "/api/v1/communities",
+        Some(json!({"name":"Escalation"})),
+        Some(&owner_cookie),
+    )
+    .await;
+    let community = Uuid::parse_str(created.json["community"]["id"].as_str().unwrap()).unwrap();
+    for user in [spammer, moderator, senior] {
+        sqlx::query(
+            "INSERT INTO community_members(community_id,user_id,joined_at) VALUES($1,$2,now())",
+        )
+        .bind(community)
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (name, position, user) in [("Senior", 1, senior), ("Mods", 2, moderator)] {
+        let role = Uuid::now_v7();
+        sqlx::query("INSERT INTO community_roles(id,community_id,name,permissions,position,is_default) VALUES($1,$2,$3,16,$4,false)")
+            .bind(role).bind(community).bind(name).bind(position).execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO community_member_roles(community_id,user_id,role_id) VALUES($1,$2,$3)",
+        )
+        .bind(community)
+        .bind(user)
+        .bind(role)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let block = |user: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES(gen_random_uuid(),$1,$2,'spam.message_blocked','{\"count\":5}',clock_timestamp())")
+                .bind(community).bind(user).execute(&pool).await.unwrap();
+        }
+    };
+    for user in [spammer, senior] {
+        for _ in 0..3 {
+            block(user).await;
+        }
+    }
+
+    let settings = format!("/api/v1/communities/{community}/escalation-settings");
+    let list = format!("/api/v1/communities/{community}/moderation/suggestions");
+    let off = call(&app, Method::GET, &list, None, Some(&owner_cookie)).await;
+    assert_eq!(off.status, StatusCode::OK, "{:?}", off.json);
+    assert_eq!(off.json["enabled"], false);
+    assert!(off.json["members"].as_array().unwrap().is_empty());
+
+    // Only community managers configure it; ordinary members see nothing.
+    let enable = json!({"enabled":true,"block_threshold":3,"window_hours":24,"timeout_minutes":60});
+    let refused = call(
+        &app,
+        Method::PUT,
+        &settings,
+        Some(enable.clone()),
+        Some(&mod_cookie),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    for cookie in [&mod_cookie, &spammer_cookie] {
+        let read = call(&app, Method::GET, &settings, None, Some(cookie)).await;
+        assert_eq!(read.status, StatusCode::NOT_FOUND);
+    }
+    let hidden = call(&app, Method::GET, &list, None, Some(&spammer_cookie)).await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    for (key, value) in [
+        ("block_threshold", 1),
+        ("window_hours", 721),
+        ("timeout_minutes", 0),
+    ] {
+        let mut invalid = enable.clone();
+        invalid[key] = json!(value);
+        let rejected = call(
+            &app,
+            Method::PUT,
+            &settings,
+            Some(invalid),
+            Some(&owner_cookie),
+        )
+        .await;
+        assert!(rejected.status.is_client_error(), "{key}");
+    }
+    let saved = call(
+        &app,
+        Method::PUT,
+        &settings,
+        Some(enable),
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::NO_CONTENT, "{:?}", saved.json);
+
+    let names = |value: &serde_json::Value| {
+        value["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["username"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let all = call(&app, Method::GET, &list, None, Some(&owner_cookie)).await;
+    assert_eq!(names(&all.json), ["escsenior", "escspammer"]);
+    assert_eq!(all.json["members"][1]["block_records"], 3);
+    assert_eq!(all.json["members"][1]["blocked_attempts"], 15);
+    // A moderator is only offered members they are allowed to time out.
+    let junior = call(&app, Method::GET, &list, None, Some(&mod_cookie)).await;
+    assert_eq!(names(&junior.json), ["escspammer"]);
+    // Suggesting never applies anything.
+    let timeouts: i64 = sqlx::query_scalar("SELECT count(*) FROM community_timeouts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(timeouts, 0);
+
+    // Dismissing someone you could not time out changes nothing.
+    let above = call(
+        &app,
+        Method::POST,
+        &format!("{list}/{senior}/dismiss"),
+        None,
+        Some(&mod_cookie),
+    )
+    .await;
+    assert_eq!(above.status, StatusCode::NO_CONTENT);
+    for _ in 0..2 {
+        let dismissed = call(
+            &app,
+            Method::POST,
+            &format!("{list}/{spammer}/dismiss"),
+            None,
+            Some(&mod_cookie),
+        )
+        .await;
+        assert_eq!(dismissed.status, StatusCode::NO_CONTENT);
+    }
+    let after = call(&app, Method::GET, &list, None, Some(&owner_cookie)).await;
+    assert_eq!(names(&after.json), ["escsenior"]);
+    let recorded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM community_audit_log WHERE event_type='escalation.dismissed'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(recorded, 1);
+
+    // New blocks after the dismissal count again, and a timeout settles them.
+    for _ in 0..3 {
+        block(spammer).await;
+    }
+    let again = call(&app, Method::GET, &list, None, Some(&mod_cookie)).await;
+    assert_eq!(names(&again.json), ["escspammer"]);
+    let applied = call(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/communities/{community}/timeouts/{spammer}"),
+        Some(json!({"duration_seconds":3600})),
+        Some(&mod_cookie),
+    )
+    .await;
+    assert_eq!(applied.status, StatusCode::NO_CONTENT, "{:?}", applied.json);
+    let settled = call(&app, Method::GET, &list, None, Some(&mod_cookie)).await;
+    assert!(names(&settled.json).is_empty());
+    let history = call(
+        &app,
+        Method::GET,
+        &format!(
+            "/api/v1/communities/{community}/members/{spammer}/moderation-history?category=timeouts"
+        ),
+        None,
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(history.json["entries"].as_array().unwrap().len(), 2);
+}

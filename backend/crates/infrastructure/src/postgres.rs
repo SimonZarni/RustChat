@@ -2771,6 +2771,42 @@ impl CommunityRepository for PgCommunityRepository {
         moderation::repeat_offenders(&self.pool, caller, community, now, since, before, limit).await
     }
 
+    async fn get_escalation_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<rustchat_application::ports::EscalationSettings, AppError> {
+        moderation::escalation_settings(&self.pool, caller, community).await
+    }
+
+    async fn set_escalation_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        settings: rustchat_application::ports::EscalationSettings,
+    ) -> Result<(), AppError> {
+        moderation::set_escalation_settings(&self.pool, caller, community, settings).await
+    }
+
+    async fn escalation_suggestions(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+    ) -> Result<rustchat_application::ports::EscalationSuggestions, AppError> {
+        moderation::escalation_suggestions(&self.pool, caller, community, now).await
+    }
+
+    async fn dismiss_escalation_suggestion(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+        now: OffsetDateTime,
+    ) -> Result<(), AppError> {
+        moderation::dismiss_suggestion(&self.pool, caller, community, member, now).await
+    }
+
     async fn list_member_notes(
         &self,
         caller: UserId,

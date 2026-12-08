@@ -669,6 +669,18 @@ pub fn router(state: AppState) -> Router {
             get(moderation::repeat_offenders),
         )
         .route(
+            "/communities/{community_id}/escalation-settings",
+            get(moderation::get_escalation_settings).put(moderation::set_escalation_settings),
+        )
+        .route(
+            "/communities/{community_id}/moderation/suggestions",
+            get(moderation::escalation_suggestions),
+        )
+        .route(
+            "/communities/{community_id}/moderation/suggestions/{user_id}/dismiss",
+            post(moderation::dismiss_escalation_suggestion),
+        )
+        .route(
             "/communities/{community_id}/moderation/members",
             get(moderation::search_members),
         )

@@ -3,6 +3,7 @@ import { MemberPicker } from './MemberPicker'
 import { MemberNotes } from './MemberNotes'
 import { MemberHistory } from './MemberHistory'
 import { RepeatOffenders } from './RepeatOffenders'
+import { EscalationSuggestions } from './EscalationSuggestions'
 import { statusSuffix, type Subject } from './moderationSubject'
 
 export function ModerationHistory({ communityId, currentUserId, onError }: { communityId: string; currentUserId: string; onError: (message: string) => void }) {
@@ -11,8 +12,10 @@ export function ModerationHistory({ communityId, currentUserId, onError }: { com
   const [reviewing, setReviewing] = useState(0)
   const heading = useRef<HTMLHeadingElement | null>(null)
   useEffect(() => { if (reviewing) heading.current?.focus() }, [reviewing])
+  const review = (member: Subject) => { setSelected(member); setReviewing((value) => value + 1) }
   return <section className="manager-section"><h3>Member moderation history</h3>
-    <RepeatOffenders communityId={communityId} onError={onError} onSelect={(member) => { setSelected(member); setReviewing((value) => value + 1) }} />
+    <EscalationSuggestions communityId={communityId} onError={onError} onSelect={review} />
+    <RepeatOffenders communityId={communityId} onError={onError} onSelect={review} />
     <MemberPicker<Subject> communityId={communityId} searchPath={`/api/v1/communities/${communityId}/moderation/members`} label="Find member for moderation history" selected={selected} onSelect={setSelected} describe={statusSuffix} />
     {selected && <div className="moderation-record" key={selected.id}>
       <h4 ref={heading} tabIndex={-1}>Record for {selected.username}</h4>

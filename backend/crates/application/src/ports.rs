@@ -1357,6 +1357,35 @@ pub trait CommunityRepository: Send + Sync {
         before: Option<ReportCursor>,
         limit: usize,
     ) -> Result<RepeatOffenderPage, AppError>;
+    /// Requires manage-community. A community that never saved settings has the defaults.
+    async fn get_escalation_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+    ) -> Result<EscalationSettings, AppError>;
+    /// Requires manage-community and records an audit event.
+    async fn set_escalation_settings(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        settings: EscalationSettings,
+    ) -> Result<(), AppError>;
+    /// Members the caller is allowed to time out who crossed the spam-block
+    /// threshold. Requires manage-members; nothing is applied.
+    async fn escalation_suggestions(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+    ) -> Result<EscalationSuggestions, AppError>;
+    /// Clears a current suggestion until new blocks accumulate. Repeating it is harmless.
+    async fn dismiss_escalation_suggestion(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        member: UserId,
+        now: OffsetDateTime,
+    ) -> Result<(), AppError>;
     /// Notes about `subject`, newest first. Requires manage-members and is never
     /// available to the subject.
     async fn list_member_notes(
@@ -1750,6 +1779,49 @@ pub struct RepeatOffender {
 pub struct RepeatOffenderPage {
     pub members: Vec<RepeatOffender>,
     pub next_cursor: Option<ReportCursor>,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EscalationSettings {
+    pub enabled: bool,
+    /// Spam-block records within the window that raise a suggestion.
+    pub block_threshold: i32,
+    pub window_hours: i32,
+    /// The timeout length offered to the moderator.
+    pub timeout_minutes: i32,
+}
+impl Default for EscalationSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            block_threshold: 3,
+            window_hours: 24,
+            timeout_minutes: 60,
+        }
+    }
+}
+#[derive(serde::Serialize)]
+pub struct EscalationSuggestion {
+    pub id: uuid::Uuid,
+    pub username: String,
+    pub block_records: i64,
+    pub blocked_attempts: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_blocked_at: OffsetDateTime,
+}
+#[derive(serde::Serialize)]
+pub struct EscalationSuggestions {
+    #[serde(flatten)]
+    pub settings: EscalationSettingsSummary,
+    pub members: Vec<EscalationSuggestion>,
+}
+/// The settings a moderator needs to read a suggestion.
+#[derive(serde::Serialize)]
+pub struct EscalationSettingsSummary {
+    pub enabled: bool,
+    pub window_hours: i32,
+    pub timeout_minutes: i32,
 }
 
 #[derive(serde::Serialize)]

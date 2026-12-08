@@ -3,6 +3,7 @@
 use rustchat_application::{
     error::AppError,
     ports::{
+        EscalationSettings, EscalationSettingsSummary, EscalationSuggestion, EscalationSuggestions,
         MemberNote, MemberNotePage, ModerationCategory, ModerationHistoryEntry,
         ModerationHistoryPage, ModerationHistoryQuery, ModerationSubject, ModerationSubjectPage,
         ModerationSubjectQuery, REPEAT_EVENT_MINIMUM, RepeatOffender, RepeatOffenderPage,
@@ -52,7 +53,11 @@ fn category_events(category: ModerationCategory) -> Vec<&'static str> {
     match category {
         ModerationCategory::Reports => vec!["report.created", "report.resolved"],
         ModerationCategory::Bans => vec!["member.banned", "member.unbanned"],
-        ModerationCategory::Timeouts => vec!["member.timed_out", "member.timeout_cleared"],
+        ModerationCategory::Timeouts => vec![
+            "member.timed_out",
+            "member.timeout_cleared",
+            "escalation.dismissed",
+        ],
         ModerationCategory::Removals => vec!["member.removed"],
         ModerationCategory::Spam => vec!["spam.message_blocked"],
     }
@@ -68,7 +73,7 @@ pub(crate) async fn history(
     require_moderator(pool, caller, community).await?;
     let events = query.category.map(category_events);
     let rows = sqlx::query("WITH history AS (\
-          SELECT a.id,a.created_at,a.event_type,CASE WHEN a.event_type='spam.message_blocked' THEN jsonb_build_object('reason',a.details->>'reason','count',a.details->'count') ELSE a.details END AS details,CASE WHEN a.event_type='spam.message_blocked' THEN NULL ELSE a.actor_id END AS actor_id FROM community_audit_log a WHERE a.community_id=$1 AND community_has_permission($2,a.community_id,16) AND ((a.event_type IN ('member.banned','member.unbanned','member.timed_out','member.timeout_cleared') AND a.details->>'user_id'=$3::uuid::text) OR (a.event_type='member.removed' AND a.details->>'removed_user_id'=$3::uuid::text) OR (a.event_type='spam.message_blocked' AND a.actor_id=$3)) \
+          SELECT a.id,a.created_at,a.event_type,CASE WHEN a.event_type='spam.message_blocked' THEN jsonb_build_object('reason',a.details->>'reason','count',a.details->'count') ELSE a.details END AS details,CASE WHEN a.event_type='spam.message_blocked' THEN NULL ELSE a.actor_id END AS actor_id FROM community_audit_log a WHERE a.community_id=$1 AND community_has_permission($2,a.community_id,16) AND ((a.event_type IN ('member.banned','member.unbanned','member.timed_out','member.timeout_cleared','escalation.dismissed') AND a.details->>'user_id'=$3::uuid::text) OR (a.event_type='member.removed' AND a.details->>'removed_user_id'=$3::uuid::text) OR (a.event_type='spam.message_blocked' AND a.actor_id=$3)) \
           UNION ALL SELECT r.id,r.created_at,'report.created'::text,jsonb_build_object('report_id',r.id,'target_kind',r.target_kind,'resolved',r.resolved_at IS NOT NULL),NULL::uuid FROM community_reports r LEFT JOIN messages m ON m.id=r.target_message_id WHERE r.community_id=$1 AND community_has_permission($2,r.community_id,16) AND (r.target_user_id=$3 OR m.sender_id=$3) \
           UNION ALL SELECT a.id,a.created_at,a.event_type,jsonb_build_object('report_id',r.id,'resolution',r.resolution),a.actor_id FROM community_audit_log a JOIN community_reports r ON r.community_id=a.community_id AND a.details->>'report_id'=r.id::text LEFT JOIN messages m ON m.id=r.target_message_id WHERE a.community_id=$1 AND community_has_permission($2,a.community_id,16) AND a.event_type='report.resolved' AND (r.target_user_id=$3 OR m.sender_id=$3)) \
           SELECT h.id,h.created_at,h.event_type,h.details,u.username AS actor_username FROM history h LEFT JOIN users u ON u.id=h.actor_id \
@@ -242,6 +247,188 @@ pub(crate) async fn repeat_offenders(
         members,
         next_cursor,
     })
+}
+
+/// Missing settings read as the defaults, so suggestions stay off until saved.
+async fn stored_settings<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    community: CommunityId,
+) -> Result<EscalationSettings, AppError> {
+    let row = sqlx::query("SELECT enabled,block_threshold,window_hours,timeout_minutes FROM community_escalation_settings WHERE community_id=$1")
+        .bind(community.as_uuid())
+        .fetch_optional(executor)
+        .await
+        .map_err(db_error)?;
+    let Some(row) = row else {
+        return Ok(EscalationSettings::default());
+    };
+    Ok(EscalationSettings {
+        enabled: row.try_get("enabled").map_err(db_error)?,
+        block_threshold: row.try_get("block_threshold").map_err(db_error)?,
+        window_hours: row.try_get("window_hours").map_err(db_error)?,
+        timeout_minutes: row.try_get("timeout_minutes").map_err(db_error)?,
+    })
+}
+
+/// Manage-community (2), matching the other spam settings.
+async fn require_manager<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    caller: UserId,
+    community: CommunityId,
+) -> Result<(), AppError> {
+    let permitted: bool = sqlx::query_scalar("SELECT community_has_permission($1,$2,2)")
+        .bind(caller.as_uuid())
+        .bind(community.as_uuid())
+        .fetch_one(executor)
+        .await
+        .map_err(db_error)?;
+    permitted.then_some(()).ok_or(AppError::NotFound)
+}
+
+pub(crate) async fn escalation_settings(
+    pool: &PgPool,
+    caller: UserId,
+    community: CommunityId,
+) -> Result<EscalationSettings, AppError> {
+    require_manager(pool, caller, community).await?;
+    stored_settings(pool, community).await
+}
+
+pub(crate) async fn set_escalation_settings(
+    pool: &PgPool,
+    caller: UserId,
+    community: CommunityId,
+    settings: EscalationSettings,
+) -> Result<(), AppError> {
+    let mut tx = pool.begin().await.map_err(db_error)?;
+    require_manager(&mut *tx, caller, community).await?;
+    sqlx::query("INSERT INTO community_escalation_settings(community_id,enabled,block_threshold,window_hours,timeout_minutes) VALUES($1,$2,$3,$4,$5) ON CONFLICT(community_id) DO UPDATE SET enabled=EXCLUDED.enabled,block_threshold=EXCLUDED.block_threshold,window_hours=EXCLUDED.window_hours,timeout_minutes=EXCLUDED.timeout_minutes")
+        .bind(community.as_uuid())
+        .bind(settings.enabled)
+        .bind(settings.block_threshold)
+        .bind(settings.window_hours)
+        .bind(settings.timeout_minutes)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'escalation.settings_updated',$4,now())")
+        .bind(Uuid::now_v7())
+        .bind(community.as_uuid())
+        .bind(caller.as_uuid())
+        .bind(serde_json::json!(settings))
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)
+}
+
+/// Suggestions for members the caller could time out (the same hierarchy rule as
+/// `set_timeout`). Blocks before the member's last timeout or dismissal are spent.
+async fn suggestions<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    caller: UserId,
+    community: CommunityId,
+    now: OffsetDateTime,
+    settings: EscalationSettings,
+    only: Option<UserId>,
+) -> Result<Vec<EscalationSuggestion>, AppError> {
+    let since = now - time::Duration::hours(i64::from(settings.window_hours));
+    let rows = sqlx::query(
+        "SELECT u.id,u.username,count(*) AS block_records,\
+         sum(COALESCE((a.details->>'count')::bigint,1))::bigint AS blocked_attempts,\
+         max(a.created_at) AS last_blocked_at \
+         FROM community_audit_log a \
+         JOIN communities c ON c.id=a.community_id \
+         JOIN community_members m ON m.community_id=a.community_id AND m.user_id=a.actor_id \
+         JOIN users u ON u.id=a.actor_id \
+         WHERE a.community_id=$1 AND a.event_type='spam.message_blocked' AND a.created_at>=$2 \
+         AND ($5::uuid IS NULL OR u.id=$5) AND u.id<>$3 AND u.id<>c.owner_id \
+         AND community_has_permission($3,$1,16) \
+         AND ($3=c.owner_id OR \
+           COALESCE((SELECT min(r.position) FROM community_member_roles mr JOIN community_roles r ON r.id=mr.role_id WHERE mr.community_id=$1 AND mr.user_id=$3 AND NOT r.is_default),2147483647) \
+           < COALESCE((SELECT min(r.position) FROM community_member_roles mr JOIN community_roles r ON r.id=mr.role_id WHERE mr.community_id=$1 AND mr.user_id=u.id AND NOT r.is_default),2147483647)) \
+         AND NOT EXISTS (SELECT 1 FROM community_timeouts t WHERE t.community_id=$1 AND t.user_id=u.id AND t.expires_at>$4) \
+         AND a.created_at > COALESCE((SELECT max(x.created_at) FROM community_audit_log x WHERE x.community_id=$1 AND x.details->>'user_id'=u.id::text AND x.event_type IN ('member.timed_out','escalation.dismissed')),'-infinity'::timestamptz) \
+         GROUP BY u.id,u.username HAVING count(*)>=$6 \
+         ORDER BY max(a.created_at) DESC,u.id DESC LIMIT 50",
+    )
+    .bind(community.as_uuid())
+    .bind(since)
+    .bind(caller.as_uuid())
+    .bind(now)
+    .bind(only.map(|id| id.as_uuid()))
+    .bind(i64::from(settings.block_threshold))
+    .fetch_all(executor)
+    .await
+    .map_err(db_error)?;
+    rows.iter()
+        .map(|r| {
+            Ok(EscalationSuggestion {
+                id: r.try_get("id").map_err(db_error)?,
+                username: r.try_get("username").map_err(db_error)?,
+                block_records: r.try_get("block_records").map_err(db_error)?,
+                blocked_attempts: r.try_get("blocked_attempts").map_err(db_error)?,
+                last_blocked_at: r.try_get("last_blocked_at").map_err(db_error)?,
+            })
+        })
+        .collect()
+}
+
+pub(crate) async fn escalation_suggestions(
+    pool: &PgPool,
+    caller: UserId,
+    community: CommunityId,
+    now: OffsetDateTime,
+) -> Result<EscalationSuggestions, AppError> {
+    require_moderator(pool, caller, community).await?;
+    let settings = stored_settings(pool, community).await?;
+    let members = if settings.enabled {
+        suggestions(pool, caller, community, now, settings, None).await?
+    } else {
+        Vec::new()
+    };
+    Ok(EscalationSuggestions {
+        settings: EscalationSettingsSummary {
+            enabled: settings.enabled,
+            window_hours: settings.window_hours,
+            timeout_minutes: settings.timeout_minutes,
+        },
+        members,
+    })
+}
+
+pub(crate) async fn dismiss_suggestion(
+    pool: &PgPool,
+    caller: UserId,
+    community: CommunityId,
+    member: UserId,
+    now: OffsetDateTime,
+) -> Result<(), AppError> {
+    let mut tx = pool.begin().await.map_err(db_error)?;
+    // Serializes two moderators dismissing the same suggestion.
+    sqlx::query("SELECT 1 FROM communities WHERE id=$1 FOR UPDATE")
+        .bind(community.as_uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_error)?
+        .ok_or(AppError::NotFound)?;
+    require_moderator(&mut *tx, caller, community).await?;
+    let settings = stored_settings(&mut *tx, community).await?;
+    let current = settings.enabled
+        && !suggestions(&mut *tx, caller, community, now, settings, Some(member))
+            .await?
+            .is_empty();
+    if current {
+        sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES($1,$2,$3,'escalation.dismissed',jsonb_build_object('user_id',$4::uuid),clock_timestamp())")
+            .bind(Uuid::now_v7())
+            .bind(community.as_uuid())
+            .bind(caller.as_uuid())
+            .bind(member.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+    }
+    tx.commit().await.map_err(db_error)
 }
 
 pub(crate) async fn list_notes(

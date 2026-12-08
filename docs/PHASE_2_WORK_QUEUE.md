@@ -61,8 +61,8 @@ also deferred.
 - [x] Add permission-controlled moderator notes on members.
 - [x] Improve member and moderation-history search.
 - [x] Provide clearer summaries of repeat offenders and blocked attempts.
-- [ ] Add configurable escalation after repeated violations, including
-  authorization, safe defaults, feedback and audit records.
+- [x] Add configurable escalation after repeated violations, including
+  authorization, safe defaults, feedback and audit records. Delivered as suggestions only, triggered by spam blocks and off by default; no automatic enforcement.
 
 ### Automated regression
 

@@ -936,5 +936,8 @@ button.sidebar-search:hover { background: var(--subtle); }
 .moderation-record ol, .moderation-record ul { display: grid; gap: 8px; margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
 .moderation-record p { margin: 0; }
 .moderation-note-body { white-space: pre-wrap; }
+/* A checkbox row inside a stacked form, which otherwise stretches every input. */
+.stack-form label.inline-check { display: flex; align-items: center; gap: 8px; }
+.stack-form label.inline-check input { width: 18px; height: 18px; flex: none; padding: 0; }
 .override-permissions { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .override-permissions label { display: grid; gap: 4px; }

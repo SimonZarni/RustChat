@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { api, errorMessage } from '../../lib/api'
 
 type Entry = { id: string; event_type: string; created_at: string; details: Record<string, unknown>; actor_username?: string | null }
-const labels: Record<string, string> = { 'report.created': 'Report filed', 'report.resolved': 'Report resolved', 'member.banned': 'Member banned', 'member.unbanned': 'Ban removed', 'member.timed_out': 'Timeout applied', 'member.timeout_cleared': 'Timeout removed', 'member.removed': 'Member removed', 'spam.message_blocked': 'Message blocked by spam controls' }
+const labels: Record<string, string> = { 'report.created': 'Report filed', 'report.resolved': 'Report resolved', 'member.banned': 'Member banned', 'member.unbanned': 'Ban removed', 'member.timed_out': 'Timeout applied', 'member.timeout_cleared': 'Timeout removed', 'member.removed': 'Member removed', 'escalation.dismissed': 'Timeout suggestion dismissed', 'spam.message_blocked': 'Message blocked by spam controls' }
 
 /** The start of a local calendar day, optionally shifted, as an RFC 3339 instant. */
 function dayStart(day: string, addDays = 0): string {

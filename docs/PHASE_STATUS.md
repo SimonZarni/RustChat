@@ -51,6 +51,9 @@ The PRD's core communication exit criterion is implemented. Backend API/WebSocke
 
 ## Phase 2 progress
 
+- Timeout suggestions: a community can opt in to have moderators offered a timeout after repeated spam blocks. Off by default; nothing is applied without a moderator confirming, and only members the moderator may time out are listed. There is no automatic enforcement and no notification that a suggestion is waiting.
+- Timeout suggestion checks on 2026-12-08: the backend workspace run passed 350 tests with 1 S3-dependent test ignored; formatting and Clippy with warnings denied passed. All 286 frontend and 32 mocked Playwright tests passed, as did type checking and the production build; oxlint kept 20 existing warnings. A local browser check ran the flow from real spam blocks to an applied timeout, with no axe violations in the new sections at 1280px light and 320px dark.
+
 - Repeat-problem summary: moderators can list members with at least three reports, spam-block records, timeouts, bans or removals in the last 7, 30 or 90 days and open their record. It shows counts, not a score, and never lists the caller. Automatic escalation is not built.
 - Repeat-problem summary checks on 2026-12-08: the backend workspace run passed 349 tests with 1 S3-dependent test ignored; formatting and Clippy with warnings denied passed. All 282 frontend and 32 mocked Playwright tests passed, as did type checking and the production build; oxlint kept 20 existing warnings. A local browser check against the real server passed at 1280px light and 320px dark with no axe violations in the section. The query has not been measured on a large community.
 

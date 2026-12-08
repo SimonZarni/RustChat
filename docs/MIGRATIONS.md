@@ -43,3 +43,5 @@ Migration `0057_moderation_history.sql` adds short-lived private duplicate-hash 
 Migration `0066_channel_override_revision.sql` adds a non-negative revision to existing channel overrides. Apply it before starting the updated backend. Older clients can still write without a precondition; newer web clients require the updated backend.
 
 Migration `0067_member_notes.sql` adds the `community_member_notes` table. Apply it before starting the updated backend. The updated web client needs the updated backend for notes and the moderation member search.
+
+Migration `0068_escalation_suggestions.sql` adds the `community_escalation_settings` table. Apply it before starting the updated backend. No community has suggestions enabled after migrating.
