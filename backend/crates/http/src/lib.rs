@@ -665,6 +665,10 @@ pub fn router(state: AppState) -> Router {
             get(moderation::history),
         )
         .route(
+            "/communities/{community_id}/moderation/repeat-offenders",
+            get(moderation::repeat_offenders),
+        )
+        .route(
             "/communities/{community_id}/moderation/members",
             get(moderation::search_members),
         )

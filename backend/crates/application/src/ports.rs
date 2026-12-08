@@ -1345,6 +1345,18 @@ pub trait CommunityRepository: Send + Sync {
         now: OffsetDateTime,
         query: ModerationSubjectQuery,
     ) -> Result<ModerationSubjectPage, AppError>;
+    /// Members with at least [`REPEAT_EVENT_MINIMUM`] moderation events since
+    /// `since`, most recent activity first. Requires manage-members and never
+    /// includes the caller.
+    async fn repeat_offenders(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+        since: OffsetDateTime,
+        before: Option<ReportCursor>,
+        limit: usize,
+    ) -> Result<RepeatOffenderPage, AppError>;
     /// Notes about `subject`, newest first. Requires manage-members and is never
     /// available to the subject.
     async fn list_member_notes(
@@ -1713,6 +1725,33 @@ pub struct ModerationSubjectPage {
     pub members: Vec<ModerationSubject>,
     pub next_cursor: Option<(String, uuid::Uuid)>,
 }
+/// Events needed in the period before a member is listed. A burst of blocked
+/// messages within a minute is stored, and counted, as one event.
+pub const REPEAT_EVENT_MINIMUM: i64 = 3;
+
+/// Plain counts for a moderator to judge; deliberately not a score.
+#[derive(serde::Serialize)]
+pub struct RepeatOffender {
+    pub id: uuid::Uuid,
+    pub username: String,
+    /// `member`, `banned` or `former`.
+    pub status: String,
+    pub open_reports: i64,
+    pub resolved_reports: i64,
+    /// Distinct people behind those reports.
+    pub reporters: i64,
+    pub blocked_attempts: i64,
+    pub timeouts: i64,
+    pub bans: i64,
+    pub removals: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_event_at: OffsetDateTime,
+}
+pub struct RepeatOffenderPage {
+    pub members: Vec<RepeatOffender>,
+    pub next_cursor: Option<ReportCursor>,
+}
+
 #[derive(serde::Serialize)]
 pub struct MemberNote {
     pub id: uuid::Uuid,

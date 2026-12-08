@@ -378,6 +378,30 @@ impl CommunityService {
             .await
     }
 
+    pub async fn repeat_offenders(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        days: i64,
+        before: Option<crate::ports::ReportCursor>,
+        limit: usize,
+    ) -> Result<crate::ports::RepeatOffenderPage, AppError> {
+        if ![7, 30, 90].contains(&days) || !(1..=100).contains(&limit) {
+            return Err(AppError::InvalidConversationRequest);
+        }
+        let now = self.clock.now();
+        self.repo
+            .repeat_offenders(
+                caller,
+                community,
+                now,
+                now - Duration::days(days),
+                before,
+                limit,
+            )
+            .await
+    }
+
     pub async fn list_member_notes(
         &self,
         caller: UserId,

@@ -6,7 +6,8 @@ use axum::{
     http::StatusCode,
 };
 use rustchat_application::ports::{
-    ModerationCategory, ModerationHistoryQuery, ModerationSubjectQuery, ReportCursor,
+    ModerationCategory, ModerationHistoryQuery, ModerationSubjectQuery, REPEAT_EVENT_MINIMUM,
+    ReportCursor,
 };
 use rustchat_domain::identity::{CommunityId, UserId};
 use serde::Deserialize;
@@ -134,6 +135,40 @@ pub async fn search_members(
     Ok(Json(serde_json::json!({
         "members": page.members,
         "next_cursor": page.next_cursor.map(|(username, id)| serde_json::json!({"username": username, "id": id})),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct SummaryParams {
+    days: Option<i64>,
+    before: Option<String>,
+    limit: Option<usize>,
+}
+
+pub async fn repeat_offenders(
+    State(state): State<AppState>,
+    AuthUser(auth): AuthUser,
+    Path(community): Path<String>,
+    Query(params): Query<SummaryParams>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let days = params.days.unwrap_or(30);
+    if ![7, 30, 90].contains(&days) {
+        return Err(bad_request());
+    }
+    let page = state
+        .communities
+        .repeat_offenders(
+            auth.user.id,
+            CommunityId::from_uuid(uuid(&community)?),
+            days,
+            cursor(params.before.as_deref())?,
+            page_size(params.limit)?,
+        )
+        .await?;
+    Ok(Json(serde_json::json!({
+        "members": page.members,
+        "minimum_events": REPEAT_EVENT_MINIMUM,
+        "next_cursor": page.next_cursor.map(ReportCursor::encode),
     })))
 }
 

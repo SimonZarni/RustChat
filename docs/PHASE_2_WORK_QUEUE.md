@@ -60,7 +60,7 @@ also deferred.
 
 - [x] Add permission-controlled moderator notes on members.
 - [x] Improve member and moderation-history search.
-- [ ] Provide clearer summaries of repeat offenders and blocked attempts.
+- [x] Provide clearer summaries of repeat offenders and blocked attempts.
 - [ ] Add configurable escalation after repeated violations, including
   authorization, safe defaults, feedback and audit records.
 

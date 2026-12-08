@@ -5,7 +5,8 @@ use rustchat_application::{
     ports::{
         MemberNote, MemberNotePage, ModerationCategory, ModerationHistoryEntry,
         ModerationHistoryPage, ModerationHistoryQuery, ModerationSubject, ModerationSubjectPage,
-        ModerationSubjectQuery, ReportCursor,
+        ModerationSubjectQuery, REPEAT_EVENT_MINIMUM, RepeatOffender, RepeatOffenderPage,
+        ReportCursor,
     },
 };
 use rustchat_domain::identity::{CommunityId, UserId};
@@ -157,6 +158,87 @@ pub(crate) async fn search_subjects(
         .filter(|_| has_more)
         .map(|m| (m.username.clone(), m.id));
     Ok(ModerationSubjectPage {
+        members,
+        next_cursor,
+    })
+}
+
+pub(crate) async fn repeat_offenders(
+    pool: &PgPool,
+    caller: UserId,
+    community: CommunityId,
+    now: OffsetDateTime,
+    since: OffsetDateTime,
+    before: Option<ReportCursor>,
+    limit: usize,
+) -> Result<RepeatOffenderPage, AppError> {
+    require_moderator(pool, caller, community).await?;
+    // Reversals (unban, timeout cleared) and resolutions are not offences.
+    let rows = sqlx::query(
+        "WITH events(subject,kind,at,attempts,reporter) AS (\
+         SELECT COALESCE(r.target_user_id,m.sender_id), CASE WHEN r.resolved_at IS NULL THEN 'open' ELSE 'resolved' END, r.created_at, 0::bigint, r.reporter_id \
+         FROM community_reports r LEFT JOIN messages m ON m.id=r.target_message_id WHERE r.community_id=$1 AND r.created_at>=$2 \
+         UNION ALL SELECT actor_id, 'spam', created_at, COALESCE((details->>'count')::bigint,1), NULL::uuid \
+         FROM community_audit_log WHERE community_id=$1 AND created_at>=$2 AND event_type='spam.message_blocked' \
+         UNION ALL SELECT (details->>'user_id')::uuid, CASE event_type WHEN 'member.banned' THEN 'ban' ELSE 'timeout' END, created_at, 0::bigint, NULL::uuid \
+         FROM community_audit_log WHERE community_id=$1 AND created_at>=$2 AND event_type IN ('member.banned','member.timed_out') \
+         UNION ALL SELECT (details->>'removed_user_id')::uuid, 'removal', created_at, 0::bigint, NULL::uuid \
+         FROM community_audit_log WHERE community_id=$1 AND created_at>=$2 AND event_type='member.removed') \
+         SELECT u.id, u.username, CASE \
+         WHEN EXISTS (SELECT 1 FROM community_members cm WHERE cm.community_id=$1 AND cm.user_id=u.id) THEN 'member' \
+         WHEN EXISTS (SELECT 1 FROM community_bans b WHERE b.community_id=$1 AND b.user_id=u.id AND (b.expires_at IS NULL OR b.expires_at>$3)) THEN 'banned' \
+         ELSE 'former' END AS status, \
+         count(*) FILTER (WHERE e.kind='open') AS open_reports, \
+         count(*) FILTER (WHERE e.kind='resolved') AS resolved_reports, \
+         count(DISTINCT e.reporter) AS reporters, \
+         COALESCE(sum(e.attempts),0)::bigint AS blocked_attempts, \
+         count(*) FILTER (WHERE e.kind='timeout') AS timeouts, \
+         count(*) FILTER (WHERE e.kind='ban') AS bans, \
+         count(*) FILTER (WHERE e.kind='removal') AS removals, \
+         max(e.at) AS last_event_at \
+         FROM events e JOIN users u ON u.id=e.subject \
+         WHERE u.id<>$4 AND u.deleted_at IS NULL AND community_has_permission($4,$1,16) \
+         GROUP BY u.id, u.username \
+         HAVING count(*)>=$5 AND ($6::timestamptz IS NULL OR (max(e.at),u.id)<($6,$7)) \
+         ORDER BY max(e.at) DESC, u.id DESC LIMIT $8",
+    )
+    .bind(community.as_uuid())
+    .bind(since)
+    .bind(now)
+    .bind(caller.as_uuid())
+    .bind(REPEAT_EVENT_MINIMUM)
+    .bind(before.map(|c| c.created_at))
+    .bind(before.map(|c| c.id))
+    .bind(i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX))
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)?;
+    let has_more = rows.len() > limit;
+    let members = rows
+        .iter()
+        .take(limit)
+        .map(|r| {
+            let count = |column: &str| r.try_get::<i64, _>(column).map_err(db_error);
+            Ok(RepeatOffender {
+                id: r.try_get("id").map_err(db_error)?,
+                username: r.try_get("username").map_err(db_error)?,
+                status: r.try_get("status").map_err(db_error)?,
+                open_reports: count("open_reports")?,
+                resolved_reports: count("resolved_reports")?,
+                reporters: count("reporters")?,
+                blocked_attempts: count("blocked_attempts")?,
+                timeouts: count("timeouts")?,
+                bans: count("bans")?,
+                removals: count("removals")?,
+                last_event_at: r.try_get("last_event_at").map_err(db_error)?,
+            })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let next_cursor = members.last().filter(|_| has_more).map(|m| ReportCursor {
+        created_at: m.last_event_at,
+        id: m.id,
+    });
+    Ok(RepeatOffenderPage {
         members,
         next_cursor,
     })

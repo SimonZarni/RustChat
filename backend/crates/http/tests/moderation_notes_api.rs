@@ -356,3 +356,132 @@ async fn former_members_stay_findable_and_history_filters_apply(pool: PgPool) {
         assert!(page.status.is_client_error(), "{query}");
     }
 }
+
+#[sqlx::test(migrator = "MIGRATOR")]
+async fn repeat_offender_summary_counts_offences_in_the_period(pool: PgPool) {
+    let app = app(pool.clone(), Options::default());
+    let owner = id_of(&register(&app, "sumowner").await.json);
+    let noisy = id_of(&register(&app, "sumnoisy").await.json);
+    let reported = id_of(&register(&app, "sumreported").await.json);
+    let quiet = id_of(&register(&app, "sumquiet").await.json);
+    let owner_cookie = sign_in_existing(&app, "sumowner").await;
+    let quiet_cookie = sign_in_existing(&app, "sumquiet").await;
+    let created = call(
+        &app,
+        Method::POST,
+        "/api/v1/communities",
+        Some(json!({"name":"Summary"})),
+        Some(&owner_cookie),
+    )
+    .await;
+    let community = Uuid::parse_str(created.json["community"]["id"].as_str().unwrap()).unwrap();
+    for user in [noisy, quiet] {
+        sqlx::query(
+            "INSERT INTO community_members(community_id,user_id,joined_at) VALUES($1,$2,now())",
+        )
+        .bind(community)
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let audit = |event: &'static str, key: &'static str, subject: Uuid, actor: Uuid, age: i32| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("INSERT INTO community_audit_log(id,community_id,actor_id,event_type,details,created_at) VALUES(gen_random_uuid(),$1,$2,$3,jsonb_build_object($4::text,$5::uuid,'count',4),now()-make_interval(days=>$6))")
+                .bind(community).bind(actor).bind(event).bind(key).bind(subject).bind(age)
+                .execute(&pool).await.unwrap();
+        }
+    };
+    // Two block windows of four attempts and a timeout; the reversal is not an offence.
+    audit("spam.message_blocked", "unused", noisy, noisy, 1).await;
+    audit("spam.message_blocked", "unused", noisy, noisy, 2).await;
+    audit("member.timed_out", "user_id", noisy, owner, 3).await;
+    audit("member.timeout_cleared", "user_id", noisy, owner, 0).await;
+    // Only two events recently; a third is old enough to need the 90-day period.
+    audit("member.timed_out", "user_id", quiet, owner, 4).await;
+    audit("member.timed_out", "user_id", quiet, owner, 5).await;
+    audit("member.timed_out", "user_id", quiet, owner, 60).await;
+    // The caller is never listed.
+    for age in 0..3 {
+        audit("member.timed_out", "user_id", owner, owner, age).await;
+    }
+    // A former member with three reports from two people, one of them resolved.
+    for (reporter, resolved) in [(noisy, true), (noisy, false), (quiet, false)] {
+        sqlx::query("INSERT INTO community_reports(id,community_id,reporter_id,target_user_id,target_kind,reason,created_at,resolved_at,resolution) VALUES(gen_random_uuid(),$1,$2,$3,'user','x',now()-interval '6 days',CASE WHEN $4 THEN now() END,CASE WHEN $4 THEN 'done' END)")
+            .bind(community).bind(reporter).bind(reported).bind(resolved)
+            .execute(&pool).await.unwrap();
+    }
+
+    let path = format!("/api/v1/communities/{community}/moderation/repeat-offenders");
+    assert_eq!(
+        call(&app, Method::GET, &path, None, Some(&quiet_cookie))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let page = call(&app, Method::GET, &path, None, Some(&owner_cookie)).await;
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.json);
+    assert_eq!(page.json["minimum_events"], 3);
+    let members = page.json["members"].as_array().unwrap();
+    assert_eq!(members.len(), 2, "{:?}", page.json);
+    assert_eq!(members[0]["username"], "sumnoisy");
+    assert_eq!(members[0]["status"], "member");
+    assert_eq!(members[0]["blocked_attempts"], 8);
+    assert_eq!(members[0]["timeouts"], 1);
+    assert_eq!(members[1]["username"], "sumreported");
+    assert_eq!(members[1]["status"], "former");
+    assert_eq!(members[1]["open_reports"], 2);
+    assert_eq!(members[1]["resolved_reports"], 1);
+    assert_eq!(members[1]["reporters"], 2);
+
+    let first = call(
+        &app,
+        Method::GET,
+        &format!("{path}?limit=1"),
+        None,
+        Some(&owner_cookie),
+    )
+    .await;
+    let cursor = first.json["next_cursor"].as_str().unwrap();
+    let second = call(
+        &app,
+        Method::GET,
+        &format!("{path}?limit=1&before={cursor}"),
+        None,
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(second.json["members"][0]["username"], "sumreported");
+    assert!(second.json["next_cursor"].is_null());
+
+    let long = call(
+        &app,
+        Method::GET,
+        &format!("{path}?days=90"),
+        None,
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(long.json["members"].as_array().unwrap().len(), 3);
+    let short = call(
+        &app,
+        Method::GET,
+        &format!("{path}?days=7"),
+        None,
+        Some(&owner_cookie),
+    )
+    .await;
+    assert_eq!(short.json["members"].as_array().unwrap().len(), 2);
+    for query in ["?days=14", "?days=soon", "?limit=0", "?before=bad"] {
+        let rejected = call(
+            &app,
+            Method::GET,
+            &format!("{path}{query}"),
+            None,
+            Some(&owner_cookie),
+        )
+        .await;
+        assert!(rejected.status.is_client_error(), "{query}");
+    }
+}

@@ -2759,6 +2759,18 @@ impl CommunityRepository for PgCommunityRepository {
         moderation::search_subjects(&self.pool, caller, community, now, query).await
     }
 
+    async fn repeat_offenders(
+        &self,
+        caller: UserId,
+        community: CommunityId,
+        now: OffsetDateTime,
+        since: OffsetDateTime,
+        before: Option<rustchat_application::ports::ReportCursor>,
+        limit: usize,
+    ) -> Result<rustchat_application::ports::RepeatOffenderPage, AppError> {
+        moderation::repeat_offenders(&self.pool, caller, community, now, since, before, limit).await
+    }
+
     async fn list_member_notes(
         &self,
         caller: UserId,

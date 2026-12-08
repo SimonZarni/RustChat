@@ -94,3 +94,30 @@ it('does not request notes about yourself', async () => {
   expect(screen.queryByLabelText('New note')).toBeNull()
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
+
+it('summarizes repeat problems, drops results for another period, and opens a record', async () => {
+  const row = { id: 'u2', username: 'bobby', status: 'banned', open_reports: 1, resolved_reports: 2, reporters: 1, blocked_attempts: 8, timeouts: 1, bans: 1, removals: 0, last_event_at: '2026-01-05T00:00:00Z' }
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url.includes('/repeat-offenders')) {
+      if (url.includes('before=')) return json({ members: [{ ...row, id: 'u3', username: 'carol', status: 'member' }], minimum_events: 3, next_cursor: null })
+      return json({ members: url.includes('days=7') ? [] : [row], minimum_events: 3, next_cursor: url.includes('days=7') ? null : 'next' })
+    }
+    return json({ notes: [], next_cursor: null })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  show()
+  fireEvent.click(screen.getByRole('button', { name: 'Show repeat problems' }))
+  await screen.findByText('3 reports (1 open) from 1 person · 8 blocked messages · 1 timeout · 1 ban')
+  fireEvent.click(screen.getByRole('button', { name: 'More members with repeat problems' }))
+  await screen.findByRole('button', { name: 'Review carol' })
+  expect(fetchMock.mock.calls.at(-1)![0]).toBe('/api/v1/communities/c1/moderation/repeat-offenders?days=30&before=next')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Review bobby (banned)' }))
+  await screen.findByText('No notes yet.')
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Record for bobby' }))
+
+  fireEvent.change(screen.getByLabelText('Period'), { target: { value: '7' } })
+  expect(screen.queryByRole('button', { name: 'Review carol' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Show repeat problems' }))
+  await screen.findByText('No members with repeat problems in this period.')
+})
