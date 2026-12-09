@@ -25,21 +25,32 @@ fn lifecycle(idle: Duration, rotation: Duration, touch: Duration) -> Options {
 
 #[sqlx::test(migrator = "MIGRATOR")]
 async fn an_idle_session_is_rejected_but_activity_keeps_it_alive(pool: PgPool) {
-    // 2 s idle timeout, activity recorded on every request, no rotation.
+    // The keep-alive gap must stay well below the idle timeout so a slow request on a
+    // loaded machine cannot let the session expire by accident; the final wait only
+    // has to exceed the timeout, so a longer wait cannot make the test flaky.
+    const IDLE_SECS: i64 = 5;
+    const KEEP_ALIVE_GAP_MS: u64 = 1500;
+    const IDLE_WAIT_MS: u64 = 5500;
+
+    // Activity recorded on every request, no rotation.
     let app = app(
         pool,
-        lifecycle(Duration::seconds(2), Duration::days(30), Duration::ZERO),
+        lifecycle(
+            Duration::seconds(IDLE_SECS),
+            Duration::days(30),
+            Duration::ZERO,
+        ),
     );
     let cookie = sign_in(&app, "alice").await;
 
-    // Requests inside the window keep extending it beyond the original 2 s.
-    for _ in 0..3 {
-        tokio::time::sleep(StdDuration::from_millis(1200)).await;
+    // Requests inside the window keep extending it beyond the original timeout.
+    for _ in 0..4 {
+        tokio::time::sleep(StdDuration::from_millis(KEEP_ALIVE_GAP_MS)).await;
         let me = call(&app, Method::GET, "/api/v1/auth/me", None, Some(&cookie)).await;
         assert_eq!(me.status, StatusCode::OK, "active session must stay valid");
     }
 
-    tokio::time::sleep(StdDuration::from_millis(2300)).await;
+    tokio::time::sleep(StdDuration::from_millis(IDLE_WAIT_MS)).await;
     let me = call(&app, Method::GET, "/api/v1/auth/me", None, Some(&cookie)).await;
     assert_eq!(me.status, StatusCode::UNAUTHORIZED);
     assert_eq!(me.code(), "UNAUTHENTICATED");
