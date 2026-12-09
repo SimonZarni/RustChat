@@ -1,5 +1,14 @@
 use super::*;
+
+use rustchat_application::ports::{
+    CreateUserOutcome, EncryptedSecret, MfaRepository, NewSession, NewUser, SessionRepository,
+    TokenDigest, UserRepository,
+};
+use rustchat_domain::identity::{Session, SessionId, UserId, Username};
+use sqlx::PgPool;
 use time::Duration as TimeDuration;
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 fn now() -> OffsetDateTime {
     // Truncate to microseconds, the precision PostgreSQL stores.
@@ -310,7 +319,7 @@ async fn a_totp_step_and_a_recovery_code_are_accepted_once(pool: PgPool) {
 #[sqlx::test(migrator = "crate::MIGRATOR")]
 async fn challenges_allow_limited_attempts_expire_and_need_an_active_user(pool: PgPool) {
     let users = PgUserRepository::new(pool.clone());
-    let mfa = PgMfaRepository::new(pool);
+    let mfa = PgMfaRepository::new(pool.clone());
     let alice = add_user(&users, "alice").await;
     let digest = TokenDigest([3; 32]);
     let start = now();
@@ -353,10 +362,9 @@ async fn challenges_allow_limited_attempts_expire_and_need_an_active_user(pool: 
     );
 
     // A suspended user's challenge no longer works.
-    let user_repo = PgUserRepository::new(mfa.pool.clone());
     sqlx::query("UPDATE users SET suspended_at = now() WHERE id = $1")
         .bind(alice.id.as_uuid())
-        .execute(&user_repo.pool)
+        .execute(&pool)
         .await
         .unwrap();
     mfa.create_challenge(
