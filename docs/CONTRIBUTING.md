@@ -64,6 +64,20 @@ cargo test --workspace
 
 These are the backend quality checks used by CI. Run them from `backend/` (or with `--manifest-path backend/Cargo.toml` from the repository root). PostgreSQL integration tests require a reachable `DATABASE_URL`; see the local development instructions in [README.md](../README.md).
 
+**Keep unit tests out of production source files.** Do not write an inline `mod tests { ... }` block. Declare the module in the source file and put its body in a child file:
+
+```rust
+// src/auth.rs
+#[cfg(test)]
+mod tests;
+```
+
+```rust
+// src/auth/tests.rs  (use super::*; private items stay reachable)
+```
+
+For a crate root (`lib.rs`, `main.rs`) use a sibling file such as `src/tests.rs`. Cross-module integration tests continue to live in each crate's `tests/` directory.
+
 ### Frontend
 Run the frontend checks from `frontend/`:
 
