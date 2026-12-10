@@ -1,18 +1,26 @@
 //! Messages, search, threads, drafts and shared files.
 
-use async_trait::async_trait;
+mod annotations;
+mod cursors;
+mod drafts;
+mod history;
+mod threads;
+mod writing;
+
+pub use annotations::MessageAnnotations;
+pub use cursors::MessageCursors;
+pub use drafts::MessageDrafts;
+pub use history::MessageHistory;
+pub use threads::MessageThreads;
+pub use writing::MessageWriting;
+
 use rustchat_domain::{
     attachment::Attachment,
     conversation::ConversationKind,
     identity::{AttachmentId, ConversationId, MessageId, UserId},
-    message::{
-        DeliveryCursor, Message, MessageContent, MessagePage, MessageReaction, ReactionEmoji,
-        ReactionMutation, ReadCursor,
-    },
+    message::{Message, MessageContent, MessagePage},
 };
 use time::OffsetDateTime;
-
-use crate::error::AppError;
 
 /// Longest search text accepted, in characters.
 pub const MAX_SEARCH_TEXT_CHARS: usize = 100;
@@ -197,190 +205,24 @@ pub struct SharedFilesPage {
     pub used_bytes: i64,
 }
 
-#[async_trait]
-pub trait MessageRepository: Send + Sync {
-    async fn shared_files(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        category: &str,
-        before: Option<(i64, uuid::Uuid)>,
-        limit: usize,
-    ) -> Result<SharedFilesPage, AppError>;
-    async fn get_draft(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        root: Option<MessageId>,
-    ) -> Result<Option<MessageDraft>, AppError>;
-    #[allow(clippy::too_many_arguments)] // One revision-checked write, including its quote target.
-    async fn save_draft(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        root: Option<MessageId>,
-        content: String,
-        reply_to_message_id: Option<MessageId>,
-        revision: i64,
-        operation: uuid::Uuid,
-    ) -> Result<MessageDraft, AppError>;
-    async fn pinned_messages(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-    ) -> Result<Vec<Message>, AppError>;
-    async fn set_message_pinned(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        message: MessageId,
-        pinned: bool,
-    ) -> Result<bool, AppError>;
-    async fn thread_inbox(
-        &self,
-        caller: UserId,
-        before: Option<ThreadInboxCursor>,
-        limit: usize,
-    ) -> Result<ThreadInboxPage, AppError>;
-    async fn thread_notification_recipients(
-        &self,
-        message: MessageId,
-    ) -> Result<Vec<UserId>, AppError>;
-    async fn thread_for_member(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        root: MessageId,
-        before_sequence: Option<i64>,
-        limit: usize,
-    ) -> Result<ThreadPage, AppError>;
-    async fn set_thread_following(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        root: MessageId,
-        following: bool,
-    ) -> Result<(), AppError>;
-    async fn mark_thread_read(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        root: MessageId,
-        sequence: i64,
-    ) -> Result<i64, AppError>;
-    /// Replies the caller has not read in each thread they follow, among the
-    /// given roots. Threads the caller does not follow are omitted.
-    async fn thread_unread_counts(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        roots: &[MessageId],
-    ) -> Result<Vec<(MessageId, i64)>, AppError>;
-    async fn send_thread_message(&self, request: ThreadMessageRequest)
-    -> Result<Message, AppError>;
-    /// Messages the caller may read that contain the query text, newest first.
-    async fn search(
-        &self,
-        caller: UserId,
-        query: MessageSearchQuery,
-    ) -> Result<MessageSearchPage, AppError>;
-    async fn send(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        client_message_id: MessageId,
-        reply_to_message_id: Option<MessageId>,
-        content: MessageContent,
-    ) -> Result<Message, AppError>;
-    async fn send_with_attachments(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        client_message_id: MessageId,
-        reply_to_message_id: Option<MessageId>,
-        content: MessageContent,
-        attachments: Vec<AttachmentId>,
-    ) -> Result<Message, AppError> {
-        if !attachments.is_empty() {
-            return Err(AppError::InvalidAttachmentRequest);
-        }
-        self.send(
-            caller,
-            conversation,
-            client_message_id,
-            reply_to_message_id,
-            content,
-        )
-        .await
-    }
-    async fn edit(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        message: MessageId,
-        content: MessageContent,
-    ) -> Result<Message, AppError>;
-    async fn delete(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        message: MessageId,
-    ) -> Result<Message, AppError>;
-    async fn list_for_member(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        before_sequence: Option<i64>,
-        after_sequence: Option<i64>,
-        limit: usize,
-    ) -> Result<MessagePage, AppError>;
-    async fn advance_read_cursor(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        sequence: i64,
-        now: OffsetDateTime,
-    ) -> Result<ReadCursor, AppError>;
-    /// Moves the caller's read position back to `sequence` ("mark as unread"). It
-    /// never moves the position forward; a value at or above the current one
-    /// leaves it unchanged.
-    async fn rewind_read_cursor(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        sequence: i64,
-        now: OffsetDateTime,
-    ) -> Result<ReadCursor, AppError>;
-    async fn read_cursors_for_member(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-    ) -> Result<Vec<ReadCursor>, AppError>;
-    async fn list_reactions(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        messages: &[MessageId],
-    ) -> Result<Vec<MessageReaction>, AppError>;
-    async fn set_reaction(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        message: MessageId,
-        emoji: ReactionEmoji,
-        added: bool,
-        now: OffsetDateTime,
-    ) -> Result<ReactionMutation, AppError>;
-    async fn advance_delivery_cursor(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        sequence: i64,
-        now: OffsetDateTime,
-    ) -> Result<DeliveryCursor, AppError>;
-    async fn delivery_cursors_for_member(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-    ) -> Result<Vec<DeliveryCursor>, AppError>;
+/// Everything the message use cases need from storage. Each area is its own trait;
+/// any type implementing all of them is a `MessageRepository`.
+pub trait MessageRepository:
+    MessageWriting
+    + MessageHistory
+    + MessageDrafts
+    + MessageThreads
+    + MessageAnnotations
+    + MessageCursors
+{
+}
+
+impl<T> MessageRepository for T where
+    T: MessageWriting
+        + MessageHistory
+        + MessageDrafts
+        + MessageThreads
+        + MessageAnnotations
+        + MessageCursors
+{
 }

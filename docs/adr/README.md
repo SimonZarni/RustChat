@@ -45,5 +45,6 @@ Statuses: `Proposed`, `Accepted`, `Superseded by NNNN`, `Rejected`.
 | [0020](0020-outgoing-webhooks.md) | Outgoing webhooks | Accepted |
 | [0021](0021-webhook-mentions-and-moderation.md) | Webhook mentions and moderation history | Accepted |
 | [0022](0022-split-the-community-repository-port.md) | Split the community repository port by area | Accepted |
+| [0023](0023-split-the-message-repository-port.md) | Split the message repository port by area | Accepted |
 
 ADRs 0001 to 0008 were written on 2026-11-14, after the decisions had been made in earlier work; their dates reflect when they were recorded, not when the choice was first discussed.
