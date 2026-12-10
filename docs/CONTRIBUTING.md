@@ -28,14 +28,24 @@ These limits apply to every change.
 | What | Limit | Checked by |
 |---|---|---|
 | Source file, tests and stylesheets included | 600 lines; aim for under 400 | `sh scripts/check-file-length.sh` |
-| Rust function | 300 lines | `cargo clippy` (`too_many_lines`, set in `backend/clippy.toml`) |
-| TypeScript function, React components included | 300 lines | `pnpm lint` (`max-lines-per-function`) |
+| Rust function | 300 lines (ceiling) | `cargo clippy` (`too_many_lines`, set in `backend/clippy.toml`) |
+| TypeScript function, React components included | 300 lines (ceiling) | `pnpm lint` (`max-lines-per-function`) |
 
 Frontend test files and end-to-end specs are exempt from the function limit, because `describe` blocks are functions. The file limit still applies to them.
 
-Write code that follows these, which no tool can fully check, so reviewers do:
+The function ceiling is not the standard to write to:
 
-- Each function does one job and its name says which.
+| Function length | Meaning |
+|---|---|
+| Under 100 lines | What new code should normally be |
+| 100 to 300 lines | Allowed with a clear reason, such as a flat list of cases that reads easily |
+| Over 300 lines | CI fails |
+
+Length is only a warning sign. Write code that follows these, which no tool can fully check, so reviewers do:
+
+- Each function does one job that can be described without "and", and its name says which.
+- A function keeps one level of detail: it either coordinates steps or performs one.
+- Business decisions can be tested without a database or a browser.
 - Return early instead of nesting deeply.
 - Do not copy logic; share it.
 - Comments explain why, not what the code already says.

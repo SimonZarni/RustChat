@@ -28,8 +28,9 @@ Do not assume a planned feature has already been implemented. Verify the reposit
 ### Code size and cleanliness
 
 - Keep every source file, tests included, at or under 600 lines; aim for under 400.
-- Keep Rust and TypeScript functions, React components included, at or under 300 lines.
-- Give each function one job, return early rather than nesting deeply, and do not duplicate logic.
+- Write functions, React components included, to be under 100 lines. 100 to 300 needs a clear reason; over 300 fails CI. Length is only a warning sign: a short function can still be unclean.
+- Give each function one job that can be described without "and", and keep one level of detail in it: it either coordinates steps or performs one.
+- Return early rather than nesting deeply, do not duplicate logic, and keep business decisions testable without a database or a browser.
 - Do not add a length-limit exception to make a check pass; split the code instead. See `docs/CONTRIBUTING.md` for the checks and the existing exceptions.
 
 ## 3. Backend rules
