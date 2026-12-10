@@ -51,9 +51,9 @@ Length is only a warning sign. Write code that follows these, which no tool can 
 - Comments explain why, not what the code already says.
 - Split a growing file by area or responsibility, not at an arbitrary line.
 
-### Existing exceptions
+### Exceptions
 
-Functions that were already too long when the limits were added are marked where they are, with `#[expect(clippy::too_many_lines, reason = "predates the limit")]` or `// eslint-disable-next-line max-lines-per-function -- predates the limit`. Do not add new exceptions without a reason a reviewer accepts. When you shorten one of these functions, remove its marker (clippy fails if a Rust marker is no longer needed).
+There are none. If a function cannot reasonably stay under the ceiling, mark it where it is, with `#[expect(clippy::too_many_lines, reason = "...")]` or `// eslint-disable-next-line max-lines-per-function -- ...`, and give a reason a reviewer accepts.
 
 ## Suggested workflow
 
