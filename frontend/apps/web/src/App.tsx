@@ -41,6 +41,7 @@ export default function App() {
 }
 
 /** Application shell: session lifecycle and the layout that wires the feature modules together. */
+// eslint-disable-next-line max-lines-per-function -- predates the limit
 function Shell() {
   const [theme, setTheme] = useTheme()
   const [user, setUser] = useState<User | null>(null)

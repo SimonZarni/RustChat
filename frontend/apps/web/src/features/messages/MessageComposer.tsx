@@ -30,6 +30,7 @@ type Props = {
 }
 
 /** Per-conversation composer. Mount it with a `key` per conversation so each keeps its own unsent draft. */
+// eslint-disable-next-line max-lines-per-function -- predates the limit
 export function MessageComposer({ userId, conversationId, threadRootId, sendContext, placeholder, readOnly, replyTo, replyAuthor, members = [], onCancelReply, onSend, onTyping }: Props) {
   const synced = useSyncedDraft(userId, conversationId, threadRootId)
   const { draft, update: setDraft } = synced

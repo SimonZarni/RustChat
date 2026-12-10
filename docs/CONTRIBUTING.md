@@ -21,6 +21,31 @@ Thank you for considering a contribution to RustChat. This guide describes the e
 - Consider accessibility, performance and resource limits.
 - Do not add a dependency when a small, clear implementation using existing dependencies is sufficient.
 
+## Code size and cleanliness
+
+These limits apply to every change.
+
+| What | Limit | Checked by |
+|---|---|---|
+| Source file, tests and stylesheets included | 600 lines; aim for under 400 | `sh scripts/check-file-length.sh` |
+| Rust function | 100 lines | `cargo clippy` (`too_many_lines`, set in `backend/clippy.toml`) |
+| TypeScript function | 100 lines | `pnpm lint` (`max-lines-per-function`) |
+| Function in a `.tsx` file | 150 lines | `pnpm lint` |
+
+Frontend test files and end-to-end specs are exempt from the function limit, because `describe` blocks are functions. The file limit still applies to them.
+
+Write code that follows these, which no tool can fully check, so reviewers do:
+
+- Each function does one job and its name says which.
+- Return early instead of nesting deeply.
+- Do not copy logic; share it.
+- Comments explain why, not what the code already says.
+- Split a growing file by area or responsibility, not at an arbitrary line.
+
+### Existing exceptions
+
+Functions that were already too long when the limits were added are marked where they are, with `#[expect(clippy::too_many_lines, reason = "predates the limit")]` or `// eslint-disable-next-line max-lines-per-function -- predates the limit`. Do not add new exceptions without a reason a reviewer accepts. When you shorten one of these functions, remove its marker (clippy fails if a Rust marker is no longer needed).
+
 ## Suggested workflow
 
 1. Create a branch for the change.

@@ -70,6 +70,144 @@ impl MessageWriting for PgMessageRepository {
         &self,
         request: rustchat_application::ports::ThreadMessageRequest,
     ) -> Result<Message, AppError> {
+        self.insert_thread_message(request).await
+    }
+
+    async fn edit(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        message: MessageId,
+        content: MessageContent,
+    ) -> Result<Message, AppError> {
+        let raw_now = OffsetDateTime::now_utc();
+        let now = raw_now
+            .replace_nanosecond(raw_now.nanosecond() / 1000 * 1000)
+            .unwrap_or(raw_now);
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        // Match the send lock order: conversation, then community member, then message.
+        let member = sqlx::query("SELECT c.id FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2 WHERE c.id=$1 FOR NO KEY UPDATE OF c")
+            .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        if member.is_none() {
+            return Err(AppError::NotFound);
+        }
+        enforce_community_timeout(&mut tx, conversation, caller).await?;
+        let authorized = sqlx::query("SELECT m.id,m.content FROM messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$1 WHERE m.id=$3 AND m.conversation_id=$2 AND m.deleted_at IS NULL AND (m.sender_id=$1 OR EXISTS(SELECT 1 FROM community_channels ch WHERE ch.conversation_id=m.conversation_id AND channel_has_permission($1,ch.id,256))) FOR UPDATE OF m")
+            .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
+        let authorized = authorized.ok_or(AppError::NotFound)?;
+        let existing_content: String = authorized.try_get("content").map_err(db_error)?;
+        let normalized = content.as_str().trim().to_lowercase();
+        let changed = normalized != existing_content.trim().to_lowercase();
+        let spam_hash = if changed && !normalized.is_empty() {
+            Sha256::digest(normalized.as_bytes()).to_vec()
+        } else {
+            Vec::new()
+        };
+        let mentioned_user_ids = resolve_mentions(&mut tx, conversation, content.as_str()).await?;
+        if let Some((community, reason)) = check_community_spam(
+            &mut tx,
+            conversation,
+            caller,
+            mentioned_user_ids.len(),
+            &spam_hash,
+            false,
+            Some(message),
+        )
+        .await?
+        {
+            record_spam_block(&mut tx, community, caller, conversation, reason).await?;
+            tx.commit().await.map_err(db_error)?;
+            return Err(AppError::SpamBlocked { reason });
+        }
+        let remember_private = check_private_duplicate(
+            &mut tx,
+            conversation,
+            caller,
+            &spam_hash,
+            self.private_duplicate_limit,
+            Some(message),
+        )
+        .await?;
+        let updated = sqlx::query("UPDATE messages m SET content = $4, edited_at = $5 FROM conversation_members cm WHERE m.id = $3 AND m.conversation_id = $2 AND cm.conversation_id = m.conversation_id AND cm.user_id = $1 AND m.deleted_at IS NULL AND (m.sender_id = $1 OR EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND channel_has_permission($1, ch.id, 256))) RETURNING m.id")
+            .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).bind(content.as_str()).bind(now)
+            .fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
+        if !spam_hash.is_empty() {
+            sqlx::query("INSERT INTO community_spam_edit_history(community_id,actor_id,message_id,content_hash) SELECT ch.community_id,$1,$2,$3 FROM community_channels ch JOIN communities c ON c.id=ch.community_id WHERE ch.conversation_id=$4 AND c.spam_duplicate_limit>0 ON CONFLICT(community_id,actor_id,message_id,content_hash) DO UPDATE SET observed_at=clock_timestamp()")
+                .bind(caller.as_uuid()).bind(message.as_uuid()).bind(&spam_hash).bind(conversation.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
+        }
+        if remember_private {
+            remember_private_hash(&mut tx, caller, message, &spam_hash).await?;
+        }
+        sqlx::query("DELETE FROM message_mentions WHERE message_id = $1")
+            .bind(message.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        insert_mentions(&mut tx, message, conversation, &mentioned_user_ids).await?;
+        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.thread_root_id, m.also_in_channel, m.thread_reply_count, m.thread_last_reply_at, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
+            .bind(updated.try_get::<Uuid, _>("id").map_err(db_error)?)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        append_message_update_event(&mut tx, &row, "message.updated", now).await?;
+        tx.commit().await.map_err(db_error)?;
+        message_from_row(&row)
+    }
+
+    async fn delete(
+        &self,
+        caller: UserId,
+        conversation: ConversationId,
+        message: MessageId,
+    ) -> Result<Message, AppError> {
+        let raw_now = OffsetDateTime::now_utc();
+        let now = raw_now
+            .replace_nanosecond(raw_now.nanosecond() / 1000 * 1000)
+            .unwrap_or(raw_now);
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let updated = sqlx::query("UPDATE messages m SET content = '[deleted]', deleted_at = $4 FROM conversation_members cm WHERE m.id = $3 AND m.conversation_id = $2 AND cm.conversation_id = m.conversation_id AND cm.user_id = $1 AND m.deleted_at IS NULL AND (m.sender_id = $1 OR EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND channel_has_permission($1, ch.id, 256))) RETURNING m.id")
+            .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).bind(now)
+            .fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
+        sqlx::query("DELETE FROM pinned_messages WHERE conversation_id=$1 AND message_id=$2")
+            .bind(conversation.as_uuid())
+            .bind(message.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        sqlx::query("DELETE FROM message_mentions WHERE message_id = $1")
+            .bind(message.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.thread_root_id, m.also_in_channel, m.thread_reply_count, m.thread_last_reply_at, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
+            .bind(updated.try_get::<Uuid, _>("id").map_err(db_error)?)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        if let Some(root) = row
+            .try_get::<Option<Uuid>, _>("thread_root_id")
+            .map_err(db_error)?
+        {
+            sqlx::query("SELECT id FROM messages WHERE id=$1 FOR UPDATE")
+                .bind(root)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db_error)?;
+            sqlx::query("UPDATE messages SET thread_reply_count=(SELECT count(*) FROM messages WHERE thread_root_id=$1 AND deleted_at IS NULL),thread_last_reply_at=(SELECT max(created_at) FROM messages WHERE thread_root_id=$1 AND deleted_at IS NULL) WHERE id=$1")
+                .bind(root).execute(&mut *tx).await.map_err(db_error)?;
+        }
+        append_message_update_event(&mut tx, &row, "message.deleted", now).await?;
+        tx.commit().await.map_err(db_error)?;
+        message_from_row(&row)
+    }
+}
+
+impl PgMessageRepository {
+    #[expect(clippy::too_many_lines, reason = "predates the limit")]
+    async fn insert_thread_message(
+        &self,
+        request: rustchat_application::ports::ThreadMessageRequest,
+    ) -> Result<Message, AppError> {
         let rustchat_application::ports::ThreadMessageRequest {
             caller,
             conversation,
@@ -306,133 +444,5 @@ impl MessageWriting for PgMessageRepository {
             edited_at: None,
             deleted_at: None,
         })
-    }
-
-    async fn edit(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        message: MessageId,
-        content: MessageContent,
-    ) -> Result<Message, AppError> {
-        let raw_now = OffsetDateTime::now_utc();
-        let now = raw_now
-            .replace_nanosecond(raw_now.nanosecond() / 1000 * 1000)
-            .unwrap_or(raw_now);
-        let mut tx = self.pool.begin().await.map_err(db_error)?;
-        // Match the send lock order: conversation, then community member, then message.
-        let member = sqlx::query("SELECT c.id FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2 WHERE c.id=$1 FOR NO KEY UPDATE OF c")
-            .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
-        if member.is_none() {
-            return Err(AppError::NotFound);
-        }
-        enforce_community_timeout(&mut tx, conversation, caller).await?;
-        let authorized = sqlx::query("SELECT m.id,m.content FROM messages m JOIN conversation_members cm ON cm.conversation_id=m.conversation_id AND cm.user_id=$1 WHERE m.id=$3 AND m.conversation_id=$2 AND m.deleted_at IS NULL AND (m.sender_id=$1 OR EXISTS(SELECT 1 FROM community_channels ch WHERE ch.conversation_id=m.conversation_id AND channel_has_permission($1,ch.id,256))) FOR UPDATE OF m")
-            .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
-        let authorized = authorized.ok_or(AppError::NotFound)?;
-        let existing_content: String = authorized.try_get("content").map_err(db_error)?;
-        let normalized = content.as_str().trim().to_lowercase();
-        let changed = normalized != existing_content.trim().to_lowercase();
-        let spam_hash = if changed && !normalized.is_empty() {
-            Sha256::digest(normalized.as_bytes()).to_vec()
-        } else {
-            Vec::new()
-        };
-        let mentioned_user_ids = resolve_mentions(&mut tx, conversation, content.as_str()).await?;
-        if let Some((community, reason)) = check_community_spam(
-            &mut tx,
-            conversation,
-            caller,
-            mentioned_user_ids.len(),
-            &spam_hash,
-            false,
-            Some(message),
-        )
-        .await?
-        {
-            record_spam_block(&mut tx, community, caller, conversation, reason).await?;
-            tx.commit().await.map_err(db_error)?;
-            return Err(AppError::SpamBlocked { reason });
-        }
-        let remember_private = check_private_duplicate(
-            &mut tx,
-            conversation,
-            caller,
-            &spam_hash,
-            self.private_duplicate_limit,
-            Some(message),
-        )
-        .await?;
-        let updated = sqlx::query("UPDATE messages m SET content = $4, edited_at = $5 FROM conversation_members cm WHERE m.id = $3 AND m.conversation_id = $2 AND cm.conversation_id = m.conversation_id AND cm.user_id = $1 AND m.deleted_at IS NULL AND (m.sender_id = $1 OR EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND channel_has_permission($1, ch.id, 256))) RETURNING m.id")
-            .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).bind(content.as_str()).bind(now)
-            .fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
-        if !spam_hash.is_empty() {
-            sqlx::query("INSERT INTO community_spam_edit_history(community_id,actor_id,message_id,content_hash) SELECT ch.community_id,$1,$2,$3 FROM community_channels ch JOIN communities c ON c.id=ch.community_id WHERE ch.conversation_id=$4 AND c.spam_duplicate_limit>0 ON CONFLICT(community_id,actor_id,message_id,content_hash) DO UPDATE SET observed_at=clock_timestamp()")
-                .bind(caller.as_uuid()).bind(message.as_uuid()).bind(&spam_hash).bind(conversation.as_uuid()).execute(&mut *tx).await.map_err(db_error)?;
-        }
-        if remember_private {
-            remember_private_hash(&mut tx, caller, message, &spam_hash).await?;
-        }
-        sqlx::query("DELETE FROM message_mentions WHERE message_id = $1")
-            .bind(message.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
-        insert_mentions(&mut tx, message, conversation, &mentioned_user_ids).await?;
-        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.thread_root_id, m.also_in_channel, m.thread_reply_count, m.thread_last_reply_at, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
-            .bind(updated.try_get::<Uuid, _>("id").map_err(db_error)?)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db_error)?;
-        append_message_update_event(&mut tx, &row, "message.updated", now).await?;
-        tx.commit().await.map_err(db_error)?;
-        message_from_row(&row)
-    }
-
-    async fn delete(
-        &self,
-        caller: UserId,
-        conversation: ConversationId,
-        message: MessageId,
-    ) -> Result<Message, AppError> {
-        let raw_now = OffsetDateTime::now_utc();
-        let now = raw_now
-            .replace_nanosecond(raw_now.nanosecond() / 1000 * 1000)
-            .unwrap_or(raw_now);
-        let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let updated = sqlx::query("UPDATE messages m SET content = '[deleted]', deleted_at = $4 FROM conversation_members cm WHERE m.id = $3 AND m.conversation_id = $2 AND cm.conversation_id = m.conversation_id AND cm.user_id = $1 AND m.deleted_at IS NULL AND (m.sender_id = $1 OR EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = m.conversation_id AND channel_has_permission($1, ch.id, 256))) RETURNING m.id")
-            .bind(caller.as_uuid()).bind(conversation.as_uuid()).bind(message.as_uuid()).bind(now)
-            .fetch_optional(&mut *tx).await.map_err(db_error)?.ok_or(AppError::NotFound)?;
-        sqlx::query("DELETE FROM pinned_messages WHERE conversation_id=$1 AND message_id=$2")
-            .bind(conversation.as_uuid())
-            .bind(message.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
-        sqlx::query("DELETE FROM message_mentions WHERE message_id = $1")
-            .bind(message.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
-        let row = sqlx::query("SELECT m.id, m.conversation_id, m.sender_id, m.webhook_name, m.sequence, m.client_message_id, m.reply_to_message_id, m.thread_root_id, m.also_in_channel, m.thread_reply_count, m.thread_last_reply_at, m.content, m.created_at, m.edited_at, m.deleted_at, ARRAY(SELECT mm.user_id FROM message_mentions mm WHERE mm.message_id = m.id ORDER BY mm.user_id) AS mentioned_user_ids FROM messages m WHERE m.id = $1")
-            .bind(updated.try_get::<Uuid, _>("id").map_err(db_error)?)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db_error)?;
-        if let Some(root) = row
-            .try_get::<Option<Uuid>, _>("thread_root_id")
-            .map_err(db_error)?
-        {
-            sqlx::query("SELECT id FROM messages WHERE id=$1 FOR UPDATE")
-                .bind(root)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(db_error)?;
-            sqlx::query("UPDATE messages SET thread_reply_count=(SELECT count(*) FROM messages WHERE thread_root_id=$1 AND deleted_at IS NULL),thread_last_reply_at=(SELECT max(created_at) FROM messages WHERE thread_root_id=$1 AND deleted_at IS NULL) WHERE id=$1")
-                .bind(root).execute(&mut *tx).await.map_err(db_error)?;
-        }
-        append_message_update_event(&mut tx, &row, "message.deleted", now).await?;
-        tx.commit().await.map_err(db_error)?;
-        message_from_row(&row)
     }
 }

@@ -36,6 +36,7 @@ pub struct MessageEnvelope {
     message: MessageDto,
 }
 
+#[expect(clippy::too_many_lines, reason = "predates the limit")]
 pub async fn send(
     State(state): State<AppState>,
     AuthUser(auth): AuthUser,

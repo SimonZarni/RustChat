@@ -6,6 +6,7 @@ type Preferences = { conversation_id: string; messages_enabled: boolean; mention
 type Dnd = { enabled: boolean; start_time: string; end_time: string; timezone: string; weekdays: number[] }
 type CommunityPrefs = { community_id: string; member_events_enabled: boolean; channel_events_enabled: boolean }
 
+// eslint-disable-next-line max-lines-per-function -- predates the limit
 export function NotificationPreferencesPanel({ targets, communities, userId, onError }: { targets: Target[]; communities: { id: string; name: string }[]; userId: string; onError: (message: string) => void }) {
   const [savedNotice, setSavedNotice] = useState('')
   const [allTargets, setAllTargets] = useState(targets)

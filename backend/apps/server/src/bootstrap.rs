@@ -47,6 +47,7 @@ pub async fn migrate(database_url: &DatabaseUrl) -> Result<(), AppError> {
     Ok(())
 }
 
+#[expect(clippy::too_many_lines, reason = "predates the limit")]
 pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let pool = postgres::connect(config.database_url.expose(), config.db_max_connections).await?;
     // Search works without its trigram index but is slower on large histories, so say so

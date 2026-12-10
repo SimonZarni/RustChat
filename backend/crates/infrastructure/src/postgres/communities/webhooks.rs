@@ -158,6 +158,21 @@ impl CommunityWebhooks for PgCommunityRepository {
         allowed_mentions: Vec<UserId>,
         now: OffsetDateTime,
     ) -> Result<Message, AppError> {
+        self.insert_webhook_message(webhook, token_digest, content, allowed_mentions, now)
+            .await
+    }
+}
+
+impl PgCommunityRepository {
+    #[expect(clippy::too_many_lines, reason = "predates the limit")]
+    async fn insert_webhook_message(
+        &self,
+        webhook: WebhookId,
+        token_digest: TokenDigest,
+        content: MessageContent,
+        allowed_mentions: Vec<UserId>,
+        now: OffsetDateTime,
+    ) -> Result<Message, AppError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let found = sqlx::query("SELECT w.name, ch.conversation_id, c.id AS community_id, c.spam_mention_limit, c.spam_duplicate_limit FROM channel_webhooks w JOIN community_channels ch ON ch.id = w.channel_id JOIN communities c ON c.id=ch.community_id WHERE w.id = $1 AND w.token_digest = $2 AND ch.channel_type = 'text' FOR UPDATE OF w")
             .bind(webhook.as_uuid()).bind(token_digest.0.to_vec()).fetch_optional(&mut *tx).await.map_err(db_error)?;

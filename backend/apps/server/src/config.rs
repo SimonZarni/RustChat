@@ -64,6 +64,7 @@ fn is_valid_origin(origin: &str) -> bool {
 }
 
 impl Config {
+    #[expect(clippy::too_many_lines, reason = "predates the limit")]
     /// Build configuration from a lookup function (injectable for tests).
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let bind_addr = lookup("RUSTCHAT_BIND")

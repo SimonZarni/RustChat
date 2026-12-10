@@ -25,6 +25,13 @@ Do not assume a planned feature has already been implemented. Verify the reposit
 - Avoid circular dependencies and unnecessary abstraction layers.
 - Do not introduce microservices, Kubernetes, sharding or additional brokers without a demonstrated need and a documented decision.
 
+### Code size and cleanliness
+
+- Keep every source file, tests included, at or under 600 lines; aim for under 400.
+- Keep Rust and TypeScript functions at or under 100 lines, and functions in `.tsx` files at or under 150.
+- Give each function one job, return early rather than nesting deeply, and do not duplicate logic.
+- Do not add a length-limit exception to make a check pass; split the code instead. See `docs/CONTRIBUTING.md` for the checks and the existing exceptions.
+
 ## 3. Backend rules
 
 - Use Rust's type system to represent valid states and domain concepts.

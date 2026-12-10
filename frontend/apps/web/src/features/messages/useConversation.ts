@@ -12,6 +12,7 @@ const toCursorMap = (cursors: ReadCursor[]) => Object.fromEntries(cursors.map((c
  * delivery positions and the writes that change them. Realtime events feed the
  * same state through the returned `apply*` functions.
  */
+// eslint-disable-next-line max-lines-per-function -- predates the limit
 export function useConversation(
   activeId: string | null,
   socketRef: MutableRefObject<WebSocket | null>,

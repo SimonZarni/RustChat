@@ -50,6 +50,7 @@ fn body(status: StatusCode, code: &'static str, message: impl Into<String>) -> R
 }
 
 impl IntoResponse for ApiError {
+    #[expect(clippy::too_many_lines, reason = "predates the limit")]
     fn into_response(self) -> Response {
         match self {
             Self::OriginNotAllowed => body(

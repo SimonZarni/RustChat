@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[expect(clippy::too_many_lines, reason = "predates the limit")]
 pub(super) async fn channels_and_categories(pool: PgPool) -> Scene {
     let app = app(pool.clone());
     for username in ["alice", "bobby", "carol"] {
@@ -208,6 +209,7 @@ pub(super) async fn channels_and_categories(pool: PgPool) -> Scene {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "predates the limit")]
 pub(super) async fn invites_and_membership(scene: &Scene) -> Invites {
     let app = &scene.app;
     let alice = scene.alice.as_str();

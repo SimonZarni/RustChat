@@ -141,6 +141,7 @@ pub fn app(pool: PgPool, options: Options) -> Router {
     node(pool, options).router
 }
 
+#[expect(clippy::too_many_lines, reason = "predates the limit")]
 pub fn node(pool: PgPool, options: Options) -> Node {
     let session_ttl = time::Duration::days(30);
     let auth = AuthService::new(

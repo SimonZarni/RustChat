@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[expect(clippy::too_many_lines, reason = "predates the limit")]
 pub(super) async fn run_socket(socket: WebSocket, state: AppState, user_id: UserId, token: String) {
     let (mut outgoing, mut incoming) = socket.split();
     let mut events = state.events.subscribe();
