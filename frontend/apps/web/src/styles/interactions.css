@@ -1,0 +1,186 @@
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #171a1e;
+  --surface: #202429;
+  --subtle: #282e34;
+  --soft: #343b43;
+  --ink: #e7eaee;
+  --muted: #aeb7c0;
+  --faint: #818c96;
+  --line: #3a424a;
+  --accent: #9aafc5;
+  --accent-soft: #303945;
+}
+
+html[data-theme='dark'] body,
+html[data-theme='dark'] .workspace,
+html[data-theme='dark'] .auth-screen,
+html[data-theme='dark'] .auth-panel,
+html[data-theme='dark'] .conversation-sidebar,
+html[data-theme='dark'] .chat-panel,
+html[data-theme='dark'] .workspace-rail { background: var(--canvas); color: var(--ink); }
+html[data-theme='dark'] .conversation-sidebar,
+html[data-theme='dark'] .chat-panel,
+html[data-theme='dark'] .workspace-rail,
+html[data-theme='dark'] .chat-header,
+html[data-theme='dark'] .community-area,
+html[data-theme='dark'] .sidebar-profile,
+html[data-theme='dark'] .manager-section { border-color: var(--line); }
+html[data-theme='dark'] .auth-intro,
+html[data-theme='dark'] .welcome-mark,
+html[data-theme='dark'] .rail-avatar,
+html[data-theme='dark'] .message-row.own .message-avatar,
+html[data-theme='dark'] .new-button,
+html[data-theme='dark'] .invite-code,
+html[data-theme='dark'] .conversation-item:hover,
+html[data-theme='dark'] .conversation-item.selected,
+html[data-theme='dark'] .community-item:hover,
+html[data-theme='dark'] .community-item.selected,
+html[data-theme='dark'] .channel-item:hover,
+html[data-theme='dark'] .channel-item.selected,
+html[data-theme='dark'] .message-composer,
+html[data-theme='dark'] .dialog,
+html[data-theme='dark'] .profile-form,
+html[data-theme='dark'] .security-settings > section,
+html[data-theme='dark'] .profile-preview,
+html[data-theme='dark'] .kind-switch,
+html[data-theme='dark'] .outline-button,
+html[data-theme='dark'] .load-older-button,
+html[data-theme='dark'] .message-reactions button,
+html[data-theme='dark'] .community-avatar,
+html[data-theme='dark'] .conversation-avatar,
+html[data-theme='dark'] .message-avatar,
+html[data-theme='dark'] .chat-title-avatar { background: var(--subtle); color: var(--ink); }
+html[data-theme='dark'] input,
+html[data-theme='dark'] textarea,
+html[data-theme='dark'] select,
+html[data-theme='dark'] .stack-form input,
+html[data-theme='dark'] .profile-form input,
+html[data-theme='dark'] .profile-form textarea,
+html[data-theme='dark'] .security-form input:not([type=checkbox]),
+html[data-theme='dark'] .security-form select { border-color: var(--line); background: var(--surface); color: var(--ink); }
+html[data-theme='dark'] .stack-form label,
+html[data-theme='dark'] .profile-form label,
+html[data-theme='dark'] .security-form label,
+html[data-theme='dark'] .security-settings > section > label,
+html[data-theme='dark'] .conversation-summary strong,
+html[data-theme='dark'] .sidebar-empty strong,
+html[data-theme='dark'] .message-meta strong,
+html[data-theme='dark'] .message-content p,
+html[data-theme='dark'] .message-content ul,
+html[data-theme='dark'] .message-content ol,
+html[data-theme='dark'] .message-placeholder strong,
+html[data-theme='dark'] .manager-section h3,
+html[data-theme='dark'] .manager-row span,
+html[data-theme='dark'] .role-editor-heading strong,
+html[data-theme='dark'] .security-settings h4,
+html[data-theme='dark'] .session-row strong { color: var(--ink); }
+html[data-theme='dark'] .channel-item,
+html[data-theme='dark'] .community-item,
+html[data-theme='dark'] .community-actions button,
+html[data-theme='dark'] .invite-code button,
+html[data-theme='dark'] .profile-settings summary,
+html[data-theme='dark'] .security-settings summary,
+html[data-theme='dark'] .more-button,
+html[data-theme='dark'] .mobile-back { color: var(--muted); }
+html[data-theme='dark'] .message-content pre { border-color: var(--line); background: var(--subtle); color: var(--ink); }
+html[data-theme='dark'] .message-content :not(pre) > code { background: var(--soft); color: var(--ink); }
+html[data-theme='dark'] .message-content a { color: #a9c9e4; }
+html[data-theme='dark'] .intro-copy,
+html[data-theme='dark'] .intro-rule,
+html[data-theme='dark'] .profile-copy span,
+html[data-theme='dark'] .conversation-summary > span,
+html[data-theme='dark'] .message-meta time,
+html[data-theme='dark'] .message-placeholder,
+html[data-theme='dark'] .composer-footer,
+html[data-theme='dark'] .chat-title p,
+html[data-theme='dark'] .connection-status,
+html[data-theme='dark'] .chat-footer,
+html[data-theme='dark'] .welcome-panel > p:not(.eyebrow) { color: var(--muted); }
+html[data-theme='dark'] .message-reactions button:hover,
+html[data-theme='dark'] .message-reactions button.selected,
+html[data-theme='dark'] .kind-switch button.active { background: #3a4652; color: #f3f5f7; }
+html[data-theme='dark'] .primary-button { color: #171a1e; }
+html[data-theme='dark'] .message-composer textarea,
+html[data-theme='dark'] .conversation-item,
+html[data-theme='dark'] .community-item,
+html[data-theme='dark'] .channel-item { color: var(--ink); }
+.typing-indicator { padding: 4px 14px 8px; color: #839097; font-size: 11px; }
+html[data-theme='dark'] .signout-button { color: #b4bfc7; }
+
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+/* Confirm and prompt dialogs. */
+.dialog-actions button { min-height: 40px; margin-top: 0; padding: 0 16px; font-size: 13px; }
+.dialog-actions .danger-button { border-color: #b3261e; background: #b3261e; color: #fff; font-weight: 600; }
+.dialog-actions .danger-button:hover { background: #8f1d17; }
+html[data-theme='dark'] .dialog-actions .danger-button { border-color: #c4352c; background: #c4352c; color: #fff; }
+
+/*
+ * Base look for controls that no feature rule styles. :where() gives these zero
+ * specificity, so every existing class or context rule still takes precedence.
+ */
+:where(button:not([class])) { padding: 6px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 500; cursor: pointer; transition: background .15s, border-color .15s; }
+:where(button:not([class]):hover:not(:disabled)) { background: var(--subtle); border-color: var(--faint); }
+:where(button:disabled) { opacity: .5; cursor: not-allowed; }
+:where(input:not([type='checkbox']):not([type='radio']), select, textarea) { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 13px; }
+:where(textarea) { resize: vertical; line-height: 1.5; }
+:where(input, select, textarea) { font-weight: 400; }
+:where(select) { cursor: pointer; }
+:where(input[type='checkbox'], input[type='radio']) { width: 16px; height: 16px; accent-color: var(--accent); }
+:where(label) { cursor: default; }
+.audit-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.manager-section > label { display: grid; gap: 5px; color: #68747a; font-size: 11px; }
+html[data-theme='dark'] .manager-section > label { color: var(--muted); }
+.manager-row small { color: var(--muted); font-size: 10px; }
+
+/* Reaction picker, opened from the React button under a message. */
+.react-wrapper { position: relative; display: inline-flex; }
+.reaction-picker { position: absolute; z-index: 15; left: 0; bottom: calc(100% + 6px); display: flex; gap: 2px; padding: 5px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); box-shadow: 0 8px 24px rgba(20, 30, 40, .14); }
+.reaction-picker button { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: transparent; font-size: 17px; line-height: 1; cursor: pointer; }
+.reaction-picker button:hover, .reaction-picker button[aria-pressed='true'] { background: var(--accent-soft); }
+.reaction-picker button:disabled { opacity: .5; cursor: wait; }
+
+/* Message actions: a small floating group, visible on hover, focus or after a tap. */
+.message-status { display: flex; gap: 10px; margin-top: 3px; color: var(--muted); font-size: 10px; }
+.message-toolbar { position: absolute; z-index: 5; top: -14px; right: 6px; display: flex; gap: 1px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 2px 8px rgba(20, 30, 40, .1); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.message-row:hover .message-toolbar, .message-row:focus-within .message-toolbar { opacity: 1; pointer-events: auto; }
+.toolbar-button { width: 28px; height: 28px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.toolbar-button:hover, .toolbar-button[aria-expanded='true'] { background: var(--accent-soft); color: var(--ink); }
+.reaction-picker { top: calc(100% + 6px); right: 0; bottom: auto; left: auto; }
+.message-menu { position: absolute; z-index: 15; top: calc(100% + 6px); right: 0; display: grid; min-width: 120px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px rgba(20, 30, 40, .14); }
+.message-menu button { padding: 7px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer; }
+.message-menu button:hover, .message-menu button:focus-visible { background: var(--accent-soft); }
+.message-menu button.danger { color: #b3261e; }
+html[data-theme='dark'] .message-menu button.danger { color: #ff8a80; }
+
+/* Minimum target sizes (24px everywhere, larger for touch). */
+.sidebar-profile summary, .signout-button { display: inline-flex; align-items: center; min-height: 24px; }
+.section-heading button, .community-actions button, .invite-code button { min-width: 24px; min-height: 24px; }
+.new-button { min-width: 31px; }
+
+/* Small screens and touch: message actions sit under the message instead of floating over its text. */
+@media (hover: none), (max-width: 700px) {
+  .message-toolbar { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; border: 0; box-shadow: none; clip-path: inset(50%); opacity: 1; pointer-events: auto; }
+  .message-row:hover .message-toolbar { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; border: 0; clip-path: inset(50%); }
+  .message-row.active .message-toolbar, .message-row:focus-within .message-toolbar { position: static; width: max-content; height: auto; margin-top: 6px; padding: 2px; overflow: visible; border: 1px solid var(--line); clip-path: none; }
+  .toolbar-button { width: 38px; height: 38px; }
+  .reaction-picker, .message-menu { right: auto; left: 0; }
+  .reaction-picker button { width: 38px; height: 38px; }
+  .message-menu button { padding: 11px 14px; font-size: 13px; }
+}
+@media (pointer: coarse) {
+  .sidebar-profile summary, .signout-button { min-height: 40px; padding-inline: 6px; }
+  .section-heading button, .community-actions button, .invite-code button { min-width: 40px; min-height: 40px; }
+  .new-button { width: 40px; height: 40px; }
+  .conversation-item, .channel-item, .community-item { min-height: 44px; }
+  .dialog-close { width: 40px; height: 40px; }
+}
+
+/* Text fields: one clean accent border on focus instead of a separate outline with a gap. */
+input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-visible, select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.message-composer textarea:focus-visible { box-shadow: none; }

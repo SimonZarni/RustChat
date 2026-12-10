@@ -1,0 +1,175 @@
+/* --- Responsive polish (phones to wide monitors) --- */
+.notification-entry, .people-entry { font-size: 13px; }
+.notification-entry-row { display: flex; align-items: center; gap: .5rem; }
+.notification-entry-row .notification-row { flex: 1; min-width: 0; }
+.notification-filters { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .75rem; }
+.notification-filters label { display: grid; gap: .3rem; flex: 1 1 120px; }
+.notification-filters select { min-height: 38px; padding: 0 .5rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.voice-start-button { flex: none; white-space: nowrap; }
+.chat-title p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The chat column can be narrow on wide screens too, so the header wraps whenever it runs out of room. */
+.chat-header { flex-wrap: wrap; row-gap: 8px; padding-block: 8px; }
+.chat-title { flex: 1 1 90px; }
+.connection-status { margin-left: 0; }
+@media (max-width: 600px) {
+  .chat-header { gap: 8px; }
+}
+/* Keyboard hints are noise on narrow windows and touch screens, and wrap into a tall column. */
+@media (max-width: 760px), (hover: none) {
+  .composer-footer > .composer-hint, .sidebar-search kbd { display: none; }
+  .composer-actions { margin-left: auto; }
+}
+
+/* --- Bell, settings entry and the settings page --- */
+.sidebar-actions { display: flex; align-items: center; gap: 8px; }
+.bell-button, .settings-button { position: relative; display: inline-grid; place-items: center; padding: 0; }
+.bell-badge { position: absolute; top: -7px; right: -7px; min-width: 18px; height: 18px; padding: 0 4px; display: grid; place-items: center; border-radius: 9px; background: var(--accent); color: #fff; font: 700 10px/1 ui-monospace, monospace; }
+html[data-theme='dark'] .bell-badge { color: #11151a; }
+.sidebar-profile .profile-copy { flex: 1 1 0; min-width: 0; }
+.sidebar-profile .profile-copy strong, .sidebar-profile .profile-copy span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.settings-page { position: fixed; z-index: 4; inset: 0; display: flex; flex-direction: column; background: var(--canvas); color: var(--ink); }
+.settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px clamp(16px, 4vw, 40px); border-bottom: 1px solid var(--line); background: var(--surface); }
+.settings-header h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.02em; outline: none; }
+.settings-close { min-height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer; }
+.settings-close:hover { background: var(--subtle); }
+.settings-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 290px) minmax(0, 1fr); }
+.settings-nav { overflow-y: auto; padding: 14px 12px; border-right: 1px solid var(--line); background: var(--surface); }
+.settings-nav ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.settings-nav button { width: 100%; min-height: 44px; display: grid; gap: 2px; padding: 9px 12px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.settings-nav button strong { font-size: 14px; font-weight: 600; }
+.settings-nav button small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.settings-nav button:hover { background: var(--subtle); }
+.settings-nav button.selected { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.settings-content { min-width: 0; overflow-y: auto; padding: 26px clamp(16px, 4vw, 48px) 56px; }
+.settings-content > * { max-width: 600px; }
+.settings-content h2 { margin: 0 0 4px; font-size: 24px; font-weight: 600; letter-spacing: -.03em; outline: none; }
+.settings-lead { margin: 0 0 22px; }
+.settings-back { display: none; align-items: center; gap: 8px; min-height: 40px; margin: 0 0 8px; padding: 0 12px 0 0; border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+
+.settings-card { display: grid; gap: 14px; }
+.settings-card label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.settings-card input:not([type=checkbox]):not([type=radio]), .settings-card select, .settings-card textarea { width: 100%; min-width: 0; min-height: 42px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.settings-card textarea { resize: vertical; }
+.settings-card .security-form { display: grid; gap: 14px; }
+.settings-card .privacy-toggle { display: flex; align-items: center; gap: 10px; }
+.settings-card .privacy-toggle input { width: auto; min-height: 0; margin: 0; }
+.settings-card h4 { margin: 8px 0 0; color: var(--ink); font-size: 14px; }
+.settings-card .muted { margin: 0; font-size: 13px; line-height: 1.6; }
+.settings-card .notice { margin-top: 0; }
+.settings-card .primary-button, .settings-card .outline-button, .settings-card .account-delete-button { justify-self: start; min-height: 40px; margin: 0; padding: 0 16px; font-size: 13px; }
+.settings-card .session-row { padding-top: 12px; border-top-color: var(--line); }
+.settings-card .session-row strong { color: var(--ink); font-size: 13px; }
+.settings-card .session-row small { color: var(--muted); font-size: 12px; white-space: normal; }
+.settings-card .session-row button { min-height: 36px; padding: 0 12px; font-size: 12px; }
+.notification-preferences-panel .dnd-settings:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.notification-preferences-panel select { width: 100%; min-height: 42px; margin-top: 7px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.notification-preferences-panel .dialog-actions { justify-content: flex-start; }
+.notification-preferences-panel .notice { margin-top: 14px; }
+
+@media (max-width: 620px) {
+  .settings-body { grid-template-columns: minmax(0, 1fr); }
+  .settings-nav { border-right: 0; }
+  .settings-page[data-view='nav'] .settings-content { display: none; }
+  .settings-page[data-view='content'] .settings-nav { display: none; }
+  /* On the section list nothing is open yet, so nothing should look selected. */
+  .settings-page[data-view='nav'] .settings-nav button.selected { background: transparent; box-shadow: none; }
+  .settings-back { display: inline-flex; }
+  .settings-close-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+.secondary-button { min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.secondary-button:hover { background: var(--subtle); }
+.settings-card .current-session { color: var(--ink); font-size: 12px; font-weight: 600; }
+.settings-card .current-session::before { content: '●'; margin-right: 6px; color: #3f8f66; }
+
+/* --- Message search --- */
+button.sidebar-search { width: calc(100% - 26px); font: inherit; font-size: 11px; text-align: left; cursor: pointer; background: transparent; }
+button.sidebar-search:hover { background: var(--subtle); }
+.dialog.search-dialog { width: min(100%, 680px); max-height: min(780px, calc(100dvh - 36px)); overflow-y: auto; }
+.search-form { display: grid; gap: 12px; margin-top: 14px; }
+.search-form label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.search-form input, .search-form select { width: 100%; min-width: 0; min-height: 42px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.search-filters summary { display: flex; align-items: center; min-height: 36px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.search-filter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
+.search-status { min-height: 18px; margin: 12px 0 6px; color: var(--muted); font-size: 13px; }
+.search-results { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.search-result { width: 100%; display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.search-result:hover { background: var(--subtle); }
+.search-result-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+.search-result-meta strong { color: var(--ink); font-size: 13px; }
+.search-snippet { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.search-snippet mark { padding: 0 2px; border-radius: 3px; background: var(--accent-soft); color: var(--ink); box-shadow: inset 0 -2px var(--accent); }
+.search-more { margin-top: 12px; }
+.message-row.search-hit { border-radius: 8px; background: var(--accent-soft); outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 540px) { .search-filter-grid { grid-template-columns: 1fr; } }
+
+/* --- @mention suggestions --- */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.message-composer { position: relative; }
+.mention-suggestions { position: absolute; z-index: 6; left: 12px; bottom: calc(100% + 6px); min-width: 200px; max-width: calc(100% - 24px); margin: 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: 0 10px 30px rgb(0 0 0 / 14%); }
+.mention-suggestions li { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px; border-radius: 7px; color: var(--ink); font-size: 14px; cursor: pointer; }
+.mention-suggestions li.selected, .mention-suggestions li:hover { background: var(--accent-soft); }
+.mention-avatar { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--subtle); color: var(--ink); font-size: 11px; font-weight: 700; }
+
+/* --- Emoji picker --- */
+/* The picker is positioned against the whole composer, not its small button, so it can never hang off a narrow screen. */
+.emoji-wrapper { display: inline-flex; }
+.emoji-button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 18px; line-height: 1; cursor: pointer; }
+.emoji-button:hover:not(:disabled) { background: var(--subtle); }
+.emoji-button:disabled { opacity: .5; cursor: not-allowed; }
+.emoji-picker { position: absolute; z-index: 7; right: 0; bottom: calc(100% + 8px); width: min(340px, calc(100vw - 32px)); display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 34px rgb(0 0 0 / 16%); }
+.emoji-picker input[type='search'] { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.emoji-scroll { max-height: 260px; overflow-y: auto; }
+.emoji-group-name { margin: 8px 0 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
+.emoji-grid button { aspect-ratio: 1; min-height: 34px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: transparent; font-size: 20px; cursor: pointer; }
+.emoji-grid button:hover, .emoji-grid button:focus-visible { background: var(--accent-soft); }
+.emoji-empty { margin: 8px 0; color: var(--muted); font-size: 13px; }
+
+/* --- Drag-and-drop and paste attachments --- */
+.attach-notice { margin: 6px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.drop-overlay { position: fixed; z-index: 8; inset: 0; display: grid; place-items: center; background: rgb(20 24 28 / 55%); pointer-events: none; }
+.drop-overlay span { padding: 18px 28px; border: 2px dashed var(--accent); border-radius: 14px; background: var(--surface); color: var(--ink); font-size: 16px; font-weight: 600; }
+
+/* --- Unread divider --- */
+.unread-divider { display: flex; align-items: center; gap: 12px; margin: 14px 0 6px; color: var(--accent); font-size: 12px; font-weight: 700; letter-spacing: .04em; }
+.unread-divider::before, .unread-divider::after { content: ''; flex: 1; height: 1px; background: var(--accent); opacity: .6; }
+.unread-divider span { padding: 2px 10px; border: 1px solid var(--accent); border-radius: 999px; }
+
+/* Incoming webhooks */
+.bot-badge { margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: var(--accent-soft); color: var(--ink); border: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; vertical-align: middle; }
+.webhooks-panel { margin-top: 12px; }
+.webhooks-panel h3 { flex: 1; margin: 0; }
+.webhook-secret { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
+.webhook-secret input { width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit; font-size: 12px; }
+.thread-new { color: var(--accent); }
+
+.threads-inbox { width: min(540px, calc(100vw - 32px)); max-height: min(720px, 90vh); overflow-y: auto; }
+.threads-inbox-list { list-style: none; padding: 0; margin: 16px 0; display: grid; gap: 8px; }
+.threads-inbox-list button { width: 100%; display: grid; gap: 5px; text-align: left; padding: 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.threads-inbox-list button:hover { background: var(--subtle); }
+.threads-inbox-list small { color: var(--muted); }
+
+.document-preview-dialog { width: min(900px, calc(100vw - 32px)); max-height: 90vh; overflow: auto; }
+.document-preview-dialog iframe { display: block; width: 100%; height: min(70vh, 700px); border: 1px solid var(--line); }
+.document-preview-text { max-height: 65vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--surface); color: var(--ink); }
+.attachment-error { flex-basis: 100%; color: var(--danger, #b12626); font-size: 12px; }
+
+.attachment-download-status { flex-basis: 100%; color: var(--muted); font-size: 12px; }
+
+.member-picker { display: grid; gap: 6px; min-width: 0; }
+.member-picker label { display: grid; gap: 5px; }
+.member-picker p { margin: 0; }
+.moderation-record { display: grid; gap: 10px; min-width: 0; }
+.moderation-record h4 { margin: 0; font-size: 12px; }
+.moderation-record label { display: grid; gap: 5px; min-width: 0; }
+.moderation-record textarea, .moderation-record input, .moderation-record select { min-width: 0; max-width: 100%; }
+.moderation-record ol, .moderation-record ul { display: grid; gap: 8px; margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.moderation-record p { margin: 0; }
+.moderation-note-body { white-space: pre-wrap; }
+/* A checkbox row inside a stacked form, which otherwise stretches every input. */
+.stack-form label.inline-check { display: flex; align-items: center; gap: 8px; }
+.stack-form label.inline-check input { width: 18px; height: 18px; flex: none; padding: 0; }
+.override-permissions { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.override-permissions label { display: grid; gap: 4px; }
