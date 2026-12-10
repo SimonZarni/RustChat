@@ -8,7 +8,6 @@ import { microphoneError, voiceConnectionError } from './voiceErrors'
 type VoiceToken = { url: string; token: string; expires_at: number }
 export type VoiceTarget = { title: string; tokenPath: string; autoJoin?: boolean; callId?: string }
 
-// eslint-disable-next-line max-lines-per-function -- predates the limit
 export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], onDeclineCall }: { target: VoiceTarget; onClose: () => void; onError: (message: string) => void; incomingCalls?: VoiceInvitation[]; onDeclineCall?: (call: VoiceInvitation) => void }) {
   const [room, setRoom] = useState<Room | null>(null)
   const [participants, setParticipants] = useState<Participant[]>([])

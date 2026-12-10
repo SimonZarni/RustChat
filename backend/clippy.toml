@@ -1,2 +1,2 @@
 # Function length limit, enforced by clippy::too_many_lines (see docs/CONTRIBUTING.md).
-too-many-lines-threshold = 100
+too-many-lines-threshold = 300

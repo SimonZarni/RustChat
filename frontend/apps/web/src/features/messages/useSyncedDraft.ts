@@ -47,7 +47,6 @@ function tabId() {
 }
 
 /** Revision-checked writes never replace another device's changes without consent. */
-// eslint-disable-next-line max-lines-per-function -- predates the limit
 export function useSyncedDraft(userId: string, conversationId: string, rootId?: string) {
   const legacyKey = `rustchat:draft:${userId}:${conversationId}${rootId ? `:thread:${rootId}` : ''}`
   const [localKey] = useState(() => `${legacyKey}:local:${tabId()}:${runtimeId}`)

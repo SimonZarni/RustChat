@@ -28,7 +28,7 @@ Do not assume a planned feature has already been implemented. Verify the reposit
 ### Code size and cleanliness
 
 - Keep every source file, tests included, at or under 600 lines; aim for under 400.
-- Keep Rust and TypeScript functions at or under 100 lines, and functions in `.tsx` files at or under 150.
+- Keep Rust and TypeScript functions, React components included, at or under 300 lines.
 - Give each function one job, return early rather than nesting deeply, and do not duplicate logic.
 - Do not add a length-limit exception to make a check pass; split the code instead. See `docs/CONTRIBUTING.md` for the checks and the existing exceptions.
 

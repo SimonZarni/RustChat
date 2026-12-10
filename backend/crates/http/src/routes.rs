@@ -154,7 +154,6 @@ fn auth_routes() -> Router<AppState> {
         .route("/auth/sessions/{session_id}", delete(auth::revoke_session))
 }
 
-#[expect(clippy::too_many_lines, reason = "predates the limit")]
 /// Routes served by the `communities` module.
 fn communities_routes() -> Router<AppState> {
     Router::new()

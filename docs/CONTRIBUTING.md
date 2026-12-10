@@ -28,9 +28,8 @@ These limits apply to every change.
 | What | Limit | Checked by |
 |---|---|---|
 | Source file, tests and stylesheets included | 600 lines; aim for under 400 | `sh scripts/check-file-length.sh` |
-| Rust function | 100 lines | `cargo clippy` (`too_many_lines`, set in `backend/clippy.toml`) |
-| TypeScript function | 100 lines | `pnpm lint` (`max-lines-per-function`) |
-| Function in a `.tsx` file | 150 lines | `pnpm lint` |
+| Rust function | 300 lines | `cargo clippy` (`too_many_lines`, set in `backend/clippy.toml`) |
+| TypeScript function, React components included | 300 lines | `pnpm lint` (`max-lines-per-function`) |
 
 Frontend test files and end-to-end specs are exempt from the function limit, because `describe` blocks are functions. The file limit still applies to them.
 

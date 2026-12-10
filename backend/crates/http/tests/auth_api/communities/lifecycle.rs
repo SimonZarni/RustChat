@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[expect(clippy::too_many_lines, reason = "predates the limit")]
 pub(super) async fn invites_ownership_and_deletion(
     scene: &Scene,
     invites: &Invites,

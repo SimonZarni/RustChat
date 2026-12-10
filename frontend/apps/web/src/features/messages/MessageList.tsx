@@ -57,7 +57,6 @@ const deliveryLabel = (deliveredTo: number, readBy: number) =>
 const countReached = (cursors: Record<string, number>, userId: string, sequence: number) =>
   Object.entries(cursors).filter(([reader, position]) => reader !== userId && position >= sequence).length
 
-// eslint-disable-next-line max-lines-per-function -- predates the limit
 export function MessageList({
   user, title, messages, conversationId, readPositionAtOpen = null, loading, olderCursor, loadingOlder, onLoadOlder, profiles, reactions, pendingReactions,
   readCursors, deliveryCursors, typingUserId, onToggleReaction, onReply, onEdit, onDelete, onMarkUnread, communityId, onThread, onPin, pinnedIds, threadUnread, voiceHistory = [], highlightMessageId, hasMoreCalls, loadingOlderCalls, onLoadOlderCalls,

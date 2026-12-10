@@ -54,7 +54,6 @@ type Params = {
  * events into the conversation and community state. Events are only a
  * low-latency hint; the HTTP history is the source of truth.
  */
-// eslint-disable-next-line max-lines-per-function -- predates the limit
 export function useRealtime({ user, activeId, socketRef, conversation, communities, onNotification, onConversationActivity, onVoiceCall, presenceConversationIds = [] }: Params) {
   const [connected, setConnected] = useState(false)
   const [presence, setPresence] = useState<Record<string, boolean>>({})
@@ -66,7 +65,6 @@ export function useRealtime({ user, activeId, socketRef, conversation, communiti
   useLayoutEffect(() => { latest.current = { conversation, communities, userId: user?.id, onNotification, onConversationActivity, onVoiceCall } })
 
   const userId = user?.id
-  // eslint-disable-next-line max-lines-per-function -- predates the limit
   useEffect(() => {
     if (!userId) return
     let stopped = false
