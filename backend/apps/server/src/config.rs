@@ -1,5 +1,10 @@
 //! Runtime configuration, read from environment variables.
 
+mod accounts;
+mod attachments;
+mod limits;
+mod server;
+mod services;
 mod types;
 pub use types::*;
 
@@ -53,371 +58,34 @@ pub struct Config {
     pub malware_scanner: Option<MalwareScannerConfig>,
 }
 
-fn is_valid_origin(origin: &str) -> bool {
-    let Some(host) = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))
-    else {
-        return false;
-    };
-    !host.is_empty() && !host.contains(['/', '?', '#', ' ', '@'])
-}
+/// Reads one setting by name.
+type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 impl Config {
-    #[expect(clippy::too_many_lines, reason = "predates the limit")]
     /// Build configuration from a lookup function (injectable for tests).
+    /// Settings are checked in this order, so the first invalid one is the one reported.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
-        let bind_addr = lookup("RUSTCHAT_BIND")
-            .unwrap_or_else(|| DEFAULT_BIND.to_owned())
-            .parse()
-            .map_err(|_| ConfigError::InvalidBindAddr)?;
-
+        let lookup: Lookup<'_> = &lookup;
+        let bind_addr = server::bind_addr(lookup)?;
         let database_url = DatabaseUrl::from_lookup(&lookup)?;
-
-        let db_max_connections = match lookup("RUSTCHAT_DB_MAX_CONNECTIONS") {
-            None => DEFAULT_DB_MAX_CONNECTIONS,
-            Some(raw) => raw
-                .parse::<u32>()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or(ConfigError::InvalidDbMaxConnections)?,
-        };
-
-        let registration = match lookup("RUSTCHAT_REGISTRATION").as_deref() {
-            None | Some("open") => RegistrationPolicy::Open,
-            Some("closed") => RegistrationPolicy::Closed,
-            Some(_) => return Err(ConfigError::InvalidRegistration),
-        };
-
-        let admin_user_ids = lookup("RUSTCHAT_ADMIN_USER_IDS")
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(|value| {
-                Uuid::parse_str(value)
-                    .map(UserId::from_uuid)
-                    .map_err(|_| ConfigError::InvalidAdminUserIds)
-            })
-            .collect::<Result<HashSet<_>, _>>()?;
-
-        let group_member_limit = match lookup("RUSTCHAT_GROUP_MEMBER_LIMIT") {
-            None => DEFAULT_GROUP_MEMBER_LIMIT,
-            Some(raw) => raw
-                .parse::<usize>()
-                .ok()
-                .filter(|n| (2..=MAX_GROUP_MEMBER_LIMIT).contains(n))
-                .ok_or(ConfigError::InvalidGroupMemberLimit)?,
-        };
-
-        let session_idle_timeout = match lookup("RUSTCHAT_SESSION_IDLE_TIMEOUT_DAYS") {
-            None => time::Duration::days(DEFAULT_SESSION_IDLE_DAYS),
-            Some(raw) => time::Duration::days(
-                raw.parse::<i64>()
-                    .ok()
-                    .filter(|n| (1..=MAX_SESSION_IDLE_DAYS).contains(n))
-                    .ok_or(ConfigError::InvalidSessionIdleTimeout)?,
-            ),
-        };
-
-        let default_rate_limits = RateLimitConfig::default();
-        let rate_limit = |key: &str, default: u32| -> Result<u32, ConfigError> {
-            match lookup(key) {
-                None => Ok(default),
-                Some(raw) => raw
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|limit| (1..=MAX_RATE_LIMIT).contains(limit))
-                    .ok_or(ConfigError::InvalidRateLimit),
-            }
-        };
-        let rate_limits = RateLimitConfig {
-            login_per_ip: RateLimitRule {
-                max: rate_limit(
-                    "RUSTCHAT_LOGIN_PER_IP_LIMIT",
-                    default_rate_limits.login_per_ip.max,
-                )?,
-                window: default_rate_limits.login_per_ip.window,
-            },
-            login_failures_per_user: RateLimitRule {
-                max: rate_limit(
-                    "RUSTCHAT_LOGIN_PER_USERNAME_LIMIT",
-                    default_rate_limits.login_failures_per_user.max,
-                )?,
-                window: default_rate_limits.login_failures_per_user.window,
-            },
-            register_per_ip: RateLimitRule {
-                max: rate_limit(
-                    "RUSTCHAT_REGISTER_PER_IP_LIMIT",
-                    default_rate_limits.register_per_ip.max,
-                )?,
-                window: default_rate_limits.register_per_ip.window,
-            },
-        };
-
-        let mfa = match lookup("RUSTCHAT_MFA_ENCRYPTION_KEY").filter(|v| !v.trim().is_empty()) {
-            None => None,
-            Some(raw) => {
-                let issuer = lookup("RUSTCHAT_MFA_ISSUER")
-                    .map(|value| value.trim().to_owned())
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or_else(|| "RustChat".to_owned());
-                if issuer.chars().count() > 64 || issuer.contains(':') {
-                    return Err(ConfigError::InvalidMfaIssuer);
-                }
-                Some(MfaConfig {
-                    key: MfaKey::parse_hex(&raw)?,
-                    issuer,
-                })
-            }
-        };
-
-        let default_api = ApiRateLimitConfig::default();
-        let api_rule = |key: &str, default: RateLimitRule| -> Result<RateLimitRule, ConfigError> {
-            Ok(RateLimitRule {
-                max: rate_limit(key, default.max)?,
-                window: default.window,
-            })
-        };
-        let api_rate_limits = ApiRateLimitConfig {
-            reads_per_user: api_rule("RUSTCHAT_API_READ_LIMIT", default_api.reads_per_user)?,
-            writes_per_user: api_rule("RUSTCHAT_API_WRITE_LIMIT", default_api.writes_per_user)?,
-            messages_per_user: api_rule(
-                "RUSTCHAT_MESSAGE_SEND_LIMIT",
-                default_api.messages_per_user,
-            )?,
-            creations_per_user: api_rule("RUSTCHAT_CREATE_LIMIT", default_api.creations_per_user)?,
-            unauthenticated_per_ip: api_rule(
-                "RUSTCHAT_UNAUTHENTICATED_LIMIT",
-                default_api.unauthenticated_per_ip,
-            )?,
-        };
-
-        let allowed_origins: Vec<String> = lookup("RUSTCHAT_ALLOWED_ORIGINS")
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|origin| !origin.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if allowed_origins.is_empty() {
-            return Err(ConfigError::MissingAllowedOrigins);
-        }
-        if !allowed_origins.iter().all(|o| is_valid_origin(o)) {
-            return Err(ConfigError::InvalidAllowedOrigin);
-        }
-
-        // Secure by default; `false` is for plain-HTTP local development only.
-        let cookie_secure = match lookup("RUSTCHAT_COOKIE_SECURE").as_deref() {
-            None | Some("true") => true,
-            Some("false") => false,
-            Some(_) => return Err(ConfigError::InvalidCookieSecure),
-        };
-
-        // 0 (default): use the TCP peer address. N > 0: the server is only
-        // reachable through N trusted reverse proxies; use X-Forwarded-For.
-        let client_ip = match lookup("RUSTCHAT_TRUSTED_PROXY_HOPS") {
-            None => ClientIpSource::Peer,
-            Some(raw) => {
-                let hops: usize = raw
-                    .parse()
-                    .map_err(|_| ConfigError::InvalidTrustedProxyHops)?;
-                NonZeroUsize::new(hops).map_or(ClientIpSource::Peer, |trusted_hops| {
-                    ClientIpSource::ForwardedFor { trusted_hops }
-                })
-            }
-        };
-
-        let smtp_host = lookup("RUSTCHAT_SMTP_HOST").filter(|value| !value.trim().is_empty());
-        let email_from = lookup("RUSTCHAT_EMAIL_FROM").filter(|value| !value.trim().is_empty());
-        let public_url = lookup("RUSTCHAT_PUBLIC_URL").filter(|value| !value.trim().is_empty());
-        let email = if smtp_host.is_none() && email_from.is_none() && public_url.is_none() {
-            None
-        } else {
-            let host = smtp_host.ok_or(ConfigError::IncompleteEmailConfig)?;
-            let from = email_from.ok_or(ConfigError::IncompleteEmailConfig)?;
-            let public_url = public_url.ok_or(ConfigError::IncompleteEmailConfig)?;
-            let port = lookup("RUSTCHAT_SMTP_PORT")
-                .unwrap_or_else(|| "465".to_owned())
-                .parse::<u16>()
-                .ok()
-                .filter(|port| *port > 0)
-                .ok_or(ConfigError::InvalidSmtpPort)?;
-            let username = lookup("RUSTCHAT_SMTP_USERNAME").filter(|value| !value.is_empty());
-            let password = lookup("RUSTCHAT_SMTP_PASSWORD").filter(|value| !value.is_empty());
-            if username.is_some() != password.is_some() {
-                return Err(ConfigError::IncompleteSmtpCredentials);
-            }
-            Some(EmailConfig {
-                host,
-                port,
-                username,
-                password,
-                from,
-                public_url,
-            })
-        };
-
-        let s3_endpoint = lookup("RUSTCHAT_S3_ENDPOINT").filter(|value| !value.trim().is_empty());
-        let s3_bucket = lookup("RUSTCHAT_S3_BUCKET").filter(|value| !value.trim().is_empty());
-        let s3_access_key = lookup("RUSTCHAT_S3_ACCESS_KEY_ID").filter(|value| !value.is_empty());
-        let s3_secret_key =
-            lookup("RUSTCHAT_S3_SECRET_ACCESS_KEY").filter(|value| !value.is_empty());
-        let s3_region = lookup("RUSTCHAT_S3_REGION").filter(|value| !value.trim().is_empty());
-        let configured = [
-            s3_endpoint.is_some(),
-            s3_bucket.is_some(),
-            s3_access_key.is_some(),
-            s3_secret_key.is_some(),
-            s3_region.is_some(),
-        ];
-        let object_storage = if configured.iter().all(|value| !value) {
-            None
-        } else if configured.iter().any(|value| !value) {
-            return Err(ConfigError::IncompleteObjectStorageConfig);
-        } else {
-            let endpoint = s3_endpoint.unwrap();
-            let valid_scheme = endpoint.starts_with("https://") || endpoint.starts_with("http://");
-            let authority = endpoint
-                .split_once("://")
-                .map(|(_, rest)| rest)
-                .unwrap_or_default();
-            if !valid_scheme
-                || authority.is_empty()
-                || authority.contains(['/', '?', '#', '@', ' '])
-                || (cookie_secure && endpoint.starts_with("http://"))
-            {
-                return Err(ConfigError::InvalidObjectStorageEndpoint);
-            }
-            Some(ObjectStorageConfig {
-                endpoint,
-                region: s3_region.unwrap(),
-                bucket: s3_bucket.unwrap(),
-                access_key: s3_access_key.unwrap(),
-                secret_key: s3_secret_key.unwrap(),
-            })
-        };
-
-        let vapid_public =
-            lookup("RUSTCHAT_WEB_PUSH_VAPID_PUBLIC_KEY").filter(|v| !v.trim().is_empty());
-        let vapid_private =
-            lookup("RUSTCHAT_WEB_PUSH_VAPID_PRIVATE_KEY_PEM").filter(|v| !v.trim().is_empty());
-        let vapid_subject = lookup("RUSTCHAT_WEB_PUSH_SUBJECT").filter(|v| !v.trim().is_empty());
-        let push_configured = [
-            vapid_public.is_some(),
-            vapid_private.is_some(),
-            vapid_subject.is_some(),
-        ];
-        let web_push = if push_configured.iter().all(|v| !v) {
-            None
-        } else if push_configured.iter().any(|v| !v) {
-            return Err(ConfigError::IncompleteWebPushConfig);
-        } else {
-            let public_key = vapid_public.unwrap();
-            let private_key_pem = vapid_private.unwrap().replace("\\n", "\n");
-            let subject = vapid_subject.unwrap();
-            if public_key.len() < 80
-                || public_key.len() > 100
-                || !public_key
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                || !(private_key_pem.contains("-----BEGIN PRIVATE KEY-----")
-                    || private_key_pem.contains("-----BEGIN EC PRIVATE KEY-----"))
-                || !(subject.starts_with("mailto:") || subject.starts_with("https://"))
-            {
-                return Err(ConfigError::InvalidWebPushConfig);
-            }
-            Some(WebPushConfig {
-                public_key,
-                private_key_pem,
-                subject,
-            })
-        };
-
-        let livekit_url = lookup("RUSTCHAT_LIVEKIT_URL").filter(|v| !v.trim().is_empty());
-        let livekit_key = lookup("RUSTCHAT_LIVEKIT_API_KEY").filter(|v| !v.trim().is_empty());
-        let livekit_secret = lookup("RUSTCHAT_LIVEKIT_API_SECRET").filter(|v| !v.trim().is_empty());
-        let livekit_set = [
-            livekit_url.is_some(),
-            livekit_key.is_some(),
-            livekit_secret.is_some(),
-        ];
-        let livekit = if livekit_set.iter().all(|set| !set) {
-            None
-        } else if livekit_set.iter().any(|set| !set) {
-            return Err(ConfigError::IncompleteLiveKitConfig);
-        } else {
-            let url = livekit_url.unwrap();
-            let authority = url
-                .strip_prefix("wss://")
-                .or_else(|| url.strip_prefix("ws://"))
-                .unwrap_or_default();
-            if authority.is_empty()
-                || authority.contains(['/', '?', '#', '@', ' '])
-                || (cookie_secure && url.starts_with("ws://"))
-                || livekit_key
-                    .as_ref()
-                    .is_some_and(|key| key.contains([' ', '\n', '\r']))
-                || livekit_secret
-                    .as_ref()
-                    .is_some_and(|secret| secret.len() < 16)
-            {
-                return Err(ConfigError::InvalidLiveKitUrl);
-            }
-            Some(LiveKitConfig {
-                url,
-                api_key: livekit_key.unwrap(),
-                api_secret: livekit_secret.unwrap(),
-            })
-        };
-
-        let attachment_max_mib = lookup("RUSTCHAT_ATTACHMENT_MAX_MIB")
-            .map(|raw| {
-                raw.parse::<u64>()
-                    .ok()
-                    .filter(|n| (1..=MAX_ATTACHMENT_MAX_MIB).contains(n))
-                    .ok_or(ConfigError::InvalidAttachmentMax)
-            })
-            .transpose()?
-            .unwrap_or(DEFAULT_ATTACHMENT_MAX_MIB);
-        let attachment_quota_gib = lookup("RUSTCHAT_ATTACHMENT_QUOTA_GIB")
-            .map(|raw| {
-                raw.parse::<u64>()
-                    .ok()
-                    .filter(|n| (1..=100_000).contains(n))
-                    .ok_or(ConfigError::InvalidAttachmentQuota)
-            })
-            .transpose()?
-            .unwrap_or(DEFAULT_ATTACHMENT_QUOTA_GIB);
-
-        let malware_scanner = match lookup("RUSTCHAT_CLAMAV_ADDR").filter(|v| !v.trim().is_empty())
-        {
-            None => None,
-            Some(address) => {
-                let address = address.trim().to_owned();
-                let valid_address = address.rsplit_once(':').is_some_and(|(host, port)| {
-                    !host.is_empty()
-                        && !host.contains(['/', '?', '#', '@', ' '])
-                        && port.parse::<u16>().is_ok_and(|port| port != 0)
-                });
-                let timeout_secs = lookup("RUSTCHAT_CLAMAV_TIMEOUT_SECS")
-                    .map(|raw| {
-                        raw.parse::<u64>()
-                            .ok()
-                            .filter(|n| (1..=600).contains(n))
-                            .ok_or(ConfigError::InvalidMalwareScanner)
-                    })
-                    .transpose()?
-                    .unwrap_or(60);
-                if !valid_address || object_storage.is_none() {
-                    return Err(ConfigError::InvalidMalwareScanner);
-                }
-                Some(MalwareScannerConfig {
-                    address,
-                    timeout: std::time::Duration::from_secs(timeout_secs),
-                })
-            }
-        };
+        let db_max_connections = server::db_max_connections(lookup)?;
+        let registration = accounts::registration(lookup)?;
+        let admin_user_ids = accounts::admin_user_ids(lookup)?;
+        let group_member_limit = accounts::group_member_limit(lookup)?;
+        let session_idle_timeout = accounts::session_idle_timeout(lookup)?;
+        let rate_limits = limits::rate_limits(lookup)?;
+        let mfa = accounts::mfa(lookup)?;
+        let api_rate_limits = limits::api_rate_limits(lookup)?;
+        let allowed_origins = server::allowed_origins(lookup)?;
+        let cookie_secure = server::cookie_secure(lookup)?;
+        let client_ip = server::client_ip(lookup)?;
+        let email = services::email(lookup)?;
+        let object_storage = services::object_storage(lookup, cookie_secure)?;
+        let web_push = services::web_push(lookup)?;
+        let livekit = services::livekit(lookup, cookie_secure)?;
+        let attachment_max_file_bytes = attachments::max_file_bytes(lookup)?;
+        let attachment_quota_bytes = attachments::quota_bytes(lookup)?;
+        let malware_scanner = attachments::malware_scanner(lookup, object_storage.is_some())?;
 
         Ok(Self {
             bind_addr,
@@ -437,10 +105,8 @@ impl Config {
             object_storage,
             web_push,
             livekit,
-            attachment_max_file_bytes: i64::try_from(attachment_max_mib * 1024 * 1024)
-                .map_err(|_| ConfigError::InvalidAttachmentMax)?,
-            attachment_quota_bytes: i64::try_from(attachment_quota_gib * 1024 * 1024 * 1024)
-                .map_err(|_| ConfigError::InvalidAttachmentQuota)?,
+            attachment_max_file_bytes,
+            attachment_quota_bytes,
             malware_scanner,
         })
     }
