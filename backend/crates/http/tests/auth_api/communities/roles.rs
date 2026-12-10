@@ -2,20 +2,27 @@
 
 use super::*;
 
-#[expect(clippy::too_many_lines, reason = "predates the limit")]
+/// The role Bobby holds, which lets them manage roles ranked below it.
+struct Manager {
+    bobby_id: String,
+    role_id: String,
+    role_uri: String,
+    assign_uri: String,
+}
+
 pub(super) async fn roles_and_overrides(scene: &Scene, invites: &Invites) -> String {
-    let Scene {
-        app,
-        second_channel,
-        second_channel_uri,
-        ..
-    } = scene;
+    let manager = assign_manager_role(scene).await;
+    manager_controls_only_lower_roles(scene).await;
+    manager_cannot_touch_equal_rank(scene, invites, &manager).await;
+    channel_overrides_and_cleanup(scene, &manager).await;
+    manager.bobby_id
+}
+
+async fn assign_manager_role(scene: &Scene) -> Manager {
+    let app = &scene.app;
     let alice = scene.alice.as_str();
     let bobby = scene.bobby.as_str();
     let community_id = scene.community_id.as_str();
-    let channel_id = scene.channel_id.as_str();
-    let conversation_id = scene.conversation_id.as_str();
-    let carol_id = invites.carol_id.as_str();
 
     let role_uri = format!("/api/v1/communities/{community_id}/roles");
     let role = send(
@@ -97,6 +104,21 @@ pub(super) async fn roles_and_overrides(scene: &Scene, invites: &Invites) -> Str
     )
     .await;
     assert_eq!(owner_role_update.status, StatusCode::OK);
+
+    Manager {
+        bobby_id: bobby_id.to_owned(),
+        role_id: role_id.to_owned(),
+        role_uri,
+        assign_uri,
+    }
+}
+
+async fn manager_controls_only_lower_roles(scene: &Scene) {
+    let app = &scene.app;
+    let alice = scene.alice.as_str();
+    let bobby = scene.bobby.as_str();
+    let community_id = scene.community_id.as_str();
+
     let subordinate = send(
         app,
         Call {
@@ -169,6 +191,17 @@ pub(super) async fn roles_and_overrides(scene: &Scene, invites: &Invites) -> Str
     )
     .await;
     assert_eq!(delete_lower_role.status, StatusCode::NO_CONTENT);
+}
+
+async fn manager_cannot_touch_equal_rank(scene: &Scene, invites: &Invites, manager: &Manager) {
+    let app = &scene.app;
+    let bobby = scene.bobby.as_str();
+    let community_id = scene.community_id.as_str();
+    let carol_id = invites.carol_id.as_str();
+    let bobby_id = manager.bobby_id.as_str();
+    let role_id = manager.role_id.as_str();
+    let role_uri = manager.role_uri.as_str();
+
     let assign_equal_rank = send(
         app,
         Call {
@@ -197,7 +230,7 @@ pub(super) async fn roles_and_overrides(scene: &Scene, invites: &Invites) -> Str
         app,
         Call {
             method: Method::DELETE,
-            uri: &role_uri,
+            uri: role_uri,
             body: None,
             cookie: Some(bobby),
             origin: Some(ORIGIN),
@@ -205,6 +238,23 @@ pub(super) async fn roles_and_overrides(scene: &Scene, invites: &Invites) -> Str
     )
     .await;
     assert_eq!(delete_equal_rank.status, StatusCode::NOT_FOUND);
+}
+
+async fn channel_overrides_and_cleanup(scene: &Scene, manager: &Manager) {
+    let Scene {
+        app,
+        second_channel,
+        second_channel_uri,
+        ..
+    } = scene;
+    let alice = scene.alice.as_str();
+    let bobby = scene.bobby.as_str();
+    let channel_id = scene.channel_id.as_str();
+    let conversation_id = scene.conversation_id.as_str();
+    let role_id = manager.role_id.as_str();
+    let role_uri = manager.role_uri.as_str();
+    let assign_uri = manager.assign_uri.as_str();
+
     let override_uri = format!("/api/v1/channels/{channel_id}/permissions/{role_id}");
     let conflicting_override = send(
         app,
@@ -253,7 +303,7 @@ pub(super) async fn roles_and_overrides(scene: &Scene, invites: &Invites) -> Str
             app,
             Call {
                 method: Method::DELETE,
-                uri: &assign_uri,
+                uri: assign_uri,
                 body: None,
                 cookie: Some(alice),
                 origin: Some(ORIGIN)
@@ -268,7 +318,7 @@ pub(super) async fn roles_and_overrides(scene: &Scene, invites: &Invites) -> Str
             app,
             Call {
                 method: Method::DELETE,
-                uri: &role_uri,
+                uri: role_uri,
                 body: None,
                 cookie: Some(alice),
                 origin: Some(ORIGIN)
@@ -308,6 +358,4 @@ pub(super) async fn roles_and_overrides(scene: &Scene, invites: &Invites) -> Str
         .status,
         StatusCode::NOT_FOUND
     );
-
-    bobby_id.to_owned()
 }
