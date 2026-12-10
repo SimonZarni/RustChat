@@ -1,116 +1,66 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { DialogProvider } from './components/Dialogs'
-import { AccountFooter } from './features/account/AccountFooter'
+import { useProfile } from './features/account/useProfile'
 import { AuthScreen } from './features/auth/AuthScreen'
 import { VerifyEmailScreen } from './features/auth/VerifyEmailScreen'
-import { CommunitySection } from './features/communities/CommunitySection'
 import { useCommunities } from './features/communities/useCommunities'
-import { ConversationList } from './features/conversations/ConversationList'
-import { NewConversationDialog } from './features/conversations/NewConversationDialog'
-import { PeopleDialog } from './features/social/PeopleDialog'
-import { NotificationDialog } from './features/notifications/NotificationDialog'
-import { useNotifications } from './features/notifications/useNotifications'
-import { SettingsPage } from './features/settings/SettingsPage'
-import { SearchDialog } from './features/search/SearchDialog'
-import type { SearchHit } from './features/search/useMessageSearch'
-import { useProfile } from './features/account/useProfile'
 import { ChatPanel } from './features/messages/ChatPanel'
-import { ThreadsInbox } from './features/messages/ThreadsInbox'
 import { useConversation } from './features/messages/useConversation'
+import { useNotifications } from './features/notifications/useNotifications'
 import { useRealtime } from './features/realtime/useRealtime'
-import { api, errorMessage } from './lib/api'
-import { conversationShortcut, displayName, searchShortcut } from './lib/format'
-import { readVerifyEmailToken } from './lib/links'
-import { useTheme } from './lib/useTheme'
-import type { Category, Channel, Conversation, User } from './types'
-import type { VoiceTarget } from './features/voice/VoiceRoomDialog'
+import { activeView } from './features/shell/activeView'
+import { useCalls } from './features/shell/useCalls'
+import { useConversationList, useConversationPolling } from './features/shell/useConversationList'
+import { useBrowserClick, useDeepLinks } from './features/shell/useDeepLinks'
+import { useDialogs, useShortcuts } from './features/shell/useDialogs'
+import { useMessageJump } from './features/shell/useMessageJump'
+import { useOpenNotified } from './features/shell/useOpenNotified'
+import { useSession, type Session } from './features/shell/useSession'
+import { WorkspaceDialogs } from './features/shell/WorkspaceDialogs'
+import { WorkspaceSidebar } from './features/shell/WorkspaceSidebar'
 import { useVoiceCalls } from './features/voice/useVoiceCalls'
 import { useVoiceHistory } from './features/voice/useVoiceHistory'
-import { IncomingCallDialog } from './features/voice/IncomingCallDialog'
-import type { Notification as InboxNotification } from './features/notifications/useNotifications'
-const VoiceRoomDialog = lazy(() => import('./features/voice/VoiceRoomDialog').then((module) => ({ default: module.VoiceRoomDialog })))
-
-/** Quiet period that merges bursts of reads and messages into one list refresh. */
-const CONVERSATION_REFRESH_DELAY_MS = 800
-/** Fallback for activity that has no realtime signal, such as group messages in conversations that are not open. */
-const CONVERSATION_POLL_MS = 30_000
-const HIGHLIGHT_MS = 3000
+import { api, errorMessage } from './lib/api'
+import { useTheme } from './lib/useTheme'
 
 export default function App() {
   return <DialogProvider><Shell /></DialogProvider>
 }
 
-/** Application shell: session lifecycle and the layout that wires the feature modules together. */
-// eslint-disable-next-line max-lines-per-function -- predates the limit
+/** Application shell: shows the sign-in screens until there is a user, then the workspace. */
 function Shell() {
+  const session = useSession()
+  const workspace = useWorkspace(session)
+  const { user, verifyEmailToken, setVerifyEmailToken } = session
+
+  if (verifyEmailToken !== null) {
+    return <VerifyEmailScreen token={verifyEmailToken} onContinue={() => { window.history.replaceState({}, '', '/'); setVerifyEmailToken(null) }} />
+  }
+  if (session.checkingSession) return <main className="loading-screen"><span className="brand-mark">R</span><p>Opening RustChat…</p></main>
+  if (!user) return <AuthScreen onAuthenticated={session.setUser} initialNotice={session.signedOutNotice} />
+
+  return <Workspace {...workspace} user={user} />
+}
+
+/** Connects the feature modules. It runs even while signed out, so state survives the sign-in screens. */
+function useWorkspace(session: Session) {
   const [theme, setTheme] = useTheme()
-  const [user, setUser] = useState<User | null>(null)
-  const [checkingSession, setCheckingSession] = useState(true)
-  const [signedOutNotice, setSignedOutNotice] = useState('')
   const [error, setError] = useState('')
-  const [verifyEmailToken, setVerifyEmailToken] = useState(readVerifyEmailToken)
-  const [conversations, setConversations] = useState<Conversation[]>([])
-  const [activeId, setActiveId] = useState<string | null>(null)
-  const [showNewConversation, setShowNewConversation] = useState(false)
-  const [showPeople, setShowPeople] = useState(false)
-  const [showNotifications, setShowNotifications] = useState(false)
-  const [showSettings, setShowSettings] = useState(false)
-  const [showSearch, setShowSearch] = useState(false)
-  const [showThreads, setShowThreads] = useState(false)
-  // Wait for the selected conversation to finish loading before opening the result.
-  const [pendingJump, setPendingJump] = useState<{ conversationId: string; messageId: string; sequence: number } | null>(null)
-  const jumpRequest = useRef(0)
-  const [highlightId, setHighlightId] = useState<string | null>(null)
-  const [openThread, setOpenThread] = useState<{ conversation: string; root: string; jump?: { id: string; sequence: number } } | null>(null)
-  const settingsButtonRef = useRef<HTMLButtonElement | null>(null)
-  const settingsWasOpen = useRef(false)
-  // Return focus to the Settings button once the page has closed and the sidebar is interactive again.
-  useEffect(() => {
-    if (settingsWasOpen.current && !showSettings) settingsButtonRef.current?.focus()
-    settingsWasOpen.current = showSettings
-  }, [showSettings])
-  const [pendingPush, setPendingPush] = useState(() => {
-    const query = new URLSearchParams(window.location.search)
-    const messageId = query.get('message_notification')
-    return messageId || query.get('notifications') === '1' ? { messageId } : null
-  })
-  const [pendingCallPush, setPendingCallPush] = useState(() => new URLSearchParams(window.location.search).get('voice_call'))
-  const [voiceTarget, setVoiceTarget] = useState<VoiceTarget | null>(null)
-  const [startingCall, setStartingCall] = useState(false)
-  const [mobileList, setMobileList] = useState(true)
+  const dialogs = useDialogs()
   const socketRef = useRef<WebSocket | null>(null)
-  const conversationRequestRef = useRef(0)
-  const navigationRequestRef = useRef(0)
-  const callSessionRef = useRef(0)
-  const startingCallRef = useRef(false)
-  const receivedActivityRef = useRef(false)
-  const refreshTimerRef = useRef(0)
-  const browserClickRef = useRef<(item: InboxNotification | undefined) => void>(() => {})
-  const onBrowserClick = useCallback((item: InboxNotification | undefined) => browserClickRef.current(item), [])
+  const browserClick = useBrowserClick()
+  const { user } = session
+  const userId = user?.id
 
   const communities = useCommunities(user, setError)
-  const { profile, setProfile } = useProfile(user, setError)
-  const notifications = useNotifications(user, setError, onBrowserClick)
+  const userProfile = useProfile(user, setError)
+  const notifications = useNotifications(user, setError, browserClick.onClick)
   const voiceCalls = useVoiceCalls(user, setError)
-  const refreshNotifications = useCallback(() => { void notifications.refresh().catch(() => {}) }, [notifications.refresh])
-  const userId = user?.id
-  const refreshConversations = useCallback(async (selectFirst = false) => {
-    if (!userId) return
-    const request = ++conversationRequestRef.current
-    const result = await api<{ conversations: Conversation[] }>('/api/v1/conversations?limit=100')
-    if (request !== conversationRequestRef.current) return
-    setConversations(result.conversations)
-    if (selectFirst && !receivedActivityRef.current) setActiveId((current) => current ?? result.conversations[0]?.id ?? null)
-  }, [userId])
-  // Previews, ordering and unread counts come from the server. Reads, sends and
-  // incoming activity ask for a refresh, coalesced so a burst makes one request.
-  const scheduleConversationRefresh = useCallback(() => {
-    if (refreshTimerRef.current) return
-    refreshTimerRef.current = window.setTimeout(() => {
-      refreshTimerRef.current = 0
-      void refreshConversations().catch(() => {})
-    }, CONVERSATION_REFRESH_DELAY_MS)
-  }, [refreshConversations])
+  const list = useConversationList(userId)
+  const { activeId, conversations, scheduleConversationRefresh, refreshConversations, receivedActivityRef } = list
+
+  const { refresh: reloadNotifications } = notifications
+  const refreshNotifications = useCallback(() => { void reloadNotifications().catch(() => {}) }, [reloadNotifications])
   const handleMessagesRead = useCallback(() => { refreshNotifications(); scheduleConversationRefresh() }, [refreshNotifications, scheduleConversationRefresh])
   const conversation = useConversation(activeId, socketRef, setError, handleMessagesRead)
   const voiceHistory = useVoiceHistory(userId, activeId, conversations.some((item) => item.id === activeId))
@@ -119,311 +69,69 @@ function Shell() {
     receivedActivityRef.current = true
     refreshNotifications()
     void refreshConversations().catch((cause: unknown) => setError(errorMessage(cause, 'Could not refresh conversations')))
-  }, [refreshNotifications, refreshConversations])
-  const handleVoiceCall = useCallback(() => { void voiceCalls.refresh(); void voiceHistory.refresh() }, [voiceCalls.refresh, voiceHistory.refresh])
+  }, [refreshNotifications, refreshConversations, receivedActivityRef])
+  const { refresh: reloadCalls } = voiceCalls
+  const { refresh: reloadCallHistory } = voiceHistory
+  const handleVoiceCall = useCallback(() => { void reloadCalls(); void reloadCallHistory() }, [reloadCalls, reloadCallHistory])
   const presenceConversationIds = useMemo(() => conversations.filter((item) => item.kind === 'direct').map((item) => item.id), [conversations])
   const realtime = useRealtime({ user, activeId, socketRef, conversation, communities, onNotification: handleNotification, onConversationActivity: scheduleConversationRefresh, onVoiceCall: handleVoiceCall, presenceConversationIds })
 
-  const notificationTargets = useMemo(() => [
-    ...conversations.map((item) => ({ id: item.id, label: item.kind === 'direct' ? item.members.filter((memberId) => memberId !== user?.id).map((memberId) => conversation.profiles[memberId]?.username).find(Boolean) ?? 'Direct message' : item.name ?? 'Group conversation' })),
-  ], [conversations, user?.id, conversation.profiles])
-  const notificationCommunities = useMemo(() => communities.communities.map(({ id, name }) => ({ id, name })), [communities.communities])
-  const notificationNames = useMemo(() => Object.fromEntries(notifications.items.filter((item) => item.actor_id && item.actor_username).reverse().map((item) => [item.actor_id!, item.actor_username!])), [notifications.items])
-
-  const openConversation = useCallback((conversationId: string) => {
-    navigationRequestRef.current += 1
-    setActiveId(conversationId)
-    setMobileList(false)
-  }, [])
-
-  const openNotifiedConversation = useCallback(async (conversationId: string, communityId: string | null) => {
-    const request = ++navigationRequestRef.current
-    // Discard any older list request so it cannot overwrite the newly loaded conversation.
-    conversationRequestRef.current += 1
-    try {
-      if (communityId) {
-        const [channels, categories] = await Promise.all([
-          api<{ channels: Channel[] }>(`/api/v1/communities/${communityId}/channels`),
-          api<{ categories: Category[] }>(`/api/v1/communities/${communityId}/categories`),
-        ])
-        if (request !== navigationRequestRef.current) return false
-        if (!channels.channels.some((channel) => channel.conversation_id === conversationId)) throw new Error('This channel is no longer available.')
-        communities.setSelectedCommunityId(communityId)
-        communities.setChannels(channels.channels)
-        communities.setCategories(categories.categories)
-        setError('')
-        openConversation(conversationId)
-        return true
-      }
-      const result = await api<{ conversation: Conversation }>(`/api/v1/conversations/${conversationId}`)
-      if (request !== navigationRequestRef.current) return false
-      conversationRequestRef.current += 1
-      setConversations((current) => [result.conversation, ...current.filter((item) => item.id !== result.conversation.id)])
-      setError('')
-      openConversation(conversationId)
-      return true
-    } catch (cause) {
-      if (request === navigationRequestRef.current) setError(errorMessage(cause, 'Could not open conversation'))
-      return false
-    }
-  }, [communities.setSelectedCommunityId, communities.setChannels, communities.setCategories, openConversation])
-
-  function openSearchHit(hit: SearchHit) {
-    const request = ++jumpRequest.current
-    setShowSearch(false)
-    setHighlightId(null)
-    setPendingJump(null)
-    void openNotifiedConversation(hit.conversation_id, hit.channel?.community_id ?? null).then((opened) => {
-      if (!opened || request !== jumpRequest.current) return
-      if (hit.thread_root_id) setOpenThread({ conversation: hit.conversation_id, root: hit.thread_root_id, jump: { id: hit.message_id, sequence: hit.sequence } })
-      else { setOpenThread(null); setPendingJump({ conversationId: hit.conversation_id, messageId: hit.message_id, sequence: hit.sequence }) }
-    })
-  }
-
-  const { jumpToMessage, activeIdRef } = conversation
-  // Fetch the bounded page containing the result directly, regardless of its age.
-  useEffect(() => {
-    if (!pendingJump || activeId !== pendingJump.conversationId || conversation.loading) return
-    const request = jumpRequest.current
-    setPendingJump(null)
-    void jumpToMessage({ id: pendingJump.messageId, conversation_id: pendingJump.conversationId, sequence: pendingJump.sequence }).then((found) => {
-      if (found && request === jumpRequest.current && activeIdRef.current === pendingJump.conversationId) setHighlightId(pendingJump.messageId)
-    })
-  }, [pendingJump, activeId, conversation.loading, jumpToMessage, activeIdRef])
-  useEffect(() => {
-    if (!highlightId) return
-    const timer = window.setTimeout(() => setHighlightId(null), HIGHLIGHT_MS)
-    return () => window.clearTimeout(timer)
-  }, [highlightId])
-
-  useEffect(() => {
-    if (!pendingCallPush || !userId) return
-    let alive = true
-    void api<{ calls: import('./features/voice/useVoiceCalls').VoiceInvitation[] }>('/api/v1/voice-calls').then(async ({ calls }) => {
-      if (!alive) return
-      const call = Array.isArray(calls) ? calls.find((item) => item.id === pendingCallPush) : undefined
-      if (call) {
-        await openNotifiedConversation(call.conversation_id, null)
-        if (!alive) return
-        if (call.response === 'missed') setError('This call has ended or was missed.')
-        void voiceCalls.refresh()
-      } else setError('This call is no longer available.')
-      const url = new URL(window.location.href)
-      url.searchParams.delete('voice_call')
-      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
-      setPendingCallPush(null)
-    }).catch((cause: unknown) => { if (alive) setError(errorMessage(cause, 'Could not open the call')) })
-    return () => { alive = false }
-  }, [pendingCallPush, userId, openNotifiedConversation, voiceCalls.refresh])
-
-  useEffect(() => {
-    browserClickRef.current = (item) => {
-      if (!item) { setShowNotifications(true); return }
-      void notifications.markRead(item.id).catch((cause: unknown) => setError(errorMessage(cause, 'Could not update notification')))
-      if (item.conversation_id) void openNotifiedConversation(item.conversation_id, item.community_id)
-      else if (item.community_id) { navigationRequestRef.current += 1; communities.setSelectedCommunityId(item.community_id); setActiveId(null); setMobileList(true) }
-      else setShowPeople(true)
-    }
-    return () => { browserClickRef.current = () => {} }
-  }, [notifications.markRead, openNotifiedConversation, communities.setSelectedCommunityId])
-
-  useEffect(() => {
-    if (!pendingPush || !userId || notifications.loadedForUser !== userId) return
-    const item = pendingPush.messageId ? notifications.items.find((candidate) => candidate.message_id === pendingPush.messageId) : undefined
-    const url = new URL(window.location.href)
-    url.searchParams.delete('message_notification')
-    url.searchParams.delete('notifications')
-    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
-    setPendingPush(null)
-    browserClickRef.current(item)
-  }, [pendingPush, userId, notifications.items, notifications.loadedForUser])
-
-  useEffect(() => {
-    let alive = true
-    api<{ user: User }>('/api/v1/auth/me')
-      .then(({ user: current }) => { if (alive) setUser(current) })
-      .catch(() => {})
-      .finally(() => { if (alive) setCheckingSession(false) })
-    return () => { alive = false }
-  }, [])
-
-  useEffect(() => {
-    if (!userId) return
-    void refreshConversations(true).catch((cause: unknown) => setError(errorMessage(cause, 'Could not load conversations')))
-    const onFocus = () => { void refreshConversations().catch(() => {}) }
-    window.addEventListener('focus', onFocus)
-    const poll = window.setInterval(() => { if (document.visibilityState === 'visible') void refreshConversations().catch(() => {}) }, CONVERSATION_POLL_MS)
-    return () => {
-      conversationRequestRef.current += 1
-      window.removeEventListener('focus', onFocus)
-      window.clearInterval(poll)
-      window.clearTimeout(refreshTimerRef.current)
-      refreshTimerRef.current = 0
-    }
-  }, [userId, refreshConversations])
-
-  // Ctrl/⌘ + K opens the new-conversation dialog unless the user is typing; Ctrl/⌘ + Shift + F opens search.
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const target = event.target
-      const typing = target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-      if (!typing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        setShowNewConversation(true)
-      }
-      // Ctrl/⌘ + Shift + F opens message search, including from inside the composer.
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
-        event.preventDefault()
-        setShowSearch(true)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  const openNotified = useOpenNotified(list, communities, setError)
+  const jump = useMessageJump(activeId, conversation, openNotified)
+  const calls = useCalls(voiceCalls, openNotified, setError)
+  useDeepLinks({ userId, list, dialogs, communities, notifications, voiceCalls, openNotified, browserClick, onError: setError })
+  useConversationPolling(list, userId, setError)
+  useShortcuts(dialogs)
 
   function endSession(notice: string) {
-    conversationRequestRef.current += 1; navigationRequestRef.current += 1
-    callSessionRef.current += 1
-    receivedActivityRef.current = false
-    const callId = voiceTarget?.callId
-    setVoiceTarget(null)
-    if (callId) void api(`/api/v1/voice-calls/${callId}`, { method: 'DELETE' }).catch(() => {})
-    setUser(null); setError(''); setSignedOutNotice(notice); setShowSettings(false)
-    setConversations([]); setActiveId(null)
+    list.reset()
+    calls.reset()
+    session.setUser(null); setError(''); session.setSignedOutNotice(notice); dialogs.setShowSettings(false)
     conversation.reset()
     communities.reset()
     notifications.reset()
   }
 
   async function signOut() {
-    if (voiceTarget?.callId) {
-      try { await api(`/api/v1/voice-calls/${voiceTarget.callId}`, { method: 'DELETE' }) } catch { /* The invitation may already have ended. */ }
-    }
+    await calls.cancelBeforeSignOut()
     try { await api('/api/v1/auth/logout', { method: 'POST' }) } catch { /* Clear local state even if the session expired. */ }
     endSession('')
   }
 
-  if (verifyEmailToken !== null) {
-    return <VerifyEmailScreen token={verifyEmailToken} onContinue={() => { window.history.replaceState({}, '', '/'); setVerifyEmailToken(null) }} />
+  return {
+    theme, setTheme, error, setError, dialogs, communities, userProfile, notifications, voiceCalls, list, conversation, voiceHistory,
+    realtime, openNotified, jump, calls, endSession, signOut, setUser: session.setUser,
   }
-  if (checkingSession) return <main className="loading-screen"><span className="brand-mark">R</span><p>Opening RustChat…</p></main>
-  if (!user) return <AuthScreen onAuthenticated={setUser} initialNotice={signedOutNotice} />
+}
 
-  const activeConversation = conversations.find((item) => item.id === activeId)
-  const activeChannel = communities.channels.find((channel) => channel.conversation_id === activeId)
-  const selectedCommunity = communities.communities.find((item) => item.id === communities.selectedCommunityId)
-  const selectedChannelCount = communities.channels.filter((channel) => channel.community_id === communities.selectedCommunityId).length
-  const directPeerName = activeConversation?.kind === 'direct'
-    ? activeConversation.members.filter((memberId) => memberId !== user.id).map((memberId) => conversation.profiles[memberId]?.username).find(Boolean)
-    : undefined
-  const title = activeChannel?.name ?? (activeConversation ? directPeerName ?? displayName(activeConversation, user.id) : 'Your messages')
-  const active = activeId && (activeConversation || activeChannel) ? {
-    id: activeId,
-    title,
-    subtitle: activeConversation?.kind === 'group'
-      ? `${activeConversation.members.length} members`
-      : activeChannel ? `${selectedChannelCount} channels · ${selectedCommunity?.name ?? 'Community'}` : 'Private conversation',
-    avatar: activeChannel ? '#' : activeConversation?.kind === 'group' ? 'G' : 'D',
-    placeholder: activeChannel ? `Message #${activeChannel.name}` : `Message ${title}`,
-    readOnly: activeChannel?.read_only ?? false,
-    voiceCapable: Boolean(activeConversation && !activeChannel),
-    communityId: activeChannel?.community_id,
-    threadCapable: activeChannel ? activeChannel.channel_type !== 'voice' : Boolean(activeConversation),
-  } : null
-  const incomingCall = !voiceTarget && !startingCall ? voiceCalls.calls.find((call) => call.response === 'pending') : undefined
-  const busyCalls = voiceTarget ? voiceCalls.calls.filter((call) => call.response === 'pending') : []
-  const missedCalls = voiceCalls.calls.filter((call) => call.response === 'missed')
-
-  async function startVoiceCall() {
-    if (!active || startingCallRef.current || voiceTarget) return
-    startingCallRef.current = true
-    const session = callSessionRef.current
-    setStartingCall(true)
-    try {
-      const result = await api<{ id: string }>(`/api/v1/conversations/${active.id}/voice-calls`, { method: 'POST' })
-      if (session !== callSessionRef.current) { void api(`/api/v1/voice-calls/${result.id}`, { method: 'DELETE' }).catch(() => {}); return }
-      setVoiceTarget({ title: active.title, tokenPath: `/api/v1/conversations/${active.id}/voice-token`, autoJoin: true, callId: result.id })
-    } catch (cause) { setError(errorMessage(cause, 'Could not start call')) }
-    finally { startingCallRef.current = false; setStartingCall(false) }
-  }
-
-  function closeVoice() {
-    const callId = voiceTarget?.callId
-    setVoiceTarget(null)
-    if (callId) void api(`/api/v1/voice-calls/${callId}`, { method: 'DELETE' }).catch(() => {})
-  }
+function Workspace(props: ReturnType<typeof useWorkspace> & { user: NonNullable<Session['user']> }) {
+  const { user, error, setError, dialogs, communities, userProfile, list, conversation, voiceHistory, realtime, jump, calls } = props
+  const active = activeView({
+    activeId: list.activeId, userId: user.id, conversations: list.conversations, channels: communities.channels,
+    communities: communities.communities, selectedCommunityId: communities.selectedCommunityId, profiles: conversation.profiles,
+  })
 
   return (
     <main className="workspace">
-      <aside className="workspace-rail" inert={showSettings}>
-        <div className="rail-brand" aria-label="RustChat">R</div>
-        <div className="rail-divider" />
-        <div className="rail-avatar" title={user.username}>{user.username.slice(0, 1).toUpperCase()}</div>
-        <div className="rail-spacer" />
-        <button className="rail-account" onClick={() => void signOut()} aria-label={`Sign out ${user.username}`} title="Sign out">↗</button>
-      </aside>
-      <aside className={`conversation-sidebar ${mobileList ? 'mobile-visible' : ''}`} inert={showSettings}>
-        <header className="sidebar-header">
-          <div><p className="eyebrow">YOUR WORKSPACE</p><h1>Messages</h1></div>
-          <div className="sidebar-actions">
-            <button className="new-button bell-button" aria-label={notifications.unreadCount ? `Notifications, ${notifications.unreadCount} unread` : 'Notifications'} title="Notifications" onClick={() => setShowNotifications(true)}>
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8" /><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" /></svg>
-              {notifications.unreadCount > 0 && <span className="bell-badge" aria-hidden="true">{notifications.unreadCount > 99 ? '99+' : notifications.unreadCount}</span>}
-            </button>
-            <button className="new-button" onClick={() => setShowNewConversation(true)} aria-label="New conversation" title={`New conversation (${conversationShortcut})`}>+</button>
-          </div>
-        </header>
-        <button type="button" className="sidebar-search" onClick={() => setShowThreads(true)}><span aria-hidden="true">#</span><span>Threads</span></button>
-        <button type="button" className="sidebar-search" onClick={() => setShowSearch(true)} title={`Search messages (${searchShortcut})`}><span aria-hidden="true">⌕</span><span>Search messages</span><kbd aria-hidden="true">{searchShortcut}</kbd></button>
-        <button className="people-entry" onClick={() => setShowPeople(true)}><span aria-hidden="true">◎</span> Friends &amp; blocked</button>
-        {missedCalls.map((call) => <div className="notification-entry" key={call.id} role="status"><span>Missed call from {call.caller_username}</span><button type="button" onClick={() => void voiceCalls.respond(call, 'dismissed')}>Dismiss</button></div>)}
-        <CommunitySection
-          state={communities} user={user} activeId={activeId} onOpenConversation={openConversation}
-          onClearActive={() => { navigationRequestRef.current += 1; setActiveId(null) }} onChannelDeleted={(id) => setActiveId((current) => current === id ? null : current)} onJoinVoice={(channel) => setVoiceTarget({ title: channel.name, tokenPath: `/api/v1/channels/${channel.id}/voice-token` })} onError={setError}
-        />
-        <div className="section-heading dm-heading">
-          <span>DIRECT MESSAGES</span>
-          <button onClick={() => setShowNewConversation(true)} aria-label="New direct message">+</button>
-        </div>
-        <ConversationList
-          conversations={conversations} activeId={activeId} userId={user.id} profiles={conversation.profiles} notificationNames={notificationNames} presence={realtime.presence}
-          onSelect={(id) => { openConversation(id); setError('') }} onStart={() => setShowNewConversation(true)}
-        />
-        <AccountFooter ref={settingsButtonRef} user={user} profile={profile} onOpenSettings={() => setShowSettings(true)} onSignOut={() => void signOut()} />
-      </aside>
+      <WorkspaceSidebar
+        user={user} profile={userProfile.profile} list={list} dialogs={dialogs} calls={calls} voiceCalls={props.voiceCalls}
+        communities={communities} notifications={props.notifications} conversation={conversation} presence={realtime.presence}
+        onSignOut={() => void props.signOut()} onError={setError}
+      />
       <ChatPanel
-        user={user} active={active} hiddenOnMobile={mobileList} inert={showSettings} connected={realtime.connected} error={error}
-        highlightMessageId={highlightId} thread={openThread} onThreadChange={setOpenThread} voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
-        onOpenPinned={(message) => { jumpRequest.current++; setHighlightId(null); setPendingJump(null); if (message.thread_root_id) { setOpenThread({ conversation: message.conversation_id, root: message.thread_root_id, jump: { id: message.id, sequence: message.sequence } }) } else { setOpenThread(null); void conversation.jumpToMessage(message).then((found) => { if (found) setHighlightId(message.id) }) } }}
-        onDismissError={() => setError('')} onBack={() => setMobileList(true)} onMarkedUnread={() => { navigationRequestRef.current += 1; setActiveId(null); setMobileList(true) }} onStart={() => setShowNewConversation(true)}
-        onStartVoice={() => void startVoiceCall()}
-        startingVoice={startingCall}
+        user={user} active={active} hiddenOnMobile={list.mobileList} inert={dialogs.showSettings} connected={realtime.connected} error={error}
+        highlightMessageId={jump.highlightId} thread={jump.openThread} onThreadChange={jump.setOpenThread} voiceHistory={voiceHistory.calls} hasMoreCalls={voiceHistory.hasMore} loadingOlderCalls={voiceHistory.loadingOlder} onLoadOlderCalls={() => void voiceHistory.loadOlder()}
+        onOpenPinned={jump.openPinned}
+        onDismissError={() => setError('')} onBack={() => list.setMobileList(true)} onMarkedUnread={list.showList} onStart={() => dialogs.setShowNewConversation(true)}
+        onStartVoice={() => void calls.startVoiceCall(active)}
+        startingVoice={calls.startingCall}
         conversation={conversation} typingUserId={realtime.typingUserId} onTyping={realtime.sendTyping}
       />
-      {showNewConversation && (
-        <NewConversationDialog
-          onClose={() => setShowNewConversation(false)} onError={setError}
-          onCreated={(created) => { setConversations((current) => [created, ...current.filter((item) => item.id !== created.id)]); openConversation(created.id) }}
-        />
-      )}
-      {showThreads && <ThreadsInbox onClose={() => setShowThreads(false)} onOpen={(item) => { setShowThreads(false); setOpenThread({ conversation: item.conversation_id, root: item.root_id }); void openNotifiedConversation(item.conversation_id, item.community_id) }} />}
-      {showSearch && <SearchDialog conversations={notificationTargets} activeThreadRoot={openThread?.conversation === activeId ? openThread.root : undefined} onClose={() => setShowSearch(false)} onOpen={openSearchHit} />}
-      {showPeople && <PeopleDialog onClose={() => setShowPeople(false)} onError={setError} />}
-      {showNotifications && <NotificationDialog
-        items={notifications.items} unreadCount={notifications.unreadCount} onClose={() => setShowNotifications(false)}
-        onRead={async (id) => { try { await notifications.markRead(id) } catch (cause) { setError(errorMessage(cause, 'Could not update notification')) } }}
-        onReadAll={async () => { try { await notifications.markAllRead() } catch (cause) { setError(errorMessage(cause, 'Could not update notifications')) } }}
-        onRefresh={notifications.refresh}
-        onOpenConversation={(id, _kind, communityId, threadRoot) => { setOpenThread(threadRoot ? { conversation: id, root: threadRoot } : null); void openNotifiedConversation(id, communityId) }} onOpenFriends={() => setShowPeople(true)}
-        onOpenCommunity={(id) => { navigationRequestRef.current += 1; communities.setSelectedCommunityId(id); setActiveId(null); setMobileList(true) }}
-      />}
-      {showSettings && <SettingsPage
-        user={user} profile={profile} onProfileChange={setProfile} theme={theme} onThemeChange={setTheme} onUserChange={setUser} onAccountClosed={endSession}
-        notificationTargets={notificationTargets} notificationCommunities={notificationCommunities}
-        onClose={() => setShowSettings(false)} onError={setError}
-      />}
-      {incomingCall && <IncomingCallDialog key={incomingCall.id} call={incomingCall} onExpire={() => void voiceCalls.refresh()} onAccept={async () => { const session = callSessionRef.current; const conversationId = await voiceCalls.respond(incomingCall, 'accepted'); if (conversationId && session === callSessionRef.current) { void openNotifiedConversation(conversationId, null); setVoiceTarget({ title: incomingCall.caller_username, tokenPath: `/api/v1/conversations/${conversationId}/voice-token`, autoJoin: true }) } }} onDecline={async () => { await voiceCalls.respond(incomingCall, 'declined') }} />}
-      {voiceTarget && <Suspense fallback={null}><VoiceRoomDialog target={voiceTarget} onClose={closeVoice} onError={setError} incomingCalls={busyCalls} onDeclineCall={(call) => void voiceCalls.respond(call, 'declined')} /></Suspense>}
+      <WorkspaceDialogs
+        user={user} userProfile={userProfile} list={list} dialogs={dialogs} calls={calls} jump={jump} communities={communities}
+        notifications={props.notifications} voiceCalls={props.voiceCalls} conversation={conversation} openNotified={props.openNotified}
+        theme={props.theme} onThemeChange={props.setTheme} onUserChange={props.setUser} onAccountClosed={props.endSession} onError={setError}
+      />
     </main>
   )
 }
