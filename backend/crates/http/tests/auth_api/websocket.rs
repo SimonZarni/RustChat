@@ -1,6 +1,7 @@
 //! The realtime WebSocket: acknowledgements, reconnects and slow readers.
 
 mod delivery;
+mod protocol;
 
 use std::{collections::HashSet, net::SocketAddr, time::Duration};
 
