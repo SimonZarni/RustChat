@@ -61,6 +61,7 @@ pub struct AppState {
     pub(crate) outgoing_webhooks:
         Option<Arc<dyn rustchat_application::outgoing_webhooks::OutgoingWebhooks>>,
     pub(crate) voice: Option<VoiceConfig>,
+    pub(crate) video_enabled: bool,
     pub(crate) communities: Arc<rustchat_application::communities::CommunityService>,
     pub(crate) events: broadcast::Sender<Message>,
     pub(crate) typing_events: broadcast::Sender<TypingEvent>,
@@ -113,6 +114,7 @@ impl AppState {
             notifications: None,
             outgoing_webhooks: None,
             voice: None,
+            video_enabled: false,
             communities,
             events: events.messages,
             typing_events: events.typing,
@@ -257,6 +259,12 @@ impl AppState {
 
     pub fn with_voice(mut self, voice: VoiceConfig) -> Self {
         self.voice = Some(voice);
+        self
+    }
+
+    /// Allows camera and screen sharing in voice rooms. Audio only otherwise.
+    pub fn with_video_enabled(mut self, enabled: bool) -> Self {
+        self.video_enabled = enabled;
         self
     }
 

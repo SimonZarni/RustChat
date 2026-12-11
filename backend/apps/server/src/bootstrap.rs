@@ -234,6 +234,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }),
         None => state,
     };
+    let state = state.with_video_enabled(config.video_enabled);
     let storage_client = config.object_storage.as_ref().map(|storage| {
         Arc::new(S3AttachmentStorage::new(
             &storage.endpoint,

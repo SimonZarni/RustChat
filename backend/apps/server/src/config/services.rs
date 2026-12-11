@@ -121,6 +121,15 @@ pub(super) fn web_push(lookup: Lookup<'_>) -> Result<Option<WebPushConfig>, Conf
     })
 }
 
+/// Camera and screen sharing in voice rooms; off unless asked for.
+pub(super) fn video_enabled(lookup: Lookup<'_>) -> Result<bool, ConfigError> {
+    match lookup("RUSTCHAT_VIDEO_ENABLED").as_deref().map(str::trim) {
+        None | Some("" | "false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err(ConfigError::InvalidVideoEnabled),
+    }
+}
+
 /// Voice calls.
 pub(super) fn livekit(
     lookup: Lookup<'_>,

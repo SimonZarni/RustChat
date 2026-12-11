@@ -60,7 +60,11 @@ pub trait CommunityChannels: Send + Sync {
         caller: UserId,
         community: CommunityId,
     ) -> Result<Vec<Channel>, AppError>;
-    async fn can_join_voice(&self, caller: UserId, channel: ChannelId) -> Result<bool, AppError>;
+    async fn voice_permissions(
+        &self,
+        caller: UserId,
+        channel: ChannelId,
+    ) -> Result<Option<u64>, AppError>;
     #[allow(clippy::too_many_arguments)]
     async fn update_channel(
         &self,

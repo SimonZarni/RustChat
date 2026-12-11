@@ -77,12 +77,13 @@ impl CommunityService {
         self.repo.list_channels(caller, community).await
     }
 
-    pub async fn can_join_voice(
+    /// The caller's permissions in a voice channel they may join, or `None`.
+    pub async fn voice_permissions(
         &self,
         caller: UserId,
         channel: ChannelId,
-    ) -> Result<bool, AppError> {
-        self.repo.can_join_voice(caller, channel).await
+    ) -> Result<Option<u64>, AppError> {
+        self.repo.voice_permissions(caller, channel).await
     }
 
     #[allow(clippy::too_many_arguments)]

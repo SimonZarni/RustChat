@@ -66,6 +66,8 @@ pub enum ConfigError {
     IncompleteLiveKitConfig,
     #[error("RUSTCHAT_LIVEKIT_URL must be a ws(s) URL without a path")]
     InvalidLiveKitUrl,
+    #[error("RUSTCHAT_VIDEO_ENABLED must be `true` or `false`")]
+    InvalidVideoEnabled,
 }
 
 /// A database URL. It usually embeds a password, so `Debug` is redacted.

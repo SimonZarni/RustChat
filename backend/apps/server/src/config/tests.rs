@@ -396,3 +396,17 @@ fn debug_output_never_contains_the_database_password() {
     let printed = format!("{config:?}");
     assert!(!printed.contains("secret"), "{printed}");
 }
+
+#[test]
+fn video_is_off_unless_asked_for() {
+    assert!(!with(&[]).unwrap().video_enabled);
+    assert!(
+        with(&[("RUSTCHAT_VIDEO_ENABLED", "true")])
+            .unwrap()
+            .video_enabled
+    );
+    assert_eq!(
+        with(&[("RUSTCHAT_VIDEO_ENABLED", "yes")]),
+        Err(ConfigError::InvalidVideoEnabled)
+    );
+}

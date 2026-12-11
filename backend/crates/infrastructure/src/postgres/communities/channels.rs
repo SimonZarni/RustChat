@@ -237,9 +237,16 @@ impl CommunityChannels for PgCommunityRepository {
         rows.iter().map(channel_from).collect()
     }
 
-    async fn can_join_voice(&self, caller: UserId, channel: ChannelId) -> Result<bool, AppError> {
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.id = $1 AND ch.channel_type = 'voice' AND channel_has_permission($2, ch.id, 513))")
-            .bind(channel.as_uuid()).bind(caller.as_uuid()).fetch_one(&self.pool).await.map_err(db_error)
+    async fn voice_permissions(
+        &self,
+        caller: UserId,
+        channel: ChannelId,
+    ) -> Result<Option<u64>, AppError> {
+        let permissions: Option<i64> = sqlx::query_scalar("SELECT channel_permissions($2, ch.id) FROM community_channels ch WHERE ch.id = $1 AND ch.channel_type = 'voice' AND channel_has_permission($2, ch.id, 513)")
+            .bind(channel.as_uuid()).bind(caller.as_uuid()).fetch_optional(&self.pool).await.map_err(db_error)?;
+        permissions
+            .map(|bits| u64::try_from(bits).map_err(AppError::internal))
+            .transpose()
     }
 
     #[allow(clippy::too_many_arguments)]
