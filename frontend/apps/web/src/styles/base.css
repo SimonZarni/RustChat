@@ -314,8 +314,14 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .voice-avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--canvas); color: var(--accent); font-weight: 700; }
 .voice-speaking { margin-left: auto; color: var(--muted); font-size: 11px; }
 .voice-device { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.voice-device + .voice-device { margin-top: 12px; }
+/* The global input style pads every input, which shortens a range's travel so it cannot reach the end. */
+.voice-device input[type='range'] { width: 100%; min-height: 24px; margin: 0; padding: 0; border: 0; background: transparent; }
 .voice-device select { min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
-.voice-controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 16px; }
+.voice-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
+.voice-controls .outline-button { min-height: 38px; margin-top: 0; padding: 0 12px; font-size: 12px; }
+.voice-controls .voice-leave-button { margin-left: auto; }
+.voice-call-status { margin: 4px 0; font-size: 14px; font-weight: 600; }
 .voice-start-button { min-height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; }
 .voice-leave-button { min-height: 38px; padding: 0 14px; border: 0; border-radius: 8px; background: #a93636; color: white; cursor: pointer; }
 .voice-audio-output { display: none; }

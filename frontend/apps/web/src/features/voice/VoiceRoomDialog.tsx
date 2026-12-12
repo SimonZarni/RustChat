@@ -54,10 +54,10 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
   return (
     <Dialog className="voice-dialog" titleId="voice-room-title" onClose={close}>
       <div className="voice-room">
-        <p className="eyebrow">VOICE CHANNEL</p>
+        <p className="eyebrow">{target.tokenPath.includes('/conversations/') ? 'VOICE CALL' : 'VOICE CHANNEL'}</p>
         <h2 id="voice-room-title">{target.title}</h2>
         {incomingCalls.map((call) => <div key={call.id} role="status"><p>{call.caller_username} is calling. Leave this call to answer.</p><button type="button" onClick={() => onDeclineCall?.(call)}>Decline incoming call</button></div>)}
-        {target.callId && <p role="status">{callStatus(progress)}</p>}
+        {target.callId && <p role="status" className="voice-call-status">{callStatus(progress)}</p>}
         <p className="muted">{room ? `${voice.connectionStatus} · Connection quality: ${voice.connectionQuality.toLowerCase()}` : 'Join with your microphone muted. You can unmute when you are ready.'}</p>
         {!room ? (
           <button className="primary-button" disabled={voice.connecting} onClick={() => void connect()}>{voice.connecting ? 'Connecting…' : 'Join voice'}</button>
