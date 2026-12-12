@@ -2,10 +2,15 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest'
 import { VoiceRoomDialog } from './VoiceRoomDialog'
 
-const controls = vi.hoisted(() => ({ connect: vi.fn(async () => {}), disconnect: vi.fn(), microphone: vi.fn(async (_enabled: boolean) => {}) }))
+const controls = vi.hoisted(() => ({ connect: vi.fn(async () => {}), disconnect: vi.fn(), microphone: vi.fn(async (_enabled: boolean) => {}), camera: vi.fn(async (_enabled: boolean) => {}), cameraOn: false, attach: vi.fn(), detach: vi.fn() }))
 vi.mock('livekit-client', () => {
   class Room {
-    localParticipant = { identity: 'me', name: 'Me', isSpeaking: false, isMicrophoneEnabled: false, connectionQuality: 'good', setMicrophoneEnabled: controls.microphone }
+    localParticipant = {
+      identity: 'me', name: 'Me', isSpeaking: false, isMicrophoneEnabled: false, connectionQuality: 'good', setMicrophoneEnabled: controls.microphone,
+      setCameraEnabled: controls.camera,
+      get isCameraEnabled() { return controls.cameraOn },
+      getTrackPublication: () => (controls.cameraOn ? { isMuted: false, videoTrack: { attach: controls.attach, detach: controls.detach } } : undefined),
+    }
     remoteParticipants = new Map()
     connect = controls.connect
     disconnect = controls.disconnect
@@ -13,10 +18,10 @@ vi.mock('livekit-client', () => {
     off() { return this }
     getActiveDevice() { return '' }
   }
-  return { Room, Participant: class {}, Track: { Kind: { Audio: 'audio' } }, RoomEvent: { ParticipantConnected: 'pc', ParticipantDisconnected: 'pd', ActiveSpeakersChanged: 'as', TrackSubscribed: 'ts', TrackUnsubscribed: 'tu', Reconnecting: 'rc', Reconnected: 'rd', Disconnected: 'dd', ConnectionQualityChanged: 'qc' } }
+  return { Room, Participant: class {}, Track: { Kind: { Audio: 'audio' }, Source: { Camera: 'camera' } }, RoomEvent: { ParticipantConnected: 'pc', ParticipantDisconnected: 'pd', ActiveSpeakersChanged: 'as', TrackSubscribed: 'ts', TrackUnsubscribed: 'tu', Reconnecting: 'rc', Reconnected: 'rd', Disconnected: 'dd', ConnectionQualityChanged: 'qc', TrackMuted: 'tm', TrackUnmuted: 'tum', LocalTrackPublished: 'ltp', LocalTrackUnpublished: 'ltu' } }
 })
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); controls.connect.mockReset().mockResolvedValue(undefined); controls.microphone.mockReset().mockResolvedValue(undefined) })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); controls.connect.mockReset().mockResolvedValue(undefined); controls.microphone.mockReset().mockResolvedValue(undefined); controls.camera.mockReset().mockResolvedValue(undefined); controls.cameraOn = false })
 
 it('joins automatically after a call is accepted and shows the caller response', async () => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -62,4 +67,48 @@ it('keeps a successful unmute when device enumeration fails', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Unmute microphone' }))
   expect(await screen.findByRole('button', { name: 'Mute microphone' })).toBeInTheDocument()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+const withSources = (sources?: string[]) => vi.fn(async () => new Response(JSON.stringify({ url: 'wss://voice.test', token: 'test', expires_at: 1, sources }), { status: 200 }))
+const joinAutomatically = () => render(<VoiceRoomDialog target={{ title: 'Alice', tokenPath: '/voice-token', autoJoin: true }} onClose={() => {}} onError={() => {}} />)
+
+it('offers no camera when the server does not grant it', async () => {
+  vi.stubGlobal('fetch', withSources(['microphone']))
+  joinAutomatically()
+  await screen.findByRole('button', { name: 'Unmute microphone' })
+  expect(screen.queryByRole('button', { name: /camera/i })).not.toBeInTheDocument()
+})
+
+it('offers no camera to a server that lists no sources', async () => {
+  vi.stubGlobal('fetch', withSources(undefined))
+  joinAutomatically()
+  await screen.findByRole('button', { name: 'Unmute microphone' })
+  expect(screen.queryByRole('button', { name: /camera/i })).not.toBeInTheDocument()
+})
+
+it('turns the camera on when it is granted', async () => {
+  vi.stubGlobal('fetch', withSources(['microphone', 'camera']))
+  joinAutomatically()
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn on camera' }))
+  await waitFor(() => expect(controls.camera).toHaveBeenCalledWith(true))
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('shows the local camera in the participant tile and offers to turn it off', async () => {
+  controls.cameraOn = true
+  vi.stubGlobal('fetch', withSources(['microphone', 'camera']))
+  joinAutomatically()
+  expect(await screen.findByLabelText('Me camera')).toBeInTheDocument()
+  expect(controls.attach).toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Turn off camera' }))
+  await waitFor(() => expect(controls.camera).toHaveBeenCalledWith(false))
+})
+
+it('explains blocked camera permission and keeps the camera off', async () => {
+  vi.stubGlobal('fetch', withSources(['microphone', 'camera']))
+  controls.camera.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'))
+  joinAutomatically()
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn on camera' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Camera access is blocked')
+  expect(screen.getByRole('button', { name: 'Turn on camera' })).toBeInTheDocument()
 })

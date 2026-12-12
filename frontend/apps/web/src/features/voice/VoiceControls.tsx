@@ -1,0 +1,36 @@
+import type { useVoiceControls } from './useVoiceControls'
+
+type Controls = ReturnType<typeof useVoiceControls>
+
+function DeviceSelect({ label, devices, value, onChange }: { label: string; devices: MediaDeviceInfo[]; value: string; onChange: (id: string) => void }) {
+  if (devices.length === 0) return null
+  return <label className="voice-device">{label}
+    <select value={value} onChange={(event) => onChange(event.target.value)}>
+      {devices.map((device, index) => <option key={device.deviceId || index} value={device.deviceId}>{device.label || `${label} ${index + 1}`}</option>)}
+    </select>
+  </label>
+}
+
+export function VoiceDevices({ controls, volume, onVolume }: { controls: Controls; volume: number; onVolume: (value: number) => void }) {
+  return <>
+    <DeviceSelect label="Microphone" devices={controls.inputs} value={controls.activeInput} onChange={(id) => void controls.chooseInput(id)} />
+    <DeviceSelect label="Speaker" devices={controls.outputs} value={controls.activeOutput} onChange={(id) => void controls.chooseOutput(id)} />
+    <label className="voice-device">Speaker volume
+      <input aria-label="Speaker volume" type="range" min="0" max="1" step="0.05" value={volume} onChange={(event) => onVolume(Number(event.target.value))} />
+    </label>
+  </>
+}
+
+function isActivationKey(key: string) { return key === ' ' || key === 'Enter' }
+
+export function VoiceButtons({ controls, canUseCamera, onLeave }: { controls: Controls; canUseCamera: boolean; onLeave: () => void }) {
+  const talk = (pressed: boolean) => void controls.setMicrophone(pressed)
+  return (
+    <div className="voice-controls">
+      <button className="outline-button" onClick={() => talk(controls.muted)}>{controls.muted ? 'Unmute microphone' : 'Mute microphone'}</button>
+      {canUseCamera && <button className="outline-button" onClick={() => void controls.toggleCamera()}>{controls.cameraOn ? 'Turn off camera' : 'Turn on camera'}</button>}
+      <button className="outline-button" onPointerDown={(event) => { event.preventDefault(); talk(true) }} onPointerUp={() => talk(false)} onPointerLeave={() => talk(false)} onKeyDown={(event) => { if (isActivationKey(event.key)) { event.preventDefault(); talk(true) } }} onKeyUp={(event) => { if (isActivationKey(event.key)) talk(false) }}>Hold to talk</button>
+      <button className="voice-leave-button" onClick={onLeave}>Leave voice</button>
+    </div>
+  )
+}

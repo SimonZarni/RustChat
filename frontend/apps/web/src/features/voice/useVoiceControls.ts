@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { Room } from 'livekit-client'
+import { errorMessage } from '../../lib/api'
+import { cameraError, microphoneError } from './voiceErrors'
+
+type Devices = { inputs: MediaDeviceInfo[]; outputs: MediaDeviceInfo[]; activeInput: string; activeOutput: string }
+
+/** The audio devices the browser lists, or null: labels are optional and the room works without them. */
+async function readDevices(room: Room | null): Promise<Devices | null> {
+  if (!room) return null
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices()
+    return {
+      inputs: devices.filter((device) => device.kind === 'audioinput'),
+      outputs: devices.filter((device) => device.kind === 'audiooutput'),
+      activeInput: room.getActiveDevice('audioinput') ?? '',
+      activeOutput: room.getActiveDevice('audiooutput') ?? '',
+    }
+  } catch { return null }
+}
+
+/** Microphone, camera and device choices for a connected room. */
+export function useVoiceControls(room: Room | null, setError: (message: string) => void) {
+  const [inputs, setInputs] = useState<MediaDeviceInfo[]>([])
+  const [outputs, setOutputs] = useState<MediaDeviceInfo[]>([])
+  const [activeInput, setActiveInput] = useState('')
+  const [activeOutput, setActiveOutput] = useState('')
+  const [muted, setMuted] = useState(true)
+  const [, setCameraChanges] = useState(0)
+
+  const applyDevices = useCallback((devices: Devices) => {
+    setInputs(devices.inputs)
+    setOutputs(devices.outputs)
+    setActiveInput(devices.activeInput)
+    setActiveOutput(devices.activeOutput)
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    void readDevices(room).then((devices) => { if (alive && devices) applyDevices(devices) })
+    return () => { alive = false }
+  }, [room, applyDevices])
+
+  async function refreshDevices() {
+    const devices = await readDevices(room)
+    if (devices) applyDevices(devices)
+  }
+
+  async function setMicrophone(enabled: boolean) {
+    if (!room) return
+    try {
+      await room.localParticipant.setMicrophoneEnabled(enabled)
+      setMuted(!enabled)
+      setError('')
+      void refreshDevices()
+    } catch (cause) { setError(microphoneError(cause)) }
+  }
+
+  async function toggleCamera() {
+    if (!room) return
+    try {
+      await room.localParticipant.setCameraEnabled(!room.localParticipant.isCameraEnabled)
+      setCameraChanges((count) => count + 1)
+      setError('')
+    } catch (cause) { setError(cameraError(cause)) }
+  }
+
+  async function chooseInput(deviceId: string) {
+    if (!room) return
+    try {
+      await room.switchActiveDevice('audioinput', deviceId)
+      setActiveInput(deviceId)
+      setError('')
+    } catch (cause) { setError(microphoneError(cause)) }
+  }
+
+  async function chooseOutput(deviceId: string) {
+    if (!room) return
+    try {
+      await room.switchActiveDevice('audiooutput', deviceId)
+      setActiveOutput(deviceId)
+    } catch (cause) { setError(errorMessage(cause, 'Could not select speaker')) }
+  }
+
+  return { inputs, outputs, activeInput, activeOutput, muted, cameraOn: room?.localParticipant.isCameraEnabled ?? false, setMicrophone, toggleCamera, chooseInput, chooseOutput }
+}
