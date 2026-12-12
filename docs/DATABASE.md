@@ -135,6 +135,8 @@ Messages may reference a parent message for replies. The composite foreign key b
 
 **`community_bans`** (migration `0037_community_bans.sql`) has one row per banned member per community: who banned them, when, an optional expiry (a check requires it to be later than the creation time) and `target_rank`, the member's highest role rank when banned, which decides who may later lift the ban.
 
+**`voice_video_restrictions`** (migration `0071_voice_video_restrictions.sql`) holds one row per voice channel and member whose camera and screen sharing a moderator has turned off. Voice tokens omit both while the row exists. It has no expiry, survives leaving and rejoining, and is removed with the channel or account.
+
 **`community_timeouts`** (migration `0038_community_timeouts.sql`) has the same shape with a required `expires_at`: members under a timeout cannot send or edit channel messages until it ends. The row survives leaving and rejoining.
 
 **`channel_slow_mode_sends`** and `community_channels.slow_mode_seconds` (migration `0039_channel_slow_mode.sql`): a channel's minimum seconds between one member's messages (0 to 21,600) and the time each member last sent in it, updated in the message transaction so the interval holds across server instances.

@@ -18,6 +18,8 @@ const LABELS: Record<string, (event: AuditEvent) => string> = {
   'member.removed': (event) => `${event.actor?.username ?? 'Someone'} removed a member`,
   'invite.created': (event) => `${event.actor?.username ?? 'Someone'} created an invitation`,
   'invite.revoked': (event) => `${event.actor?.username ?? 'Someone'} revoked an invitation`,
+  'voice.video_restricted': (event) => `${event.actor?.username ?? 'Someone'} turned off a member's video in a voice channel`,
+  'voice.video_restored': (event) => `${event.actor?.username ?? 'Someone'} allowed a member's video in a voice channel again`,
 }
 
 /** A readable sentence for an audit event; unknown event types show their raw name. */

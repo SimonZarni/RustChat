@@ -82,3 +82,19 @@ pub enum VoiceRoomEvent {
         at: OffsetDateTime,
     },
 }
+
+/// Control over rooms on the voice server.
+#[async_trait::async_trait]
+pub trait VoiceRooms: Send + Sync {
+    /// Replaces what a participant may publish; the server drops any track that
+    /// is no longer allowed. Succeeds when they are not in the room.
+    async fn set_publish_sources(
+        &self,
+        room: &str,
+        user: UserId,
+        sources: &[crate::communities::MediaSource],
+    ) -> Result<(), crate::error::AppError>;
+
+    /// How many camera and screen tracks the room's participants have published.
+    async fn video_streams(&self, room: &str) -> Result<u32, crate::error::AppError>;
+}

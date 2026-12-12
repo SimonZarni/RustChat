@@ -130,6 +130,38 @@ pub(super) fn video_enabled(lookup: Lookup<'_>) -> Result<bool, ConfigError> {
     }
 }
 
+const DEFAULT_VIDEO_LIMIT: u32 = 8;
+const MAX_VIDEO_LIMIT: u32 = 50;
+
+/// Camera and screen streams a voice room takes at once.
+pub(super) fn video_limit(lookup: Lookup<'_>) -> Result<u32, ConfigError> {
+    let Some(raw) = lookup("RUSTCHAT_VIDEO_MAX_STREAMS").filter(|v| !v.trim().is_empty()) else {
+        return Ok(DEFAULT_VIDEO_LIMIT);
+    };
+    raw.trim()
+        .parse()
+        .ok()
+        .filter(|limit| (1..=MAX_VIDEO_LIMIT).contains(limit))
+        .ok_or(ConfigError::InvalidVideoLimit)
+}
+
+/// The server API address: the one given, else the public URL over HTTP.
+fn livekit_api_url(lookup: Lookup<'_>, url: &str) -> Result<String, ConfigError> {
+    let Some(given) = lookup("RUSTCHAT_LIVEKIT_API_URL").filter(|v| !v.trim().is_empty()) else {
+        // `ws` becomes `http` and `wss` becomes `https`.
+        return Ok(url.replacen("ws", "http", 1));
+    };
+    let given = given.trim().trim_end_matches('/');
+    let authority = given
+        .strip_prefix("https://")
+        .or_else(|| given.strip_prefix("http://"))
+        .unwrap_or_default();
+    if authority.is_empty() || authority.contains(['/', '?', '#', '@', ' ']) {
+        return Err(ConfigError::InvalidLiveKitApiUrl);
+    }
+    Ok(given.to_owned())
+}
+
 /// Voice calls.
 pub(super) fn livekit(
     lookup: Lookup<'_>,
@@ -165,8 +197,10 @@ pub(super) fn livekit(
         {
             return Err(ConfigError::InvalidLiveKitUrl);
         }
+        let api_url = livekit_api_url(lookup, &url)?;
         Some(LiveKitConfig {
             url,
+            api_url,
             api_key: livekit_key.unwrap(),
             api_secret: livekit_secret.unwrap(),
         })

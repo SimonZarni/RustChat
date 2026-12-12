@@ -131,6 +131,7 @@ fn describe(error: AppError) -> Problem {
         | E::InvalidDraft
         | E::DraftLimit
         | E::VoiceUnavailable
+        | E::VoiceServerUnreachable(..)
         | E::VoiceCallConflict => messaging::describe(error),
         E::InvalidAttachmentRequest
         | E::AttachmentLimitExceeded

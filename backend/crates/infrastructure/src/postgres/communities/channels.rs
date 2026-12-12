@@ -242,7 +242,7 @@ impl CommunityChannels for PgCommunityRepository {
         caller: UserId,
         channel: ChannelId,
     ) -> Result<Option<u64>, AppError> {
-        let permissions: Option<i64> = sqlx::query_scalar("SELECT channel_permissions($2, ch.id) FROM community_channels ch WHERE ch.id = $1 AND ch.channel_type = 'voice' AND channel_has_permission($2, ch.id, 513)")
+        let permissions: Option<i64> = sqlx::query_scalar("SELECT channel_permissions($2, ch.id) & ~(CASE WHEN EXISTS (SELECT 1 FROM voice_video_restrictions v WHERE v.channel_id = ch.id AND v.user_id = $2) THEN 3072 ELSE 0 END)::bigint FROM community_channels ch WHERE ch.id = $1 AND ch.channel_type = 'voice' AND channel_has_permission($2, ch.id, 513)")
             .bind(channel.as_uuid()).bind(caller.as_uuid()).fetch_optional(&self.pool).await.map_err(db_error)?;
         permissions
             .map(|bits| u64::try_from(bits).map_err(AppError::internal))
