@@ -52,6 +52,7 @@ pub struct Config {
     pub object_storage: Option<ObjectStorageConfig>,
     pub web_push: Option<WebPushConfig>,
     pub livekit: Option<LiveKitConfig>,
+    pub video_enabled: bool,
     pub attachment_max_file_bytes: i64,
     pub attachment_quota_bytes: i64,
     /// When set, every completed upload is streamed to clamd and refused unless clean.
@@ -83,6 +84,7 @@ impl Config {
         let object_storage = services::object_storage(lookup, cookie_secure)?;
         let web_push = services::web_push(lookup)?;
         let livekit = services::livekit(lookup, cookie_secure)?;
+        let video_enabled = services::video_enabled(lookup)?;
         let attachment_max_file_bytes = attachments::max_file_bytes(lookup)?;
         let attachment_quota_bytes = attachments::quota_bytes(lookup)?;
         let malware_scanner = attachments::malware_scanner(lookup, object_storage.is_some())?;
@@ -105,6 +107,7 @@ impl Config {
             object_storage,
             web_push,
             livekit,
+            video_enabled,
             attachment_max_file_bytes,
             attachment_quota_bytes,
             malware_scanner,

@@ -1,6 +1,6 @@
 # Phase Completion Audit
 
-Last reviewed: 2026-12-08. Phase 2 includes attachments with malware scanning, friends and blocking, notifications, LiveKit voice with call invitations, moderation tools, message search and a settings page; see the Phase 2 progress section for remaining scope. The PRD remains the source of product scope; this file records implementation status against its Phase 0 exit criteria, Phase 1 MVP definition of done, and P0 requirements.
+Last reviewed: 2026-12-12. Phase 2 includes attachments with malware scanning, friends and blocking, notifications, LiveKit voice with call invitations, moderation tools, message search and a settings page; see the Phase 2 progress section for remaining scope. The PRD remains the source of product scope; this file records implementation status against its Phase 0 exit criteria, Phase 1 MVP definition of done, and P0 requirements.
 
 ## Phase 0 — complete
 
@@ -127,6 +127,15 @@ Implemented so far:
 - Text channels support configurable slow mode, from zero to six hours between new messages per member. The server enforces the interval across instances and preserves idempotent retries; changes require channel-management permission and are audited. Slow mode applies to all members, including managers and owners.
 
 Every item in the [Phase 2 work queue](PHASE_2_WORK_QUEUE.md) is done. Still outstanding for the PRD's Phase 2 exit criterion: desktop packaging and native integrations, production-like monitoring/alert delivery and recovery rehearsal, and production voice network validation (all deferred). See [the PRD](RustChat-PRD.md) for full requirements.
+
+## Phase 3 progress
+
+Phase 3 has started with video and screen sharing on the existing LiveKit voice. The other Phase 3 items (end-to-end encryption, device verification, encrypted attachments, forum-style channels, bot accounts and developer APIs) are not started; threads and webhooks were delivered in Phase 2.
+
+- Camera and screen sharing in voice channels and direct/group calls, behind `RUSTCHAT_VIDEO_ENABLED` (off by default). Voice tokens list the sources they grant (`microphone`, `camera`, `screen_share`); screen audio is never granted. Direct and group call members get all three when the flag is on. In community voice channels, `USE_CAMERA` (1024) and `SHARE_SCREEN` (2048) are off for every role until a manager grants them; the owner holds them implicitly (migration 0070).
+- Web client: a camera button and per-person video tiles, a share-screen button hidden where the browser cannot capture a screen, an always-visible "You are sharing your screen" bar with Stop, and other people's shared screens shown large above the tiles. The voice dialog was split into a room hook, a controls hook, a participant grid and a controls bar.
+- Checks: formatting and Clippy passed; the application (67), server configuration (17), voice token, call and permission API suites passed against PostgreSQL 18; CI passed all jobs on the first four commits of the branch. The voice component tests (27, including an axe scan of a call with a camera and a shared screen) and the type check passed. A real call with two browsers on one machine against a local LiveKit 1.14.0 worked, and a slider layout fault found there was fixed. The full frontend suite and Playwright were not rerun locally for the later commits.
+- Not built or not verified: moderator controls to stop someone's camera or share, per-room limits on video participants, a permission change reaching someone already in a room (it applies to newly issued tokens only), layout checks at 320px in both themes, a load test with several video participants, and any network beyond one machine (TURN, TLS, other devices). Media is encrypted in transport but not end to end.
 
 ## Checks run during this review (2026-11-29)
 

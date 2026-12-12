@@ -299,14 +299,29 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .dialog.voice-dialog { width: min(100%, 500px); max-height: calc(100dvh - 36px); overflow-y: auto; }
 .voice-room { min-width: 0; width: 100%; }
 .voice-room .inline-error { position: static; transform: none; max-width: 100%; }
-.voice-participants { display: grid; gap: 8px; margin: 18px 0; }
+.voice-participants { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; margin: 18px 0; }
+.voice-participants > .muted { grid-column: 1 / -1; }
+.dialog.voice-dialog:has(.voice-stage) { width: min(100%, 960px); }
 .voice-participant { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.voice-participant { flex-wrap: wrap; }
+.voice-video { flex: 1 0 100%; width: 100%; max-height: 320px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #000; }
+.voice-video.local { transform: scaleX(-1); }
+.voice-stage { margin: 14px 0 0; }
+.voice-screen { display: block; width: 100%; max-height: 60dvh; object-fit: contain; border-radius: 8px; background: #000; }
+.voice-stage figcaption { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.voice-sharing-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 0 0; padding: 10px 12px; border: 2px solid #a93636; border-radius: 10px; background: color-mix(in srgb, #a93636 10%, var(--surface)); color: var(--ink); font-weight: 600; }
 .voice-participant.speaking { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
 .voice-avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--canvas); color: var(--accent); font-weight: 700; }
 .voice-speaking { margin-left: auto; color: var(--muted); font-size: 11px; }
 .voice-device { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.voice-device + .voice-device { margin-top: 12px; }
+/* The global input style pads every input, which shortens a range's travel so it cannot reach the end. */
+.voice-device input[type='range'] { width: 100%; min-height: 24px; margin: 0; padding: 0; border: 0; background: transparent; }
 .voice-device select { min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
-.voice-controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 16px; }
+.voice-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
+.voice-controls .outline-button { min-height: 38px; margin-top: 0; padding: 0 12px; font-size: 12px; }
+.voice-controls .voice-leave-button { margin-left: auto; }
+.voice-call-status { margin: 4px 0; font-size: 14px; font-weight: 600; }
 .voice-start-button { min-height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; }
 .voice-leave-button { min-height: 38px; padding: 0 14px; border: 0; border-radius: 8px; background: #a93636; color: white; cursor: pointer; }
 .voice-audio-output { display: none; }

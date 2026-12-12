@@ -2,6 +2,7 @@
 
 mod channels;
 mod directory;
+mod media;
 mod membership;
 mod moderation_tools;
 mod roles;
@@ -32,8 +33,12 @@ pub const CREATE_INVITES: u64 = 32;
 pub const SEND_MESSAGES: u64 = 64;
 pub const READ_MESSAGES: u64 = 128;
 pub const MANAGE_MESSAGES: u64 = 256;
-pub const ALL_PERMISSIONS: u64 = 1023;
 pub const CONNECT_VOICE: u64 = 512;
+pub const USE_CAMERA: u64 = 1024;
+pub const SHARE_SCREEN: u64 = 2048;
+pub const ALL_PERMISSIONS: u64 = 4095;
+
+pub use media::{MediaSource, publish_sources};
 
 #[derive(Clone, Copy)]
 pub struct CommunityServiceConfig {
