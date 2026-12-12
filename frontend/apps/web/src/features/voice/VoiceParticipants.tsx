@@ -1,24 +1,10 @@
-import { useEffect, useRef } from 'react'
 import { Track, type Participant } from 'livekit-client'
-
-function participantName(participant: Participant) { return participant.name || participant.identity }
-
-function VideoTile({ participant, local }: { participant: Participant; local: boolean }) {
-  const element = useRef<HTMLVideoElement>(null)
-  const publication = participant.getTrackPublication(Track.Source.Camera)
-  const track = publication && !publication.isMuted ? publication.videoTrack : undefined
-  useEffect(() => {
-    const video = element.current
-    if (!track || !video) return
-    track.attach(video)
-    return () => { track.detach(video) }
-  }, [track])
-  if (!track) return null
-  return <video ref={element} className={'voice-video' + (local ? ' local' : '')} autoPlay playsInline muted aria-label={`${participantName(participant)} camera`} />
-}
+import { participantName } from './participantName'
+import { TrackVideo } from './TrackVideo'
 
 function activity(participant: Participant) {
   if (participant.isSpeaking) return 'Speaking'
+  if (participant.isScreenShareEnabled) return 'Sharing screen'
   if (participant.isCameraEnabled) return participant.isMicrophoneEnabled ? 'Mic and camera on' : 'Camera on, muted'
   return participant.isMicrophoneEnabled ? 'Mic on' : 'Muted'
 }
@@ -27,7 +13,7 @@ export function VoiceParticipants({ participants, local }: { participants: Parti
   return (
     <div className="voice-participants" aria-live="polite">
       {participants.map((participant) => <div className={'voice-participant ' + (participant.isSpeaking ? 'speaking' : '')} key={participant.identity}>
-        <VideoTile participant={participant} local={participant === local} />
+        <TrackVideo participant={participant} source={Track.Source.Camera} className={'voice-video' + (participant === local ? ' local' : '')} label={`${participantName(participant)} camera`} />
         <span className="voice-avatar">{participantName(participant).slice(0, 1).toUpperCase()}</span>
         <span>{participantName(participant)}{participant === local ? ' (you)' : ''}</span>
         <span className="voice-speaking">{activity(participant)}</span>

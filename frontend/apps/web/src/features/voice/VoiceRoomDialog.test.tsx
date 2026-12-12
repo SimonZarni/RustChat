@@ -2,26 +2,28 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest'
 import { VoiceRoomDialog } from './VoiceRoomDialog'
 
-const controls = vi.hoisted(() => ({ connect: vi.fn(async () => {}), disconnect: vi.fn(), microphone: vi.fn(async (_enabled: boolean) => {}), camera: vi.fn(async (_enabled: boolean) => {}), cameraOn: false, attach: vi.fn(), detach: vi.fn() }))
+const controls = vi.hoisted(() => ({ connect: vi.fn(async () => {}), disconnect: vi.fn(), microphone: vi.fn(async (_enabled: boolean) => {}), camera: vi.fn(async (_enabled: boolean) => {}), screen: vi.fn(async (_enabled: boolean, _options?: unknown) => {}), cameraOn: false, sharing: false, remote: [] as unknown[], attach: vi.fn(), detach: vi.fn() }))
 vi.mock('livekit-client', () => {
   class Room {
     localParticipant = {
       identity: 'me', name: 'Me', isSpeaking: false, isMicrophoneEnabled: false, connectionQuality: 'good', setMicrophoneEnabled: controls.microphone,
       setCameraEnabled: controls.camera,
+      setScreenShareEnabled: controls.screen,
+      get isScreenShareEnabled() { return controls.sharing },
       get isCameraEnabled() { return controls.cameraOn },
       getTrackPublication: () => (controls.cameraOn ? { isMuted: false, videoTrack: { attach: controls.attach, detach: controls.detach } } : undefined),
     }
-    remoteParticipants = new Map()
+    get remoteParticipants() { return new Map(controls.remote.map((participant, index) => [String(index), participant])) }
     connect = controls.connect
     disconnect = controls.disconnect
     on() { return this }
     off() { return this }
     getActiveDevice() { return '' }
   }
-  return { Room, Participant: class {}, Track: { Kind: { Audio: 'audio' }, Source: { Camera: 'camera' } }, RoomEvent: { ParticipantConnected: 'pc', ParticipantDisconnected: 'pd', ActiveSpeakersChanged: 'as', TrackSubscribed: 'ts', TrackUnsubscribed: 'tu', Reconnecting: 'rc', Reconnected: 'rd', Disconnected: 'dd', ConnectionQualityChanged: 'qc', TrackMuted: 'tm', TrackUnmuted: 'tum', LocalTrackPublished: 'ltp', LocalTrackUnpublished: 'ltu' } }
+  return { Room, Participant: class {}, Track: { Kind: { Audio: 'audio' }, Source: { Camera: 'camera', ScreenShare: 'screen_share' } }, RoomEvent: { ParticipantConnected: 'pc', ParticipantDisconnected: 'pd', ActiveSpeakersChanged: 'as', TrackSubscribed: 'ts', TrackUnsubscribed: 'tu', Reconnecting: 'rc', Reconnected: 'rd', Disconnected: 'dd', ConnectionQualityChanged: 'qc', TrackMuted: 'tm', TrackUnmuted: 'tum', LocalTrackPublished: 'ltp', LocalTrackUnpublished: 'ltu' } }
 })
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); controls.connect.mockReset().mockResolvedValue(undefined); controls.microphone.mockReset().mockResolvedValue(undefined); controls.camera.mockReset().mockResolvedValue(undefined); controls.cameraOn = false })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); controls.connect.mockReset().mockResolvedValue(undefined); controls.microphone.mockReset().mockResolvedValue(undefined); controls.camera.mockReset().mockResolvedValue(undefined); controls.cameraOn = false; controls.sharing = false; controls.remote = []; controls.screen.mockReset().mockResolvedValue(undefined) })
 
 it('joins automatically after a call is accepted and shows the caller response', async () => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -111,4 +113,57 @@ it('explains blocked camera permission and keeps the camera off', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Turn on camera' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Camera access is blocked')
   expect(screen.getByRole('button', { name: 'Turn on camera' })).toBeInTheDocument()
+})
+
+const screenCapture = () => vi.stubGlobal('navigator', { mediaDevices: { getDisplayMedia: vi.fn(), enumerateDevices: vi.fn().mockResolvedValue([]) } })
+
+it('offers screen sharing only when it is granted and the browser can capture a screen', async () => {
+  vi.stubGlobal('fetch', withSources(['microphone', 'screen_share']))
+  joinAutomatically()
+  await screen.findByRole('button', { name: 'Unmute microphone' })
+  expect(screen.queryByRole('button', { name: 'Share screen' })).not.toBeInTheDocument()
+  cleanup()
+  screenCapture()
+  vi.stubGlobal('fetch', withSources(['microphone']))
+  joinAutomatically()
+  await screen.findByRole('button', { name: 'Unmute microphone' })
+  expect(screen.queryByRole('button', { name: 'Share screen' })).not.toBeInTheDocument()
+})
+
+it('starts a screen share without audio', async () => {
+  screenCapture()
+  vi.stubGlobal('fetch', withSources(['microphone', 'screen_share']))
+  joinAutomatically()
+  fireEvent.click(await screen.findByRole('button', { name: 'Share screen' }))
+  await waitFor(() => expect(controls.screen).toHaveBeenCalledWith(true, { audio: false }))
+})
+
+it('shows a sharing bar with a stop button for as long as you share', async () => {
+  controls.sharing = true
+  screenCapture()
+  vi.stubGlobal('fetch', withSources(['microphone', 'screen_share']))
+  joinAutomatically()
+  expect(await screen.findByText(/You are sharing your screen/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Stop sharing' }))
+  await waitFor(() => expect(controls.screen).toHaveBeenCalledWith(false, { audio: false }))
+})
+
+it('explains a cancelled screen picker and keeps sharing off', async () => {
+  screenCapture()
+  vi.stubGlobal('fetch', withSources(['microphone', 'screen_share']))
+  controls.screen.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'))
+  joinAutomatically()
+  fireEvent.click(await screen.findByRole('button', { name: 'Share screen' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Screen sharing was cancelled or blocked')
+  expect(screen.queryByText(/You are sharing your screen/)).not.toBeInTheDocument()
+})
+
+it('shows another participant\'s shared screen large, with who is sharing', async () => {
+  const track = { attach: vi.fn(), detach: vi.fn() }
+  controls.remote = [{ identity: 'bob', name: 'Bob', isSpeaking: false, isMicrophoneEnabled: true, isCameraEnabled: false, isScreenShareEnabled: true, getTrackPublication: (source: string) => (source === 'screen_share' ? { isMuted: false, videoTrack: track } : undefined) }]
+  vi.stubGlobal('fetch', withSources(['microphone']))
+  joinAutomatically()
+  expect(await screen.findByLabelText('Bob screen share')).toBeInTheDocument()
+  expect(screen.getByText('Bob is sharing their screen')).toBeInTheDocument()
+  expect(track.attach).toHaveBeenCalled()
 })

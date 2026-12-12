@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { api } from '../../lib/api'
 import type { VoiceInvitation } from './useVoiceCalls'
-import { useVoiceControls } from './useVoiceControls'
+import { screenCaptureSupported, useVoiceControls } from './useVoiceControls'
 import { useVoiceRoom } from './useVoiceRoom'
 import { VoiceButtons, VoiceDevices } from './VoiceControls'
+import { ScreenShareStage, SharingBar } from './ScreenShare'
 import { VoiceParticipants } from './VoiceParticipants'
 import type { VoiceTarget } from './voiceTypes'
 
@@ -62,9 +63,11 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
           <button className="primary-button" disabled={voice.connecting} onClick={() => void connect()}>{voice.connecting ? 'Connecting…' : 'Join voice'}</button>
         ) : (
           <>
+            {controls.sharing && <SharingBar onStop={() => void controls.toggleScreenShare()} />}
+            <ScreenShareStage participants={voice.participants} local={room.localParticipant} />
             <VoiceParticipants participants={voice.participants} local={room.localParticipant} />
             <VoiceDevices controls={controls} volume={speakerVolume} onVolume={changeVolume} />
-            <VoiceButtons controls={controls} canUseCamera={voice.sources.includes('camera')} onLeave={close} />
+            <VoiceButtons controls={controls} canUseCamera={voice.sources.includes('camera')} canShareScreen={voice.sources.includes('screen_share') && screenCaptureSupported()} onLeave={close} />
           </>
         )}
         {voice.connectionError && <p className="inline-error" role="alert">{voice.connectionError}</p>}

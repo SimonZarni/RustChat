@@ -304,6 +304,10 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .voice-participant { flex-wrap: wrap; }
 .voice-video { flex: 1 0 100%; width: 100%; max-height: 320px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #000; }
 .voice-video.local { transform: scaleX(-1); }
+.voice-stage { margin: 14px 0 0; }
+.voice-screen { display: block; width: 100%; max-height: 60dvh; object-fit: contain; border-radius: 8px; background: #000; }
+.voice-stage figcaption { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.voice-sharing-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 14px 0 0; padding: 10px 12px; border: 2px solid #a93636; border-radius: 10px; background: color-mix(in srgb, #a93636 10%, var(--surface)); color: var(--ink); font-weight: 600; }
 .voice-participant.speaking { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
 .voice-avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--canvas); color: var(--accent); font-weight: 700; }
 .voice-speaking { margin-left: auto; color: var(--muted); font-size: 11px; }
