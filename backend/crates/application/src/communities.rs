@@ -6,7 +6,10 @@ mod media;
 mod membership;
 mod moderation_tools;
 mod roles;
+mod rooms;
 mod sanctions;
+mod video_limit;
+mod voice_moderation;
 mod webhooks;
 
 use std::sync::Arc;
@@ -39,6 +42,7 @@ pub const SHARE_SCREEN: u64 = 2048;
 pub const ALL_PERMISSIONS: u64 = 4095;
 
 pub use media::{MediaSource, publish_sources};
+pub use rooms::VoiceRoomName;
 
 #[derive(Clone, Copy)]
 pub struct CommunityServiceConfig {

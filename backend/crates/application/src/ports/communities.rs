@@ -6,6 +6,7 @@ mod membership;
 mod moderation_tools;
 mod roles;
 mod sanctions;
+mod voice_moderation;
 mod webhooks;
 
 pub use channels::CommunityChannels;
@@ -14,6 +15,7 @@ pub use membership::CommunityMembership;
 pub use moderation_tools::CommunityModeration;
 pub use roles::CommunityRoles;
 pub use sanctions::CommunitySanctions;
+pub use voice_moderation::{CommunityVoiceModeration, RestrictedMember, VideoRestrictions};
 pub use webhooks::CommunityWebhooks;
 
 use rustchat_domain::identity::{ChannelId, CommunityId, RoleId, User, UserId, WebhookId};
@@ -76,6 +78,7 @@ pub trait CommunityRepository:
     + CommunitySanctions
     + CommunityModeration
     + CommunityWebhooks
+    + CommunityVoiceModeration
 {
 }
 
@@ -87,5 +90,6 @@ impl<T> CommunityRepository for T where
         + CommunitySanctions
         + CommunityModeration
         + CommunityWebhooks
+        + CommunityVoiceModeration
 {
 }

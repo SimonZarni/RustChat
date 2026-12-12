@@ -23,13 +23,17 @@ export function VoiceDevices({ controls, volume, onVolume }: { controls: Control
 
 function isActivationKey(key: string) { return key === ' ' || key === 'Enter' }
 
-export function VoiceButtons({ controls, canUseCamera, canShareScreen, onLeave }: { controls: Controls; canUseCamera: boolean; canShareScreen: boolean; onLeave: () => void }) {
+type ButtonsProps = { controls: Controls; canUseCamera: boolean; canShareScreen: boolean; videoFull: boolean; onLeave: () => void }
+
+export function VoiceButtons({ controls, canUseCamera, canShareScreen, videoFull, onLeave }: ButtonsProps) {
+  // Turning video off stays possible in a full room.
+  const blocked = (on: boolean) => ({ disabled: videoFull && !on, 'aria-describedby': videoFull && !on ? 'voice-video-full' : undefined })
   const talk = (pressed: boolean) => void controls.setMicrophone(pressed)
   return (
     <div className="voice-controls">
       <button className="outline-button" onClick={() => talk(controls.muted)}>{controls.muted ? 'Unmute microphone' : 'Mute microphone'}</button>
-      {canUseCamera && <button className="outline-button" onClick={() => void controls.toggleCamera()}>{controls.cameraOn ? 'Turn off camera' : 'Turn on camera'}</button>}
-      {canShareScreen && <button className="outline-button" onClick={() => void controls.toggleScreenShare()}>{controls.sharing ? 'Stop sharing screen' : 'Share screen'}</button>}
+      {canUseCamera && <button className="outline-button" {...blocked(controls.cameraOn)} onClick={() => void controls.toggleCamera()}>{controls.cameraOn ? 'Turn off camera' : 'Turn on camera'}</button>}
+      {canShareScreen && <button className="outline-button" {...blocked(controls.sharing)} onClick={() => void controls.toggleScreenShare()}>{controls.sharing ? 'Stop sharing screen' : 'Share screen'}</button>}
       <button className="outline-button" onPointerDown={(event) => { event.preventDefault(); talk(true) }} onPointerUp={() => talk(false)} onPointerLeave={() => talk(false)} onKeyDown={(event) => { if (isActivationKey(event.key)) { event.preventDefault(); talk(true) } }} onKeyUp={(event) => { if (isActivationKey(event.key)) talk(false) }}>Hold to talk</button>
       <button className="voice-leave-button" onClick={onLeave}>Leave voice</button>
     </div>

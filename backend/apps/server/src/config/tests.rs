@@ -410,3 +410,34 @@ fn video_is_off_unless_asked_for() {
         Err(ConfigError::InvalidVideoEnabled)
     );
 }
+
+#[test]
+fn video_limit_has_a_default_and_bounds() {
+    assert_eq!(with(&[]).unwrap().video_limit, 8);
+    let chosen = with(&[("RUSTCHAT_VIDEO_MAX_STREAMS", "3")]).unwrap();
+    assert_eq!(chosen.video_limit, 3);
+    for refused in ["0", "51", "many"] {
+        assert_eq!(
+            with(&[("RUSTCHAT_VIDEO_MAX_STREAMS", refused)]),
+            Err(ConfigError::InvalidVideoLimit),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn livekit_api_address_follows_the_public_one_unless_given() {
+    let base = [
+        ("RUSTCHAT_LIVEKIT_URL", "wss://voice.example.test"),
+        ("RUSTCHAT_LIVEKIT_API_KEY", "key"),
+        ("RUSTCHAT_LIVEKIT_API_SECRET", "a-secret-of-enough-length"),
+    ];
+    let derived = with(&base).unwrap().livekit.unwrap().api_url;
+    assert_eq!(derived, "https://voice.example.test");
+    let mut given = base.to_vec();
+    given.push(("RUSTCHAT_LIVEKIT_API_URL", "http://livekit:7880/"));
+    let chosen = with(&given).unwrap().livekit.unwrap().api_url;
+    assert_eq!(chosen, "http://livekit:7880");
+    given[3].1 = "ws://livekit:7880";
+    assert_eq!(with(&given), Err(ConfigError::InvalidLiveKitApiUrl));
+}
