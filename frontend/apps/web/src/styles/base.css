@@ -299,7 +299,9 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .dialog.voice-dialog { width: min(100%, 500px); max-height: calc(100dvh - 36px); overflow-y: auto; }
 .voice-room { min-width: 0; width: 100%; }
 .voice-room .inline-error { position: static; transform: none; max-width: 100%; }
-.voice-participants { display: grid; gap: 8px; margin: 18px 0; }
+.voice-participants { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 8px; margin: 18px 0; }
+.voice-participants > .muted { grid-column: 1 / -1; }
+.dialog.voice-dialog:has(.voice-stage) { width: min(100%, 960px); }
 .voice-participant { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .voice-participant { flex-wrap: wrap; }
 .voice-video { flex: 1 0 100%; width: 100%; max-height: 320px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #000; }

@@ -1,3 +1,4 @@
+import axe from 'axe-core'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { VoiceRoomDialog } from './VoiceRoomDialog'
@@ -166,4 +167,17 @@ it('shows another participant\'s shared screen large, with who is sharing', asyn
   expect(await screen.findByLabelText('Bob screen share')).toBeInTheDocument()
   expect(screen.getByText('Bob is sharing their screen')).toBeInTheDocument()
   expect(track.attach).toHaveBeenCalled()
+})
+
+it('has no WCAG 2.1 A/AA violations while sharing, with a camera and another person\'s screen', async () => {
+  const track = { attach: vi.fn(), detach: vi.fn() }
+  controls.cameraOn = true
+  controls.sharing = true
+  controls.remote = [{ identity: 'bob', name: 'Bob', isSpeaking: false, isMicrophoneEnabled: true, isCameraEnabled: false, isScreenShareEnabled: true, getTrackPublication: (source: string) => (source === 'screen_share' ? { isMuted: false, videoTrack: track } : undefined) }]
+  screenCapture()
+  vi.stubGlobal('fetch', withSources(['microphone', 'camera', 'screen_share']))
+  joinAutomatically()
+  await screen.findByLabelText('Bob screen share')
+  const results = await axe.run(document.body, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } })
+  expect(results.violations.map(({ id, help, nodes }) => ({ id, help, targets: nodes.map((node) => node.target) }))).toEqual([])
 })
