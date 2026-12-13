@@ -119,7 +119,7 @@ export function CommunitySection({ state, user, activeId, onOpenConversation, on
               <span className="channel-group-label">{group.label}</span>
               {group.channels.map((channel) => (
                 <button key={channel.id} className={'channel-item ' + (activeId === channel.conversation_id ? 'selected' : '')} onClick={() => channel.channel_type === 'voice' ? onJoinVoice(channel) : onOpenConversation(channel.conversation_id)}>
-                  <span>{channel.channel_type === 'voice' ? '◖' : '#'}</span>{channel.name}{channel.channel_type === 'voice' && <small>Join</small>}
+                  <span aria-hidden={channel.channel_type === 'forum' || undefined}>{channel.channel_type === 'voice' ? '◖' : channel.channel_type === 'forum' ? '☰' : '#'}</span>{channel.name}{channel.channel_type === 'voice' && <small>Join</small>}
                 </button>
               ))}
             </div>

@@ -19,6 +19,7 @@ export function activeView({ activeId, userId, conversations, channels, communit
 
   const community = communities.find((item) => item.id === selectedCommunityId)
   const channelCount = channels.filter((item) => item.community_id === selectedCommunityId).length
+  const forumChannelId = channel?.channel_type === 'forum' ? channel.id : undefined
   const directPeerName = conversation?.kind === 'direct'
     ? conversation.members.filter((memberId) => memberId !== userId).map((memberId) => profiles[memberId]?.username).find(Boolean)
     : undefined
@@ -29,11 +30,12 @@ export function activeView({ activeId, userId, conversations, channels, communit
     subtitle: conversation?.kind === 'group'
       ? `${conversation.members.length} members`
       : channel ? `${channelCount} channels · ${community?.name ?? 'Community'}` : 'Private conversation',
-    avatar: channel ? '#' : conversation?.kind === 'group' ? 'G' : 'D',
+    avatar: forumChannelId ? '☰' : channel ? '#' : conversation?.kind === 'group' ? 'G' : 'D',
     placeholder: channel ? `Message #${channel.name}` : `Message ${title}`,
     readOnly: channel?.read_only ?? false,
     voiceCapable: Boolean(conversation && !channel),
     communityId: channel?.community_id,
+    forumChannelId,
     threadCapable: channel ? channel.channel_type !== 'voice' : Boolean(conversation),
   }
 }

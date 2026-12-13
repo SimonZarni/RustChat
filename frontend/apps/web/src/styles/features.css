@@ -173,3 +173,23 @@ button.sidebar-search:hover { background: var(--subtle); }
 .stack-form label.inline-check input { width: 18px; height: 18px; flex: none; padding: 0; }
 .override-permissions { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .override-permissions label { display: grid; gap: 4px; }
+
+.forum-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 22px; }
+.forum-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.forum-toolbar label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.forum-toolbar select { width: auto; min-height: 38px; }
+.forum-status { color: var(--muted); font-size: 13px; }
+.forum-posts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.forum-post { width: 100%; display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.forum-post:hover, .forum-post.selected { border-color: var(--accent); }
+.forum-post strong { font-size: 14px; }
+.forum-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.forum-post small { color: var(--muted); font-size: 11px; }
+.forum-badge { margin-left: 8px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; font-weight: 700; }
+.forum-badge.unread { border-color: var(--accent); color: var(--ink); }
+.forum-more { margin-top: 12px; min-height: 38px; padding: 0 13px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); cursor: pointer; }
+.thread-header h2 { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.thread-header .thread-action { font-size: 12px; white-space: nowrap; }
+.forum-closed-note { margin: 0; padding: 8px 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+/* The open post sits over the right side; the list moves out from under it. */
+@media (min-width: 701px) { .chat-panel:has(.thread-panel) .forum-panel { padding-right: min(458px, calc(100% - 260px)); } }

@@ -95,7 +95,7 @@ fn classify(method: &axum::http::Method, route: &str) -> ApiOperation {
         return ApiOperation::Read;
     }
     if *method == Method::POST {
-        if route.ends_with("/messages") {
+        if route.ends_with("/messages") || route.ends_with("/posts") {
             return ApiOperation::SendMessage;
         }
         const CREATES: [&str; 7] = [

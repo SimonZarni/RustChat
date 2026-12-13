@@ -303,6 +303,18 @@ fn messages_routes() -> Router<AppState> {
         .route("/search/messages", get(messages::search))
         .route("/threads", get(messages::thread_inbox))
         .route(
+            "/channels/{channel_id}/posts",
+            get(messages::forum_posts).post(messages::create_post),
+        )
+        .route(
+            "/channels/{channel_id}/posts/{message_id}",
+            get(messages::forum_post),
+        )
+        .route(
+            "/channels/{channel_id}/posts/{message_id}/closed",
+            put(messages::set_post_closed),
+        )
+        .route(
             "/conversations/{conversation_id}/messages",
             post(messages::send).get(messages::list),
         )

@@ -18,9 +18,22 @@ use rustchat_application::ports::MessageWriting;
 
 use super::{
     PgMessageRepository, append_message_update_event, check_community_spam,
-    check_private_duplicate, enforce_channel_slow_mode, enforce_community_timeout, insert_mentions,
-    message_from_row, record_spam_block, remember_private_hash, resolve_mentions,
+    check_private_duplicate, enforce_channel_slow_mode, enforce_community_timeout,
+    forum::{check_forum_rules, record_forum_message},
+    insert_mentions, message_from_row, record_spam_block, remember_private_hash, resolve_mentions,
 };
+
+/// Makes a retry with another title a different request.
+fn titled_fingerprint(body: [u8; 32], title: Option<&str>) -> [u8; 32] {
+    let Some(title) = title else {
+        return body;
+    };
+    let mut hash = Sha256::new();
+    hash.update(b"rustchat-post-v1\0");
+    hash.update(body);
+    hash.update(title.as_bytes());
+    hash.finalize().into()
+}
 
 #[async_trait]
 impl MessageWriting for PgMessageRepository {
@@ -59,6 +72,7 @@ impl MessageWriting for PgMessageRepository {
             reply_to_message_id,
             thread_root_id: None,
             also_in_channel: false,
+            post_title: None,
             content,
             attachments,
             draft_clear: None,
@@ -77,6 +91,7 @@ impl MessageWriting for PgMessageRepository {
             reply_to_message_id,
             thread_root_id,
             also_in_channel,
+            post_title,
             content,
             attachments,
             draft_clear,
@@ -127,6 +142,7 @@ impl MessageWriting for PgMessageRepository {
                 fingerprint_hash.finalize().into()
             }
         };
+        let fingerprint = titled_fingerprint(fingerprint, post_title.as_deref());
         let mut tx = self.pool.begin().await.map_err(db_error)?;
         let allowed = sqlx::query("SELECT c.id FROM conversations c JOIN conversation_members cm ON cm.conversation_id = c.id AND cm.user_id = $2 WHERE c.id = $1 AND NOT EXISTS (SELECT 1 FROM community_channels ch WHERE ch.conversation_id = c.id AND (ch.read_only OR NOT channel_has_permission($2, ch.id, 65))) AND NOT EXISTS (SELECT 1 FROM conversations d JOIN conversation_members other ON other.conversation_id=d.id AND other.user_id<>$2 JOIN user_blocks b ON ((b.blocker_id=$2 AND b.blocked_id=other.user_id) OR (b.blocker_id=other.user_id AND b.blocked_id=$2)) WHERE d.id=$1 AND d.kind='direct') FOR UPDATE OF c")
             .bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_optional(&mut *tx).await.map_err(db_error)?;
@@ -141,7 +157,7 @@ impl MessageWriting for PgMessageRepository {
             }
         }
         if let Some(root) = thread_root_id {
-            let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM messages m LEFT JOIN community_channels ch ON ch.conversation_id=m.conversation_id WHERE m.id=$1 AND m.conversation_id=$2 AND m.thread_root_id IS NULL AND (ch.id IS NULL OR (ch.channel_type='text' AND channel_has_permission($3,ch.id,129))))")
+            let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM messages m LEFT JOIN community_channels ch ON ch.conversation_id=m.conversation_id WHERE m.id=$1 AND m.conversation_id=$2 AND m.thread_root_id IS NULL AND (ch.id IS NULL OR (ch.channel_type IN ('text','forum') AND channel_has_permission($3,ch.id,129))))")
                 .bind(root.as_uuid()).bind(conversation.as_uuid()).bind(caller.as_uuid()).fetch_one(&mut *tx).await.map_err(db_error)?;
             if !valid {
                 return Err(AppError::NotFound);
@@ -163,6 +179,7 @@ impl MessageWriting for PgMessageRepository {
 
         // Serialize a new channel message with timeout changes; accepted retries above remain idempotent.
         enforce_community_timeout(&mut tx, conversation, caller).await?;
+        check_forum_rules(&mut tx, conversation, thread_root_id, post_title.as_deref()).await?;
         if let Some(reply_id) = reply_to_message_id {
             let target_exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1 AND conversation_id = $2)",
@@ -229,6 +246,15 @@ impl MessageWriting for PgMessageRepository {
         sqlx::query("INSERT INTO messages (id, conversation_id, sequence, sender_id, client_message_id, reply_to_message_id, content, request_fingerprint, created_at, thread_root_id, also_in_channel, spam_content_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CASE WHEN EXISTS(SELECT 1 FROM community_channels WHERE conversation_id=$2) THEN $12 ELSE NULL END)")
             .bind(id.as_uuid()).bind(conversation.as_uuid()).bind(sequence).bind(caller.as_uuid()).bind(client_message_id.as_uuid()).bind(reply_to_message_id.map(|reply| reply.as_uuid())).bind(content.as_str()).bind(fingerprint.as_slice()).bind(now).bind(thread_root_id.map(|root| root.as_uuid())).bind(also_in_channel).bind(if spam_hash.is_empty() { None } else { Some(&spam_hash) })
             .execute(&mut *tx).await.map_err(db_error)?;
+        record_forum_message(
+            &mut tx,
+            conversation,
+            id,
+            thread_root_id,
+            post_title.as_deref(),
+            now,
+        )
+        .await?;
         if let Some(draft) = draft_clear {
             sqlx::query("UPDATE message_drafts SET content='', reply_to_message_id=NULL, revision=revision+1, operation_id=$5, updated_at=now() WHERE conversation_id=$1 AND user_id=$2 AND thread_root_id IS NOT DISTINCT FROM $3 AND revision=$4 AND content=$6")
                 .bind(conversation.as_uuid()).bind(caller.as_uuid()).bind(thread_root_id.map(|root| root.as_uuid())).bind(draft.revision).bind(client_message_id.as_uuid()).bind(draft.content).execute(&mut *tx).await.map_err(db_error)?;
@@ -410,6 +436,12 @@ impl MessageWriting for PgMessageRepository {
             .await
             .map_err(db_error)?;
         sqlx::query("DELETE FROM message_mentions WHERE message_id = $1")
+            .bind(message.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+        // A title is the author's words too, so deleting the post removes it.
+        sqlx::query("UPDATE forum_posts SET title = 'Deleted post' WHERE message_id = $1")
             .bind(message.as_uuid())
             .execute(&mut *tx)
             .await

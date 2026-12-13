@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use rustchat_domain::identity::{MessageId, UserId};
+use rustchat_domain::identity::{ConversationId, MessageId, UserId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -83,12 +83,38 @@ pub async fn send(
             reply_to_message_id: body.reply_to_message_id.map(MessageId::from_uuid),
             thread_root_id: body.thread_root_id.map(MessageId::from_uuid),
             also_in_channel: body.also_in_channel,
+            post_title: None,
             content,
             attachments,
             draft_clear,
         })
         .await?;
-    if let Ok(conversation) = state.conversations.get(auth.user.id, conversation_id).await
+    publish_sent(&state, auth.user.id, conversation_id, &message).await?;
+    let mut message_dto = MessageDto::from(message.clone());
+    if let Some(attachments) = &state.attachments {
+        message_dto.attachments = attachments
+            .list_for_messages(auth.user.id, conversation_id, &[message.id])
+            .await?
+            .into_iter()
+            .map(Into::into)
+            .collect();
+    }
+    Ok((
+        StatusCode::CREATED,
+        Json(MessageEnvelope {
+            message: message_dto,
+        }),
+    ))
+}
+
+/// Notifies whoever a new message concerns.
+pub(super) async fn publish_sent(
+    state: &AppState,
+    sender: UserId,
+    conversation_id: ConversationId,
+    message: &rustchat_domain::message::Message,
+) -> Result<(), ApiError> {
+    if let Ok(conversation) = state.conversations.get(sender, conversation_id).await
         && matches!(
             conversation.kind,
             rustchat_domain::conversation::ConversationKind::Direct
@@ -96,7 +122,7 @@ pub async fn send(
         && let Some(recipient) = conversation
             .members
             .iter()
-            .find(|member| **member != auth.user.id)
+            .find(|member| **member != sender)
     {
         state.publish_notification(crate::NotificationEvent {
             event_id: message.id.as_uuid(),
@@ -105,7 +131,7 @@ pub async fn send(
             occurred_at: message.created_at,
         });
     }
-    publish_list_change(&state, auth.user.id, &message, true).await;
+    publish_list_change(state, sender, message, true).await;
     if message.thread_root_id.is_some() {
         for recipient in state
             .messages
@@ -124,10 +150,10 @@ pub async fn send(
         if message.thread_root_id.is_some() {
             break;
         }
-        if *recipient != auth.user.id
+        if *recipient != sender
             && state
                 .conversations
-                .share_conversation(auth.user.id, *recipient)
+                .share_conversation(sender, *recipient)
                 .await
                 .unwrap_or(false)
         {
@@ -139,21 +165,7 @@ pub async fn send(
             });
         }
     }
-    let mut message_dto = MessageDto::from(message.clone());
-    if let Some(attachments) = &state.attachments {
-        message_dto.attachments = attachments
-            .list_for_messages(auth.user.id, conversation_id, &[message.id])
-            .await?
-            .into_iter()
-            .map(Into::into)
-            .collect();
-    }
-    Ok((
-        StatusCode::CREATED,
-        Json(MessageEnvelope {
-            message: message_dto,
-        }),
-    ))
+    Ok(())
 }
 
 #[derive(Deserialize)]

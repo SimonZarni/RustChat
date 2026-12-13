@@ -3,6 +3,7 @@
 mod annotations;
 mod cursors;
 mod drafts;
+mod forum;
 mod history;
 mod threads;
 mod writing;

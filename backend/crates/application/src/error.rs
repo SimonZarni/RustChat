@@ -125,6 +125,10 @@ pub enum AppError {
     AttachmentScanUnavailable,
     #[error("attachment storage is not configured")]
     AttachmentStorageUnavailable,
+    #[error("a forum post needs a title, and only a forum takes one")]
+    InvalidPost,
+    #[error("this post is closed to replies")]
+    PostClosed,
     #[error("internal error: {0}")]
     Internal(String),
 }

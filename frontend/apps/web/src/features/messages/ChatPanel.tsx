@@ -6,6 +6,7 @@ import { MessageList } from './MessageList'
 import type { ConversationState } from './useConversation'
 import type { VoiceHistoryItem } from '../voice/useVoiceHistory'
 import { ThreadPanel } from './ThreadPanel'
+import { ForumPanel } from '../forum/ForumPanel'
 import { PinnedMessages } from './PinnedMessages'
 import { usePinnedMessages } from './usePinnedMessages'
 import { SharedFiles } from './SharedFiles'
@@ -15,7 +16,7 @@ const NO_CALLS: VoiceHistoryItem[] = []
 type Props = {
   user: User
   /** Null when nothing is selected. */
-  active: { id: string; title: string; subtitle: string; avatar: string; placeholder: string; readOnly: boolean; voiceCapable: boolean; communityId?: string; threadCapable?: boolean } | null
+  active: { id: string; title: string; subtitle: string; avatar: string; placeholder: string; readOnly: boolean; voiceCapable: boolean; communityId?: string; threadCapable?: boolean; forumChannelId?: string } | null
   hiddenOnMobile: boolean
   /** A message to scroll to and flash, for example after opening a search result. */
   highlightMessageId?: string | null
@@ -73,7 +74,9 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
       </header>
       {error && createPortal(<div className="inline-error global-error" role="alert">{error}<button onClick={onDismissError} aria-label="Dismiss">×</button></div>, document.body)}
       {pins.error && <div className="inline-error" role="alert">{pins.error} <button type="button" onClick={() => void pins.reload()}>Retry</button></div>}
-      {active ? (
+      {active?.forumChannelId ? (
+        <ForumPanel key={active.id} channelId={active.forumChannelId} readOnly={active.readOnly} profiles={conversation.profiles} changed={conversation.activeMessages} openPostId={openedThread?.root} requestedPostId={highlightMessageId} onOpenPost={(root) => onThreadChange?.({ conversation: active.id, root })} onShowLatest={() => { if (conversation.viewingHistory) void conversation.jumpToLatest() }} />
+      ) : active ? (
         <>
           {conversation.viewingHistory && <div className="history-navigation" role="status"><span>Viewing earlier messages</span><button type="button" disabled={conversation.jumpLoading} onClick={() => void conversation.jumpToLatest()}>Jump to latest</button></div>}
           <MessageList
@@ -111,7 +114,7 @@ export function ChatPanel({ user, active, hiddenOnMobile, highlightMessageId, th
         </div>
       )}
       <footer className="chat-footer"><span>RUSTCHAT</span><span>Messages are private to their members</span></footer>
-      {active && openedThread && <ThreadPanel key={`${active.id}:${openedThread.root}`} user={user} conversationId={active.id} rootId={openedThread.root} readOnly={active.readOnly} communityId={active.communityId} conversation={conversation} onClose={() => onThreadChange?.(null)} onPin={(message) => void pins.toggle(message)} pinnedIds={pins.ids} jump={openedThread.jump} />}
+      {active && openedThread && <ThreadPanel key={`${active.id}:${openedThread.root}`} user={user} conversationId={active.id} rootId={openedThread.root} readOnly={active.readOnly} communityId={active.communityId} forumChannelId={active.forumChannelId} conversation={conversation} onClose={() => onThreadChange?.(null)} onPin={(message) => void pins.toggle(message)} pinnedIds={pins.ids} jump={openedThread.jump} />}
       {active && showPins && <PinnedMessages messages={pins.messages} profiles={conversation.profiles} onClose={closePins} onOpen={(message) => { closePins(); onOpenPinned?.(message) }} />}
       {active && filesOpenFor === active.id && <SharedFiles key={active.id} conversationId={active.id} onClose={closeFiles} onOpen={(message) => { closeFiles(); onOpenPinned?.(message) }} />}
     </section>
