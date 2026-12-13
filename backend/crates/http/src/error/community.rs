@@ -10,6 +10,16 @@ pub(super) fn describe(error: AppError) -> Problem {
             "JOINS_PAUSED",
             "This community has temporarily paused new joins. Please try again later.",
         ),
+        E::InvalidPost => problem(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_POST",
+            "A forum post needs a title of up to 120 characters, and only a forum takes one.",
+        ),
+        E::PostClosed => problem(
+            StatusCode::CONFLICT,
+            "POST_CLOSED",
+            "This post is closed to new replies.",
+        ),
         E::NotFound => problem(StatusCode::NOT_FOUND, "NOT_FOUND", "Resource not found."),
         E::CommunityOwnerCannotLeave => problem(
             StatusCode::CONFLICT,

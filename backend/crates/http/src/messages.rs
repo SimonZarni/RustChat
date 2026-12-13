@@ -3,6 +3,7 @@
 mod annotations;
 mod cursors;
 mod drafts;
+mod forum;
 mod history;
 mod threads;
 mod writing;
@@ -10,6 +11,7 @@ mod writing;
 pub use annotations::*;
 pub use cursors::*;
 pub use drafts::*;
+pub use forum::*;
 pub use history::*;
 pub use threads::*;
 pub use writing::*;

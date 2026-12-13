@@ -6,11 +6,12 @@ import type { Message, MessageReaction, User } from '../../types'
 import { MessageComposer } from './MessageComposer'
 import { MessageList } from './MessageList'
 import type { ConversationState } from './useConversation'
+import { useForumPost } from '../forum/useForumPost'
 
 type ThreadResponse = { root: Message; replies: Message[]; next_before: number | null; read_sequence: number | null; following?: boolean }
 
-export function ThreadPanel({ user, conversationId, rootId, readOnly, communityId, conversation, onClose, onPin, pinnedIds, jump }: {
-  user: User; conversationId: string; rootId: string; readOnly: boolean; communityId?: string
+export function ThreadPanel({ user, conversationId, rootId, readOnly, communityId, forumChannelId, conversation, onClose, onPin, pinnedIds, jump }: {
+  user: User; conversationId: string; rootId: string; readOnly: boolean; communityId?: string; forumChannelId?: string
   conversation: ConversationState; onClose: () => void; onPin?: (message: Message) => void; pinnedIds?: ReadonlySet<string>; jump?: { id: string; sequence: number }
 }) {
   const [alsoInChannel, setAlsoInChannel] = useState(false)
@@ -40,6 +41,9 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   const refreshRoot = conversation.refreshThreadRoot
   const setViewed = conversation.setViewedThread
   const clearUnread = conversation.clearThreadUnread
+  // The post changes when its message is edited or closed, or a reply arrives.
+  const forum = useForumPost(forumChannelId, rootId, conversation.activeMessages.find((message) => message.id === rootId))
+  const closed = forum.post?.closed ?? false
 
   useEffect(() => {
     setViewed(viewingHistory ? null : rootId)
@@ -161,14 +165,16 @@ export function ThreadPanel({ user, conversationId, rootId, readOnly, communityI
   }
 
   return <aside ref={panel} className="thread-panel" role={isMobile ? 'dialog' : 'region'} aria-modal={isMobile ? true : undefined} aria-labelledby="thread-heading">
-    <header className="thread-header"><h2 id="thread-heading" ref={heading} tabIndex={-1}>Thread</h2><button type="button" disabled={!root || followPending || unavailable} onClick={() => void toggleFollow()}>{following ? 'Unfollow' : 'Follow'}</button><button type="button" onClick={onClose} aria-label="Close thread">×</button></header>
+    <header className="thread-header"><h2 id="thread-heading" ref={heading} tabIndex={-1}>{forum.post?.title ?? 'Thread'}</h2>{forum.post?.can_close && <button type="button" className="thread-action" disabled={forum.pending} onClick={() => void forum.setClosed(!closed)}>{closed ? 'Reopen' : 'Close to replies'}</button>}<button type="button" className="thread-action" disabled={!root || followPending || unavailable} onClick={() => void toggleFollow()}>{following ? 'Unfollow' : 'Follow'}</button><button type="button" onClick={onClose} aria-label="Close thread">×</button></header>
     {viewingHistory && <div className="history-navigation" role="status"><span>Viewing earlier replies</span><button type="button" onClick={() => void load(undefined, 'latest')}>Jump to latest</button></div>}
     {error && <p role="alert">{error} {unavailable && <button type="button" onClick={() => void (jump ? load(jump.sequence + 1, 'history', jump.id) : load())}>Retry</button>}</p>}
     {root && <MessageList user={user} title="thread" messages={[root, ...replies]} loading={loading} olderCursor={cursor} loadingOlder={loadingOlder} onLoadOlder={older} profiles={conversation.profiles} reactions={conversation.reactions} pendingReactions={conversation.pendingReactions} readCursors={{}} deliveryCursors={{}} typingUserId={null} communityId={communityId} highlightMessageId={jump?.id}
       onToggleReaction={(message, emoji) => void conversation.toggleReaction(message, emoji)} onReply={setQuote} onPin={onPin} pinnedIds={pinnedIds}
       onEdit={(message) => void conversation.edit(message).then(() => load())} onDelete={(message) => void conversation.remove(message).then(() => load())} />}
     {!root && loading && <p role="status">Loading thread…</p>}
-    {communityId && <label className="thread-channel-option"><input type="checkbox" checked={alsoInChannel} onChange={(event) => setAlsoInChannel(event.target.checked)} disabled={readOnly || unavailable} /> Also send to channel</label>}
-    <MessageComposer key={`${user.id}:${rootId}`} userId={user.id} conversationId={conversationId} threadRootId={rootId} sendContext={alsoInChannel ? 'channel' : 'thread'} placeholder="Reply in thread" readOnly={readOnly || !root || unavailable} members={conversation.members.filter((member) => member.id !== user.id)} replyTo={quote} replyAuthor={quote?.sender_id ? conversation.profiles[quote.sender_id]?.username ?? 'member' : quote?.webhook_name ?? ''} onCancelReply={() => setQuote(null)} onSend={send} onTyping={() => {}} />
+    {forum.error && <p role="alert">{forum.error}</p>}
+    {closed && <p className="forum-closed-note" role="status">This post is closed to new replies.</p>}
+    {communityId && !forumChannelId && <label className="thread-channel-option"><input type="checkbox" checked={alsoInChannel} onChange={(event) => setAlsoInChannel(event.target.checked)} disabled={readOnly || unavailable} /> Also send to channel</label>}
+    <MessageComposer key={`${user.id}:${rootId}`} userId={user.id} conversationId={conversationId} threadRootId={rootId} sendContext={alsoInChannel ? 'channel' : 'thread'} placeholder="Reply in thread" readOnly={readOnly || closed || !root || unavailable} members={conversation.members.filter((member) => member.id !== user.id)} replyTo={quote} replyAuthor={quote?.sender_id ? conversation.profiles[quote.sender_id]?.username ?? 'member' : quote?.webhook_name ?? ''} onCancelReply={() => setQuote(null)} onSend={send} onTyping={() => {}} />
   </aside>
 }

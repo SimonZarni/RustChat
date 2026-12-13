@@ -63,7 +63,7 @@ type CreateChannelProps = DialogProps & {
 export function CreateChannelDialog({ communityId, categories, onClose, onError, onCreated }: CreateChannelProps) {
   const [name, setName] = useState('')
   const [categoryId, setCategoryId] = useState('')
-  const [channelType, setChannelType] = useState<'text' | 'voice'>('text')
+  const [channelType, setChannelType] = useState<NonNullable<Channel['channel_type']>>('text')
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -81,9 +81,10 @@ export function CreateChannelDialog({ communityId, categories, onClose, onError,
       <form className="stack-form" onSubmit={submit}>
         <label>Channel name<input autoFocus required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} placeholder="general" /></label>
         <label>Channel type
-          <select value={channelType} onChange={(event) => setChannelType(event.target.value as 'text' | 'voice')}>
+          <select value={channelType} onChange={(event) => setChannelType(event.target.value as NonNullable<Channel['channel_type']>)}>
             <option value="text">Text</option>
             <option value="voice">Voice</option>
+            <option value="forum">Forum</option>
           </select>
         </label>
         <label>Category

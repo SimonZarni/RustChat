@@ -38,12 +38,20 @@ export type Channel = {
   community_id: string
   conversation_id: string
   category_id: string | null
-  channel_type?: 'text' | 'voice'
+  channel_type?: 'text' | 'voice' | 'forum'
   name: string
   description: string
   position: number
   read_only: boolean
   created_at: string
+}
+export type ForumPost = {
+  message: Message
+  title: string
+  closed: boolean
+  can_close: boolean
+  last_activity_at: string
+  unread_count: number
 }
 export type Category = { id: string; community_id: string; name: string; position: number }
 export type CommunityRole = { id: string; community_id: string; name: string; position: number; permissions: number; is_default: boolean }

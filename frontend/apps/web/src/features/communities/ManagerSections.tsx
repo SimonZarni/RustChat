@@ -154,7 +154,7 @@ export function ChannelsSection({ communityId, channels, categories, setChannels
           </select>
           <button type="button" onClick={() => void rename(channel)}>Rename</button>
           {channel.channel_type !== 'voice' && <button type="button" onClick={() => void slowMode(channel)} aria-label={`Slow mode for ${channel.name}`}>Slow mode</button>}
-          {channel.channel_type !== 'voice' && <button type="button" onClick={() => setWebhookChannelId(channel.id)} aria-label={`Webhooks for ${channel.name}`}>Webhooks</button>}
+          {channel.channel_type !== 'voice' && channel.channel_type !== 'forum' && <button type="button" onClick={() => setWebhookChannelId(channel.id)} aria-label={`Webhooks for ${channel.name}`}>Webhooks</button>}
           <button type="button" onClick={() => void remove(channel)}>Delete</button>
         </div>
       ))}

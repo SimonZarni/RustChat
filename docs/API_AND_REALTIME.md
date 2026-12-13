@@ -184,7 +184,7 @@ The member profile response is the supported way for a conversation participant 
 | `DELETE /api/v1/communities/{id}/invites` | `204` | Body `{"invite_code":"..."}`; caller needs invite-management permission |
 | `DELETE /api/v1/communities/{id}/invites/{invite_id}` | `204` | Revokes a listed invitation by ID; caller needs invite-management permission |
 | `POST /api/v1/communities/join` | `200` | Body `{"invite_code":"..."}`; checks expiry, revocation and use limit |
-| `GET` / `POST /api/v1/communities/{id}/channels` | `200` / `201` | List visible channels or create one; POST accepts name, description, read_only, optional category_id, and `channel_type` (`text` by default or `voice`) |
+| `GET` / `POST /api/v1/communities/{id}/channels` | `200` / `201` | List visible channels or create one; POST accepts name, description, read_only, optional category_id, and `channel_type` (`text` by default, `voice` or `forum`) |
 | `PATCH` / `DELETE /api/v1/communities/{id}/channels/{channel_id}` | `200` / `204` | Rename, describe, set read-only, reorder, change category_id, or delete a channel |
 | `GET /api/v1/communities/{id}/categories` | `200` | List ordered categories for a community member |
 | `POST /api/v1/communities/{id}/categories` | `201` | Create category; requires `MANAGE_CHANNELS` |
@@ -449,7 +449,7 @@ Community managers with `MANAGE_COMMUNITY` may GET or PUT `/api/v1/communities/{
 
 ## 17. Channel slow mode
 
-Channel managers can `GET` or `PUT /api/v1/communities/{community_id}/channels/{channel_id}/slow-mode`; PUT accepts `seconds` from 0 (disabled) to 21,600. The setting applies to text channels and all members, including managers and owners. Each accepted message updates the member's last-send time, including while slow mode is disabled; an accepted retry does not reset it. New sends within the interval receive `SLOW_MODE` with HTTP 429 and a `Retry-After` header. The shared database and channel lock enforce the interval across server instances. Changing the setting is audited.
+Channel managers can `GET` or `PUT /api/v1/communities/{community_id}/channels/{channel_id}/slow-mode`; PUT accepts `seconds` from 0 (disabled) to 21,600. The setting applies to text and forum channels and all members, including managers and owners. Each accepted message updates the member's last-send time, including while slow mode is disabled; an accepted retry does not reset it. New sends within the interval receive `SLOW_MODE` with HTTP 429 and a `Retry-After` header. The shared database and channel lock enforce the interval across server instances. Changing the setting is audited.
 
 ## 18. Voice call invitations
 
@@ -534,6 +534,17 @@ Thread search accepts `thread=only` or `thread=exclude` and an optional `thread_
 A community text-channel thread reply may set `also_in_channel: true` on send. The same message and sequence appear in both the thread and channel history; edits and deletions apply to both. The flag is returned in message DTOs and realtime payloads and is included in idempotency validation. It is rejected on top-level messages and in private conversations. Channel and thread read positions remain separate.
 
 **Followed-thread inbox.** `GET /api/v1/threads?limit=20&before=<cursor>` returns `{threads, next_cursor}`; the page limit is 1-50, default 20. Each item includes `root_id`, `conversation_id`, optional `community_id`, `conversation_name`, a truncated `preview`, `activity_at` and `unread_count`. Results order unread threads first, then latest activity and root ID descending. The opaque cursor contains those sort keys; because unread status and activity can change while paging, refresh from the first page for a current view. Membership and channel read permission are rechecked; blocked authors and deleted roots do not expose their content. The web inbox refreshes on local thread events, notifications, reconnect, focus and a five-second fallback while the inbox is open and the page is visible.
+
+## Forum channels
+
+A forum channel holds titled posts. A post is a top-level message with a title, and its replies are that message's thread, so reading, following, unread counts, notifications, search, editing and deleting work as described under Threads. Permissions, read-only, timeouts, slow mode and spam controls apply to posts and replies as they do to text messages. Incoming webhooks cannot post to a forum.
+
+- `GET /api/v1/channels/{id}/posts?sort=activity|newest&limit=&before=` returns `{posts, next_cursor}`; `activity` (the default) is the last post or reply, the limit is 1 to 50 (default 20), and `before` is the previous `next_cursor`. Each post is `{message, title, closed, can_close, last_activity_at, unread_count}`. Posts by blocked users and deleted posts without replies are omitted.
+- `POST /api/v1/channels/{id}/posts` with `{client_message_id, title, content}` returns `201 {post}`. The title is 1 to 120 characters on one line; surrounding space is removed. A retry with the same id returns the same post, and reusing the id with another title is `409`. It is rate limited like message sending.
+- `GET /api/v1/channels/{id}/posts/{message_id}` returns `{post}`; `unread_count` is always 0 here.
+- `PUT /api/v1/channels/{id}/posts/{message_id}/closed` with `{"closed": true|false}` returns `204`. The author may close their post and reopen what they closed; members with manage messages may close or reopen any post, and only they can reopen one they closed. Anyone else gets `404`. Acting on another member's post is audited, and the post's message is sent as `message.updated`.
+
+Replying to a closed post returns `409 POST_CLOSED`. Sending to a forum conversation without `thread_root_id` returns `422 INVALID_POST`, so a post can only be made with a title. A channel that is not a forum, or cannot be read, is `404`. A post itself cannot carry attachments or a draft, its title cannot be edited, and there are no tags; replies support attachments and drafts.
 
 ## Community spam controls
 

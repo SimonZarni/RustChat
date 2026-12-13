@@ -23,7 +23,7 @@ impl CommunityChannels for PgCommunityRepository {
         community: CommunityId,
         channel: ChannelId,
     ) -> Result<i32, AppError> {
-        sqlx::query_scalar("SELECT slow_mode_seconds FROM community_channels WHERE id=$1 AND community_id=$2 AND channel_type='text' AND community_has_permission($3,$2,4)")
+        sqlx::query_scalar("SELECT slow_mode_seconds FROM community_channels WHERE id=$1 AND community_id=$2 AND channel_type IN ('text','forum') AND community_has_permission($3,$2,4)")
             .bind(channel.as_uuid()).bind(community.as_uuid()).bind(caller.as_uuid()).fetch_optional(&self.pool).await.map_err(db_error)?.ok_or(AppError::NotFound)
     }
 
@@ -35,7 +35,7 @@ impl CommunityChannels for PgCommunityRepository {
         seconds: i32,
     ) -> Result<(), AppError> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let changed = sqlx::query("UPDATE community_channels SET slow_mode_seconds=$4 WHERE id=$1 AND community_id=$2 AND channel_type='text' AND community_has_permission($3,$2,4)")
+        let changed = sqlx::query("UPDATE community_channels SET slow_mode_seconds=$4 WHERE id=$1 AND community_id=$2 AND channel_type IN ('text','forum') AND community_has_permission($3,$2,4)")
             .bind(channel.as_uuid()).bind(community.as_uuid()).bind(caller.as_uuid()).bind(seconds).execute(&mut *tx).await.map_err(db_error)?;
         if changed.rows_affected() == 0 {
             return Err(AppError::NotFound);

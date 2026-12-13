@@ -1,5 +1,9 @@
 //! Message send and history use cases.
 
+mod forum;
+
+pub use forum::{MAX_POST_TITLE_CHARS, post_title};
+
 use std::sync::Arc;
 
 use rustchat_domain::{

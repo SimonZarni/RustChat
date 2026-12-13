@@ -3,6 +3,7 @@
 mod annotations;
 mod cursors;
 mod drafts;
+mod forum;
 mod history;
 mod threads;
 mod writing;
@@ -10,6 +11,7 @@ mod writing;
 pub use annotations::MessageAnnotations;
 pub use cursors::MessageCursors;
 pub use drafts::MessageDrafts;
+pub use forum::{ForumCursor, ForumOrder, ForumPage, ForumPost, MessageForum};
 pub use history::MessageHistory;
 pub use threads::MessageThreads;
 pub use writing::MessageWriting;
@@ -166,6 +168,8 @@ pub struct ThreadMessageRequest {
     pub reply_to_message_id: Option<MessageId>,
     pub thread_root_id: Option<MessageId>,
     pub also_in_channel: bool,
+    /// Set only for a new post in a forum channel.
+    pub post_title: Option<String>,
     pub content: MessageContent,
     pub attachments: Vec<AttachmentId>,
     pub draft_clear: Option<DraftClear>,
@@ -214,6 +218,7 @@ pub trait MessageRepository:
     + MessageThreads
     + MessageAnnotations
     + MessageCursors
+    + MessageForum
 {
 }
 
@@ -224,5 +229,6 @@ impl<T> MessageRepository for T where
         + MessageThreads
         + MessageAnnotations
         + MessageCursors
+        + MessageForum
 {
 }

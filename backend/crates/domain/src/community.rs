@@ -35,6 +35,8 @@ pub enum ChannelType {
     #[default]
     Text,
     Voice,
+    /// Titled posts, each with its replies in a thread.
+    Forum,
 }
 
 impl ChannelType {
@@ -42,6 +44,7 @@ impl ChannelType {
         match self {
             Self::Text => "text",
             Self::Voice => "voice",
+            Self::Forum => "forum",
         }
     }
 }

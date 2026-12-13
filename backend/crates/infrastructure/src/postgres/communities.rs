@@ -58,10 +58,10 @@ fn channel_from(row: &PgRow) -> Result<Channel, AppError> {
             row.try_get("conversation_id").map_err(db_error)?,
         ),
         category_id: category_id.map(CategoryId::from_uuid),
-        channel_type: if channel_type == "voice" {
-            ChannelType::Voice
-        } else {
-            ChannelType::Text
+        channel_type: match channel_type.as_str() {
+            "voice" => ChannelType::Voice,
+            "forum" => ChannelType::Forum,
+            _ => ChannelType::Text,
         },
         name: row.try_get("name").map_err(db_error)?,
         description: row.try_get("description").map_err(db_error)?,

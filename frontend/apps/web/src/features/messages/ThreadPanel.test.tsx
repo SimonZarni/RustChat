@@ -10,7 +10,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 const root = { id: 'root', conversation_id: 'channel', sender_id: 'me', sequence: 1, client_message_id: 'root-client', content: 'Root message', created_at: '2026-11-30T00:00:00Z' }
 const me = { id: 'me', username: 'me', created_at: root.created_at }
 function fakeConversation() {
-  return { profiles: {}, members: [], reactions: {}, pendingReactions: {}, replaceReactionsForMessages: vi.fn(), refreshThreadRoot: vi.fn(), setViewedThread: vi.fn(), clearThreadUnread: vi.fn(), toggleReaction: vi.fn(), edit: vi.fn(), remove: vi.fn() } as unknown as ConversationState
+  return { activeMessages: [], profiles: {}, members: [], reactions: {}, pendingReactions: {}, replaceReactionsForMessages: vi.fn(), refreshThreadRoot: vi.fn(), setViewedThread: vi.fn(), clearThreadUnread: vi.fn(), toggleReaction: vi.fn(), edit: vi.fn(), remove: vi.fn() } as unknown as ConversationState
 }
 const reply = (sequence: number, content: string) => ({ id: `reply-${sequence}`, conversation_id: 'channel', sender_id: 'peer', sequence, client_message_id: `c${sequence}`, thread_root_id: 'root', content, created_at: '2026-11-30T00:01:00Z' })
 function panel(conversation = fakeConversation(), onClose = vi.fn(), readOnly = false) {

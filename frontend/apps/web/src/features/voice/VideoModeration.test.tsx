@@ -95,6 +95,8 @@ it('tells you when the server takes your video away, and hides the button', asyn
   server()
   join()
   await screen.findByRole('button', { name: 'Turn on camera' })
+  // The button can appear before the room's listeners are attached: the permission hook's and the participant list's.
+  await waitFor(() => expect(state.handlers.get('ParticipantPermissionsChanged')).toHaveLength(2))
   const me = state.local as { permissions: unknown }
   me.permissions = { canPublishSources: [2] }
   act(() => { state.handlers.get('ParticipantPermissionsChanged')?.forEach((handler) => handler(undefined, me)) })

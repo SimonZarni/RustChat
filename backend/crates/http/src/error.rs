@@ -116,6 +116,8 @@ fn describe(error: AppError) -> Problem {
         | E::MemberNoteLimit
         | E::PinnedMessageLimit
         | E::ChannelOverrideConflict
+        | E::InvalidPost
+        | E::PostClosed
         | E::NotFound => community::describe(error),
         E::InvalidConversationRequest
         | E::InvalidConversationName(..)

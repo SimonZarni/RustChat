@@ -93,6 +93,7 @@ async fn thread_replies_are_scoped_idempotent_and_keep_channel_history_separate(
         reply_to_message_id: None,
         thread_root_id: Some(root),
         also_in_channel: false,
+        post_title: None,
         content: MessageContent::parse("thread reply".to_owned()).unwrap(),
         attachments: vec![],
     };
