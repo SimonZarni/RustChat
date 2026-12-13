@@ -502,6 +502,14 @@ fn voice_routes() -> Router<AppState> {
         .route("/voice-calls/{call_id}/response", post(voice::respond_call))
         .route("/channels/{channel_id}/voice-token", post(voice::token))
         .route(
+            "/channels/{channel_id}/video-restrictions",
+            get(voice::video_restrictions),
+        )
+        .route(
+            "/channels/{channel_id}/video-restrictions/{user_id}",
+            put(voice::restrict_video).delete(voice::restore_video),
+        )
+        .route(
             "/conversations/{conversation_id}/voice-token",
             post(voice::conversation_token),
         )

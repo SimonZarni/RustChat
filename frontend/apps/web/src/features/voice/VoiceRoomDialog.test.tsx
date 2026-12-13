@@ -3,12 +3,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest'
 import { VoiceRoomDialog } from './VoiceRoomDialog'
 
-const controls = vi.hoisted(() => ({ connect: vi.fn(async () => {}), disconnect: vi.fn(), microphone: vi.fn(async (_enabled: boolean) => {}), camera: vi.fn(async (_enabled: boolean) => {}), screen: vi.fn(async (_enabled: boolean, _options?: unknown) => {}), cameraOn: false, sharing: false, remote: [] as unknown[], attach: vi.fn(), detach: vi.fn() }))
+const controls = vi.hoisted(() => ({ connect: vi.fn(async () => {}), disconnect: vi.fn(), microphone: vi.fn(async (_enabled: boolean) => {}), camera: vi.fn(async (_enabled: boolean) => {}), screen: vi.fn(async (_enabled: boolean, _options?: unknown) => {}), cameraOn: false, sharing: false, remote: [] as unknown[], attach: vi.fn(), detach: vi.fn(), unpublish: vi.fn(async (_track: unknown) => {}), handlers: new Map<string, (...args: unknown[]) => void>() }))
 vi.mock('livekit-client', () => {
   class Room {
     localParticipant = {
       identity: 'me', name: 'Me', isSpeaking: false, isMicrophoneEnabled: false, connectionQuality: 'good', setMicrophoneEnabled: controls.microphone,
       setCameraEnabled: controls.camera,
+      unpublishTrack: controls.unpublish,
       setScreenShareEnabled: controls.screen,
       get isScreenShareEnabled() { return controls.sharing },
       get isCameraEnabled() { return controls.cameraOn },
@@ -17,11 +18,11 @@ vi.mock('livekit-client', () => {
     get remoteParticipants() { return new Map(controls.remote.map((participant, index) => [String(index), participant])) }
     connect = controls.connect
     disconnect = controls.disconnect
-    on() { return this }
+    on(event: string, handler: (...args: unknown[]) => void) { controls.handlers.set(event, handler); return this }
     off() { return this }
     getActiveDevice() { return '' }
   }
-  return { Room, Participant: class {}, Track: { Kind: { Audio: 'audio' }, Source: { Camera: 'camera', ScreenShare: 'screen_share' } }, RoomEvent: { ParticipantConnected: 'pc', ParticipantDisconnected: 'pd', ActiveSpeakersChanged: 'as', TrackSubscribed: 'ts', TrackUnsubscribed: 'tu', Reconnecting: 'rc', Reconnected: 'rd', Disconnected: 'dd', ConnectionQualityChanged: 'qc', TrackMuted: 'tm', TrackUnmuted: 'tum', LocalTrackPublished: 'ltp', LocalTrackUnpublished: 'ltu' } }
+  return { Room, Participant: class {}, Track: { Kind: { Audio: 'audio' }, Source: { Camera: 'camera', ScreenShare: 'screen_share' } }, RoomEvent: { ParticipantConnected: 'pc', ParticipantDisconnected: 'pd', ActiveSpeakersChanged: 'as', TrackSubscribed: 'ts', TrackUnsubscribed: 'tu', Reconnecting: 'rc', Reconnected: 'rd', Disconnected: 'dd', ConnectionQualityChanged: 'qc', TrackMuted: 'tm', TrackUnmuted: 'tum', LocalTrackPublished: 'ltp', LocalTrackUnpublished: 'ltu', TrackPublished: 'tp', TrackUnpublished: 'tup', ParticipantPermissionsChanged: 'ppc' } }
 })
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); controls.connect.mockReset().mockResolvedValue(undefined); controls.microphone.mockReset().mockResolvedValue(undefined); controls.camera.mockReset().mockResolvedValue(undefined); controls.cameraOn = false; controls.sharing = false; controls.remote = []; controls.screen.mockReset().mockResolvedValue(undefined) })

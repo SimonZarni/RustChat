@@ -6,7 +6,9 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac, digest::KeyInit};
-use rustchat_application::communities::{ALL_PERMISSIONS, MediaSource, publish_sources};
+use rustchat_application::communities::{
+    ALL_PERMISSIONS, MediaSource, VoiceRoomName, publish_sources,
+};
 use rustchat_domain::{
     conversation::ConversationKind,
     identity::{ChannelId, ConversationId},
@@ -45,6 +47,8 @@ pub(crate) struct VoiceToken {
     expires_at: i64,
     /// What this token may publish, so the client offers only those controls.
     sources: Vec<&'static str>,
+    /// Most camera and screen streams the room takes at once.
+    video_limit: u32,
 }
 
 pub async fn token(
@@ -68,8 +72,9 @@ pub async fn token(
         config,
         auth.user.id.as_uuid(),
         auth.user.username.to_string(),
-        format!("rustchat-{}", channel_id.as_uuid()),
+        VoiceRoomName::Channel(channel_id).to_string(),
         publish_sources(state.video_enabled, permissions),
+        state.video_limit,
     )?))
 }
 
@@ -122,9 +127,10 @@ pub async fn conversation_token(
         config,
         auth.user.id.as_uuid(),
         auth.user.username.to_string(),
-        format!("rustchat-conv-{}", conversation_id.as_uuid()),
+        VoiceRoomName::Conversation(conversation_id).to_string(),
         // Members of a private conversation hold every media permission.
         publish_sources(state.video_enabled, ALL_PERMISSIONS),
+        state.video_limit,
     )?))
 }
 
@@ -143,6 +149,7 @@ fn issue_token(
     username: String,
     room: String,
     sources: Vec<MediaSource>,
+    video_limit: u32,
 ) -> Result<VoiceToken, ApiError> {
     let sources: Vec<&'static str> = sources.into_iter().map(source_name).collect();
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -176,5 +183,6 @@ fn issue_token(
         token: format!("{signing_input}.{signature}"),
         expires_at,
         sources,
+        video_limit,
     })
 }

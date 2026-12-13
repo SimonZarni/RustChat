@@ -30,7 +30,7 @@ pub use events::{
     ReadCursorEvent, TypingEvent,
 };
 pub use routes::router;
-pub use state::{AppEvents, AppState, HttpConfig, VoiceConfig};
+pub use state::{AppEvents, AppState, DEFAULT_VIDEO_LIMIT, HttpConfig, VoiceConfig};
 
 /// Materialize missed invitations even if all clients are offline. The database
 /// unique constraint makes concurrent workers on several instances safe.

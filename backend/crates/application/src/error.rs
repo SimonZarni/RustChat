@@ -103,6 +103,8 @@ pub enum AppError {
     WebPushSubscriptionLimit,
     #[error("voice service is not configured")]
     VoiceUnavailable,
+    #[error("the voice server could not be reached: {0}")]
+    VoiceServerUnreachable(String),
     #[error("a voice call is already ringing in this conversation")]
     VoiceCallConflict,
     #[error("delivery cursor cannot exceed the latest conversation sequence")]

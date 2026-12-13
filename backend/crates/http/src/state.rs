@@ -17,6 +17,9 @@ use crate::events::{
 /// Request bodies on the API are small JSON documents.
 pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024;
 
+/// Camera and screen streams a voice room takes at once unless configured.
+pub const DEFAULT_VIDEO_LIMIT: u32 = 8;
+
 #[derive(Default)]
 pub(crate) struct HttpMetrics {
     pub(crate) responses_by_class: [AtomicU64; 5],
@@ -62,6 +65,8 @@ pub struct AppState {
         Option<Arc<dyn rustchat_application::outgoing_webhooks::OutgoingWebhooks>>,
     pub(crate) voice: Option<VoiceConfig>,
     pub(crate) video_enabled: bool,
+    pub(crate) video_limit: u32,
+    pub(crate) voice_rooms: Option<Arc<dyn rustchat_application::ports::VoiceRooms>>,
     pub(crate) communities: Arc<rustchat_application::communities::CommunityService>,
     pub(crate) events: broadcast::Sender<Message>,
     pub(crate) typing_events: broadcast::Sender<TypingEvent>,
@@ -115,6 +120,8 @@ impl AppState {
             outgoing_webhooks: None,
             voice: None,
             video_enabled: false,
+            video_limit: DEFAULT_VIDEO_LIMIT,
+            voice_rooms: None,
             communities,
             events: events.messages,
             typing_events: events.typing,
@@ -265,6 +272,21 @@ impl AppState {
     /// Allows camera and screen sharing in voice rooms. Audio only otherwise.
     pub fn with_video_enabled(mut self, enabled: bool) -> Self {
         self.video_enabled = enabled;
+        self
+    }
+
+    /// Most camera and screen streams a voice room takes at once.
+    pub fn with_video_limit(mut self, limit: u32) -> Self {
+        self.video_limit = limit;
+        self
+    }
+
+    /// Lets the server stop video in rooms that are already running.
+    pub fn with_voice_rooms(
+        mut self,
+        rooms: Arc<dyn rustchat_application::ports::VoiceRooms>,
+    ) -> Self {
+        self.voice_rooms = Some(rooms);
         self
     }
 

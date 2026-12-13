@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Room, RoomEvent, Track, type Participant } from 'livekit-client'
 import { api } from '../../lib/api'
+import { useVideoPermissions } from './useVideoPermissions'
 import { voiceConnectionError } from './voiceErrors'
 import type { VoiceTarget, VoiceToken } from './voiceTypes'
 
@@ -11,6 +12,7 @@ const ROOM_OPTIONS = { adaptiveStream: true, dynacast: true, videoCaptureDefault
 const PARTICIPANT_EVENTS = [
   RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.ActiveSpeakersChanged,
   RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished,
+  RoomEvent.TrackPublished, RoomEvent.TrackUnpublished, RoomEvent.ParticipantPermissionsChanged,
 ] as const
 
 type RoomView = {
@@ -63,13 +65,14 @@ function bindRoomEvents(room: Room, view: RoomView): () => void {
 export function useVoiceRoom(target: VoiceTarget, onError: (message: string) => void, audioOutput: RefObject<HTMLDivElement | null>) {
   const [room, setRoom] = useState<Room | null>(null)
   const [participants, setParticipants] = useState<Participant[]>([])
-  const [sources, setSources] = useState<string[]>(['microphone'])
   const [connecting, setConnecting] = useState(false)
   const [connectionError, setConnectionError] = useState('')
   const [connectionStatus, setConnectionStatus] = useState('Connected')
   const [connectionQuality, setConnectionQuality] = useState('Unknown')
   const volume = useRef(1)
   const mounted = useRef(true)
+
+  const { sources, videoLimit, notice, applyToken } = useVideoPermissions(room)
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
@@ -94,8 +97,7 @@ export function useVoiceRoom(target: VoiceTarget, onError: (message: string) => 
       await nextRoom.connect(credentials.url, credentials.token)
       duringConnection = false
       if (!mounted.current) { nextRoom.disconnect(); return }
-      // A server that does not list sources is an older one that grants audio only.
-      setSources(credentials.sources ?? ['microphone'])
+      applyToken(credentials)
       setRoom(nextRoom)
       setConnectionStatus('Connected')
       setConnectionQuality(String(nextRoom.localParticipant.connectionQuality))
@@ -106,7 +108,7 @@ export function useVoiceRoom(target: VoiceTarget, onError: (message: string) => 
       setConnectionError(message)
       onError(message)
     } finally { if (mounted.current) setConnecting(false) }
-  }, [connecting, room, target.tokenPath, onError])
+  }, [connecting, room, target.tokenPath, onError, applyToken])
 
   const setVolume = useCallback((value: number) => {
     volume.current = value
@@ -115,5 +117,5 @@ export function useVoiceRoom(target: VoiceTarget, onError: (message: string) => 
 
   const leave = useCallback(() => { room?.disconnect(); setRoom(null) }, [room])
 
-  return { room, participants, sources, connecting, connectionError, setConnectionError, connectionStatus, connectionQuality, connect, leave, setVolume }
+  return { room, participants, sources, videoLimit, notice, connecting, connectionError, setConnectionError, connectionStatus, connectionQuality, connect, leave, setVolume }
 }

@@ -68,6 +68,10 @@ pub enum ConfigError {
     InvalidLiveKitUrl,
     #[error("RUSTCHAT_VIDEO_ENABLED must be `true` or `false`")]
     InvalidVideoEnabled,
+    #[error("RUSTCHAT_VIDEO_MAX_STREAMS must be a whole number from 1 to 50")]
+    InvalidVideoLimit,
+    #[error("RUSTCHAT_LIVEKIT_API_URL must be an `http://` or `https://` address without a path")]
+    InvalidLiveKitApiUrl,
 }
 
 /// A database URL. It usually embeds a password, so `Debug` is redacted.
@@ -113,6 +117,8 @@ pub struct WebPushConfig {
 #[derive(Clone, PartialEq, Eq)]
 pub struct LiveKitConfig {
     pub url: String,
+    /// Where this server reaches LiveKit, which may differ from the public `url`.
+    pub api_url: String,
     pub api_key: String,
     pub api_secret: String,
 }

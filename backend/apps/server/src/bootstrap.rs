@@ -17,6 +17,7 @@ use rustchat_http::{AppEvents, AppState, HttpConfig, VoiceConfig, cluster, route
 use rustchat_infrastructure::{
     attachments::S3AttachmentStorage,
     cluster::{PgEventBus, PgPresenceStore},
+    livekit::LiveKitRooms,
     mfa::AesGcmTotpEngine,
     outgoing_webhooks::PgOutgoingWebhooks,
     postgres::{
@@ -234,7 +235,17 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         }),
         None => state,
     };
-    let state = state.with_video_enabled(config.video_enabled);
+    let state = state
+        .with_video_enabled(config.video_enabled)
+        .with_video_limit(config.video_limit);
+    let state = match config.livekit.as_ref() {
+        Some(livekit) => state.with_voice_rooms(Arc::new(LiveKitRooms::new(
+            &livekit.api_url,
+            &livekit.api_key,
+            &livekit.api_secret,
+        )?)),
+        None => state,
+    };
     let storage_client = config.object_storage.as_ref().map(|storage| {
         Arc::new(S3AttachmentStorage::new(
             &storage.endpoint,

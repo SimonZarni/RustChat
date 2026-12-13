@@ -1,6 +1,7 @@
 import { Track, type Participant } from 'livekit-client'
 import { participantName } from './participantName'
 import { TrackVideo } from './TrackVideo'
+import { publishedVideo } from './videoStreams'
 
 function activity(participant: Participant) {
   if (participant.isSpeaking) return 'Speaking'
@@ -9,7 +10,10 @@ function activity(participant: Participant) {
   return participant.isMicrophoneEnabled ? 'Mic on' : 'Muted'
 }
 
-export function VoiceParticipants({ participants, local }: { participants: Participant[]; local: Participant }) {
+type Props = { participants: Participant[]; local: Participant; onStopVideo?: (userId: string) => void }
+
+/** `onStopVideo` is given to moderators. */
+export function VoiceParticipants({ participants, local, onStopVideo }: Props) {
   return (
     <div className="voice-participants" aria-live="polite">
       {participants.map((participant) => <div className={'voice-participant ' + (participant.isSpeaking ? 'speaking' : '')} key={participant.identity}>
@@ -17,6 +21,7 @@ export function VoiceParticipants({ participants, local }: { participants: Parti
         <span className="voice-avatar">{participantName(participant).slice(0, 1).toUpperCase()}</span>
         <span>{participantName(participant)}{participant === local ? ' (you)' : ''}</span>
         <span className="voice-speaking">{activity(participant)}</span>
+        {onStopVideo && participant !== local && publishedVideo(participant) > 0 && <button type="button" className="outline-button voice-stop-video" aria-label={`Turn off video for ${participantName(participant)}`} onClick={() => onStopVideo(participant.identity)}>Turn off video</button>}
       </div>)}
       {participants.length === 1 && <p className="muted">You are the first person here.</p>}
     </div>

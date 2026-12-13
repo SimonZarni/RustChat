@@ -65,7 +65,7 @@ export function WorkspaceSidebar({ user, profile, list, dialogs, calls, voiceCal
       {missedCalls.map((call) => <div className="notification-entry" key={call.id} role="status"><span>Missed call from {call.caller_username}</span><button type="button" onClick={() => void voiceCalls.respond(call, 'dismissed')}>Dismiss</button></div>)}
       <CommunitySection
         state={communities} user={user} activeId={activeId} onOpenConversation={list.openConversation}
-        onClearActive={list.clearActive} onChannelDeleted={(id) => list.setActiveId((current) => current === id ? null : current)} onJoinVoice={(channel) => calls.setVoiceTarget({ title: channel.name, tokenPath: `/api/v1/channels/${channel.id}/voice-token` })} onError={onError}
+        onClearActive={list.clearActive} onChannelDeleted={(id) => list.setActiveId((current) => current === id ? null : current)} onJoinVoice={(channel) => calls.setVoiceTarget({ title: channel.name, channelId: channel.id, tokenPath: `/api/v1/channels/${channel.id}/voice-token` })} onError={onError}
       />
       <div className="section-heading dm-heading">
         <span>DIRECT MESSAGES</span>

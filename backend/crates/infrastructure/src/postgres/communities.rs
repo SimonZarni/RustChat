@@ -6,6 +6,7 @@ mod membership;
 mod moderation_tools;
 mod roles;
 mod sanctions;
+mod voice_moderation;
 mod webhooks;
 
 use rustchat_application::error::AppError;

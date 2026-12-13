@@ -316,6 +316,13 @@ kbd { padding: 2px 5px; border: 1px solid #e2e5e7; border-radius: 4px; backgroun
 .voice-device { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
 .voice-device + .voice-device { margin-top: 12px; }
 /* The global input style pads every input, which shortens a range's travel so it cannot reach the end. */
+.voice-participant .voice-stop-video { flex: 1 0 100%; min-height: 34px; margin: 0; font-size: 12px; }
+.voice-blocked h3 { margin: 12px 0 6px; font-size: 13px; }
+.voice-blocked ul { margin: 0 0 14px; padding: 0; list-style: none; }
+.voice-blocked li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.voice-blocked .outline-button { min-height: 34px; margin: 0; font-size: 12px; }
+.voice-notice { margin: 8px 0 0; font-size: 13px; }
+.voice-notice:empty { margin: 0; }
 .voice-device input[type='range'] { width: 100%; min-height: 24px; margin: 0; padding: 0; border: 0; background: transparent; }
 .voice-device select { min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
 .voice-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }

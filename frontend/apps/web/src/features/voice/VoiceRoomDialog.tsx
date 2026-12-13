@@ -2,11 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '../../components/Dialog'
 import { api } from '../../lib/api'
 import type { VoiceInvitation } from './useVoiceCalls'
-import { screenCaptureSupported, useVoiceControls } from './useVoiceControls'
+import { ConnectedRoom } from './ConnectedRoom'
 import { useVoiceRoom } from './useVoiceRoom'
-import { VoiceButtons, VoiceDevices } from './VoiceControls'
-import { ScreenShareStage, SharingBar } from './ScreenShare'
-import { VoiceParticipants } from './VoiceParticipants'
 import type { VoiceTarget } from './voiceTypes'
 
 export type { VoiceTarget } from './voiceTypes'
@@ -38,9 +35,7 @@ type Props = { target: VoiceTarget; onClose: () => void; onError: (message: stri
 export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], onDeclineCall }: Props) {
   const audioOutput = useRef<HTMLDivElement>(null)
   const voice = useVoiceRoom(target, onError, audioOutput)
-  const controls = useVoiceControls(voice.room, voice.setConnectionError)
   const progress = useCallProgress(target.callId)
-  const [speakerVolume, setSpeakerVolume] = useState(1)
   const autoJoinStarted = useRef(false)
   const { room, connect } = voice
 
@@ -49,7 +44,6 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
   }, [target.autoJoin, connect])
 
   function close() { voice.leave(); onClose() }
-  function changeVolume(value: number) { setSpeakerVolume(value); voice.setVolume(value) }
 
   return (
     <Dialog className="voice-dialog" titleId="voice-room-title" onClose={close}>
@@ -61,15 +55,7 @@ export function VoiceRoomDialog({ target, onClose, onError, incomingCalls = [], 
         <p className="muted">{room ? `${voice.connectionStatus} · Connection quality: ${voice.connectionQuality.toLowerCase()}` : 'Join with your microphone muted. You can unmute when you are ready.'}</p>
         {!room ? (
           <button className="primary-button" disabled={voice.connecting} onClick={() => void connect()}>{voice.connecting ? 'Connecting…' : 'Join voice'}</button>
-        ) : (
-          <>
-            {controls.sharing && <SharingBar onStop={() => void controls.toggleScreenShare()} />}
-            <ScreenShareStage participants={voice.participants} local={room.localParticipant} />
-            <VoiceParticipants participants={voice.participants} local={room.localParticipant} />
-            <VoiceDevices controls={controls} volume={speakerVolume} onVolume={changeVolume} />
-            <VoiceButtons controls={controls} canUseCamera={voice.sources.includes('camera')} canShareScreen={voice.sources.includes('screen_share') && screenCaptureSupported()} onLeave={close} />
-          </>
-        )}
+        ) : <ConnectedRoom voice={voice} room={room} channelId={target.channelId} onLeave={close} />}
         {voice.connectionError && <p className="inline-error" role="alert">{voice.connectionError}</p>}
         <div className="voice-audio-output" ref={audioOutput} aria-hidden="true" />
       </div>

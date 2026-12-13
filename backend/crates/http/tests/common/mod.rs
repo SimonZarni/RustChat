@@ -101,6 +101,8 @@ pub struct Options {
     pub client_ip: ClientIpSource,
     pub voice: Option<VoiceConfig>,
     pub video: bool,
+    pub video_limit: Option<u32>,
+    pub voice_rooms: Option<Arc<dyn rustchat_application::ports::VoiceRooms>>,
     pub outgoing_webhooks: bool,
     pub private_duplicate_limit: u32,
 }
@@ -127,6 +129,8 @@ impl Default for Options {
             client_ip: ClientIpSource::Peer,
             voice: None,
             video: false,
+            video_limit: None,
+            voice_rooms: None,
             outgoing_webhooks: false,
             private_duplicate_limit: 0,
         }
@@ -242,6 +246,12 @@ pub fn node(pool: PgPool, options: Options) -> Node {
         state = state.with_voice(voice);
     }
     state = state.with_video_enabled(options.video);
+    if let Some(limit) = options.video_limit {
+        state = state.with_video_limit(limit);
+    }
+    if let Some(rooms) = options.voice_rooms {
+        state = state.with_voice_rooms(rooms);
+    }
     if options.outgoing_webhooks {
         state = state.with_outgoing_webhooks(Arc::new(
             rustchat_infrastructure::outgoing_webhooks::PgOutgoingWebhooks::new(

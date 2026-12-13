@@ -10,6 +10,14 @@ pub(super) fn describe(error: AppError) -> Problem {
             "VOICE_UNAVAILABLE",
             "Voice service is not configured on this server.",
         ),
+        E::VoiceServerUnreachable(detail) => {
+            tracing::warn!(error = %detail, "voice server request failed");
+            problem(
+                StatusCode::BAD_GATEWAY,
+                "VOICE_SERVER_UNREACHABLE",
+                "The voice server could not be reached. Try again.",
+            )
+        }
         E::VoiceCallConflict => problem(
             StatusCode::CONFLICT,
             "VOICE_CALL_CONFLICT",

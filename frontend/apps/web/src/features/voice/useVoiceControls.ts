@@ -64,7 +64,10 @@ export function useVoiceControls(room: Room | null, setError: (message: string) 
   async function toggleCamera() {
     if (!room) return
     try {
-      await room.localParticipant.setCameraEnabled(!room.localParticipant.isCameraEnabled)
+      const enable = !room.localParticipant.isCameraEnabled
+      const publication = await room.localParticipant.setCameraEnabled(enable)
+      // Turning off only mutes; unpublishing gives the room its video slot back.
+      if (!enable && publication?.track) await room.localParticipant.unpublishTrack(publication.track)
       setCameraChanges((count) => count + 1)
       setError('')
     } catch (cause) { setError(cameraError(cause)) }
