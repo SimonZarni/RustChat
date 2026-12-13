@@ -1,2 +1,4 @@
 # Shell scripts run on Linux (containers, CI, servers); keep LF even when checked out on Windows.
 *.sh text eol=lf
+# Migration checksums cover file bytes; a CRLF checkout makes sqlx reject an applied migration.
+backend/migrations/*.sql text eol=lf
